@@ -7,7 +7,7 @@ using namespace Rcpp;
 #include "fncs_seven.h"
 #include "tools.h"
 
-void d_DDM_Wien(NumericVector rts, IntegerVector Rs, NumericMatrix pars,
+void d_DDM_Wien(const NumericVector& rts, const IntegerVector& Rs, const NumericMatrix& pars,
                 const std::vector<int>& is_ok, NumericVector& out){
   int Epsflag = 1;
   double eps = 5e-3;

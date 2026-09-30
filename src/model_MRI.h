@@ -4,7 +4,7 @@
 #include <Rcpp.h>
 using namespace Rcpp;
 
-double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, const std::vector<int>& is_ok,
+double c_log_likelihood_MRI(const NumericMatrix& pars, const NumericVector& y, const std::vector<int>& is_ok,
                             int n, int m,
                             double min_ll, NumericVector& y_hat, NumericVector& ll) {
 
@@ -35,7 +35,7 @@ double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, const std::vect
   ll[ll < min_ll] = min_ll;
   return sum(ll);
 }
-double c_log_likelihood_MRI_white(NumericMatrix pars, NumericVector y, const std::vector<int>& is_ok,
+double c_log_likelihood_MRI_white(const NumericMatrix& pars, const NumericVector& y, const std::vector<int>& is_ok,
                                         int n, int m,
                                         double min_ll, NumericVector& y_hat, NumericVector& ll) {
 

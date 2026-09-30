@@ -4,7 +4,7 @@
 # or use configure options (see ./configure --help).
 #
 
-PKG_CPPFLAGS = $(RCPP_ARMA_CXXFLAGS) -I../inst/include
+PKG_CPPFLAGS = $(RCPP_ARMA_CXXFLAGS) -I../inst/include -DRCPP_NO_BOUNDS_CHECK
 PKG_LIBS     = $(RCPP_ARMA_LIBS)
 
 # Uncomment exactly one PKG_CXXFLAGS line below.

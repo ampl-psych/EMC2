@@ -270,29 +270,29 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
 
   if (type == "CDM" || type == "PSDM" || type == "PHSDM") {
     NumericVector rt = data["rt"], response = data["R"];
-    using Density = std::function<void(NumericMatrix, const std::vector<int>&, NumericVector&)>;
+    using Density = std::function<void(const NumericMatrix&, const std::vector<int>&, NumericVector&)>;
     Density density;
     if (type == "PHSDM") {
       NumericVector response2 = data["R2"];
-      density = [rt, response, response2](NumericMatrix pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response, response2](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
         c_dPHSDM(rt, response, response2, pars, valid, out);
       };
     } else if (type == "PSDM") {
-      density = [rt, response](NumericMatrix pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
         c_dPSDM(rt, response, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && data.containsElementNamed("R3") && columns >= 8) {
       NumericVector response2 = data["R2"], response3 = data["R3"];
-      density = [rt, response, response2, response3](NumericMatrix pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response, response2, response3](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
         c_dHSDM(rt, response, response2, response3, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && columns >= 7) {
       NumericVector response2 = data["R2"];
-      density = [rt, response, response2](NumericMatrix pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response, response2](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
         c_dSDM(rt, response, response2, pars, valid, out);
       };
     } else {
-      density = [rt, response](NumericMatrix pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
         c_dCDM(rt, response, pars, valid, out);
       };
     }

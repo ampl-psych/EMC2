@@ -261,23 +261,20 @@ inline double log_i0_stable_scalar(double x) {
 } // namespace cdm_internal
 
 // Returns log-density per trial (R_NegInf if invalid)
-inline void c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
+inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
   // Extract columns by index according to R model: v, theta, a, t0, s, sv
-  NumericVector v   = pars(_, 0);
-  NumericVector th  = pars(_, 1);
-  NumericVector a   = pars(_, 2);
-  NumericVector t0  = pars(_, 3);
-  NumericVector sig = pars(_, 4);
-  NumericVector sv  = pars(_, 5);
+  const double* v = pars.begin();
+  const double* th = pars.begin() + N;
+  const double* a = pars.begin() + N * 2;
+  const double* t0 = pars.begin() + N * 3;
+  const double* sig = pars.begin() + N * 4;
+  const double* sv = pars.begin() + N * 5;
 
   // map theta from (0,1) to [-pi, pi]
   const double PI = 3.14159265358979323846264338327950288;
-  for (int i = 0; i < N; ++i) {
-    th[i] = (th[i] - 0.5) * 2.0 * PI;
-  }
 
   const double s0 = 0.002;
   const double s1 = 0.02;
@@ -290,7 +287,7 @@ inline void c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, cons
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
-    const double thi = th[i];
+    const double thi = (th[i] - 0.5) * 2.0 * PI;
     const double svi = sv[i];
     const double rti = rts[i];
     const double t0i = t0[i];
@@ -344,25 +341,21 @@ inline void c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, cons
 }
 
 // Returns log-density per trial for SDM (R, R2)
-inline void c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
-                            NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
+inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s,
+                            const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
-  NumericVector v   = pars(_, 0);
-  NumericVector th1 = pars(_, 1);
-  NumericVector th2 = pars(_, 2);
-  NumericVector a   = pars(_, 3);
-  NumericVector t0  = pars(_, 4);
-  NumericVector sig = pars(_, 5);
-  NumericVector sv  = (pars.ncol() > 6) ? pars(_, 6) : NumericVector(N, 0.0);
+  const double* v = pars.begin();
+  const double* th1 = pars.begin() + N;
+  const double* th2 = pars.begin() + N * 2;
+  const double* a = pars.begin() + N * 3;
+  const double* t0 = pars.begin() + N * 4;
+  const double* sig = pars.begin() + N * 5;
+  const double* sv = pars.begin() + N * 6;
 
   const double PI = 3.14159265358979323846264338327950288;
   const double two_pi = 2.0 * PI;
-  for (int i = 0; i < N; ++i) {
-    th1[i] = th1[i] * PI;
-    th2[i] = (th2[i] - 0.5) * two_pi;
-  }
 
   const double s0 = 0.002;
   const double s1 = 0.02;
@@ -373,8 +366,8 @@ inline void c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
-    const double t1 = th1[i];
-    const double t2 = th2[i];
+    const double t1 = th1[i] * PI;
+    const double t2 = (th2[i] - 0.5) * two_pi;
     const double svi = sv[i];
     const double rti = rts[i];
     const double t0i = t0[i];
@@ -416,27 +409,22 @@ inline void c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
 }
 
 // Returns log-density per trial for HSDM (R, R2, R3)
-inline void c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s, NumericVector R3s,
-                             NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
+inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s, const NumericVector& R3s,
+                             const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
-  NumericVector v   = pars(_, 0);
-  NumericVector th1 = pars(_, 1);
-  NumericVector th2 = pars(_, 2);
-  NumericVector th3 = pars(_, 3);
-  NumericVector a   = pars(_, 4);
-  NumericVector t0  = pars(_, 5);
-  NumericVector sig = pars(_, 6);
-  NumericVector sv  = (pars.ncol() > 7) ? pars(_, 7) : NumericVector(N, 0.0);
+  const double* v = pars.begin();
+  const double* th1 = pars.begin() + N;
+  const double* th2 = pars.begin() + N * 2;
+  const double* th3 = pars.begin() + N * 3;
+  const double* a = pars.begin() + N * 4;
+  const double* t0 = pars.begin() + N * 5;
+  const double* sig = pars.begin() + N * 6;
+  const double* sv = pars.begin() + N * 7;
 
   const double PI = 3.14159265358979323846264338327950288;
   const double two_pi = 2.0 * PI;
-  for (int i = 0; i < N; ++i) {
-    th1[i] = th1[i] * PI;
-    th2[i] = th2[i] * PI;
-    th3[i] = (th3[i] - 0.5) * two_pi;
-  }
 
   const double s0 = 0.002;
   const double s1 = 0.02;
@@ -447,9 +435,9 @@ inline void c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s, Nume
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
-    const double t1 = th1[i];
-    const double t2 = th2[i];
-    const double t3 = th3[i];
+    const double t1 = th1[i] * PI;
+    const double t2 = th2[i] * PI;
+    const double t3 = (th3[i] - 0.5) * two_pi;
     const double svi = sv[i];
     const double rti = rts[i];
     const double t0i = t0[i];
@@ -497,21 +485,18 @@ inline void c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s, Nume
 }
 
 // Returns log-density per trial for PSDM (R)
-inline void c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
+inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
-  NumericVector v   = pars(_, 0);
-  NumericVector th1 = pars(_, 1);
-  NumericVector a   = pars(_, 2);
-  NumericVector t0  = pars(_, 3);
-  NumericVector sig = pars(_, 4);
-  NumericVector sv  = (pars.ncol() > 5) ? pars(_, 5) : NumericVector(N, 0.0);
+  const double* v = pars.begin();
+  const double* th1 = pars.begin() + N;
+  const double* a = pars.begin() + N * 2;
+  const double* t0 = pars.begin() + N * 3;
+  const double* sig = pars.begin() + N * 4;
+  const double* sv = pars.begin() + N * 5;
 
   const double PI = 3.14159265358979323846264338327950288;
-  for (int i = 0; i < N; ++i) {
-    th1[i] = th1[i] * PI;
-  }
 
   const double s0 = 0.002;
   const double s1 = 0.02;
@@ -522,7 +507,7 @@ inline void c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, con
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
-    const double t1 = th1[i];
+    const double t1 = th1[i] * PI;
     const double svi = sv[i];
     const double rti = rts[i];
     const double t0i = t0[i];
@@ -570,24 +555,20 @@ inline void c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, con
 }
 
 // Returns log-density per trial for PHSDM (R, R2)
-inline void c_dPHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
-                              NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
+inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s,
+                              const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
-  NumericVector v   = pars(_, 0);
-  NumericVector th1 = pars(_, 1);
-  NumericVector th2 = pars(_, 2);
-  NumericVector a   = pars(_, 3);
-  NumericVector t0  = pars(_, 4);
-  NumericVector sig = pars(_, 5);
-  NumericVector sv  = (pars.ncol() > 6) ? pars(_, 6) : NumericVector(N, 0.0);
+  const double* v = pars.begin();
+  const double* th1 = pars.begin() + N;
+  const double* th2 = pars.begin() + N * 2;
+  const double* a = pars.begin() + N * 3;
+  const double* t0 = pars.begin() + N * 4;
+  const double* sig = pars.begin() + N * 5;
+  const double* sv = pars.begin() + N * 6;
 
   const double PI = 3.14159265358979323846264338327950288;
-  for (int i = 0; i < N; ++i) {
-    th1[i] = th1[i] * PI;
-    th2[i] = th2[i] * PI;
-  }
 
   const double s0 = 0.002;
   const double s1 = 0.02;
@@ -598,8 +579,8 @@ inline void c_dPHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
-    const double t1 = th1[i];
-    const double t2 = th2[i];
+    const double t1 = th1[i] * PI;
+    const double t2 = th2[i] * PI;
     const double svi = sv[i];
     const double rti = rts[i];
     const double t0i = t0[i];
