@@ -100,6 +100,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                    functions=NULL,report_p_vector=TRUE,
                    transform = NULL, bound = NULL, parameter_design=NULL,
                    pre_transform=NULL){
+  model_list <- model()
 
   if(any(names(factors) %in% c("trial", "R", "rt", "lR", "lM"))){
     stop("Please do not use any of the following names within factors argument: trial, R, rt, lR, lM")
@@ -118,7 +119,6 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     Rlevels <- facs[["R"]]
     factors <- facs[names(facs)!="R"]
     nfacs <- nfacs[!(names(nfacs) %in% c("trials","rt"))]
-    all_preds <- unlist(lapply(lapply(formula, `[[`, 3L), all.vars))
     if (length(nfacs)>0){
       covariates <- names(nfacs)
       if(length(covariates) == 0) covariates <- NULL
@@ -126,13 +126,14 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
   }
 
   if(!is.null(parameter_design)) {
-    parameter_design <- parse_parameter_design(parameter_design)  # translate once here
+    if (!is.matrix(parameter_design$weights))
+      stop("parameter_design must contain a weights matrix")
     formula <- check_parameter_design(parameter_design, formula, constants)
   }
   # Check if all parameters in the model are specified in the formula
   nams <- unlist(lapply(formula,function(x) as.character(stats::terms(x)[[2]])))
-  if (!all(sort(names(model()$p_types)) %in% sort(nams))){
-    p_types <- model()$p_types
+  if (!all(sort(names(model_list$p_types)) %in% sort(nams))){
+    p_types <- model_list$p_types
     not_specified <- sort(names(p_types))[!sort(names(p_types)) %in% sort(nams)]
 
     # parameter_design output parameters don't need to be in formula
@@ -140,7 +141,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
       pd_targets <- rownames(parameter_design$weights)
       not_specified <- not_specified[!not_specified %in% pd_targets]
     }
-    sampled_by_default <- intersect(not_specified, model_sampled_by_default(model()))
+    sampled_by_default <- intersect(not_specified, model_sampled_by_default(model_list))
     assumed_constant <- setdiff(not_specified, sampled_by_default)
     if (length(assumed_constant) > 0) {
       message(
@@ -157,7 +158,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     for(add_constant in not_specified) formula[[length(formula)+ 1]] <- as.formula(paste0(add_constant, "~ 1"))
   }
   prepared_design <- model_prepare_design(
-    model(),
+    model_list,
     formula = formula,
     constants = constants,
     factors = factors,
@@ -169,33 +170,42 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
   constants <- prepared_design$constants
 
   design <- list(Flist=formula,Ffactors=factors,Rlevels=Rlevels,
-                 Clist=contrasts,matchfun=matchfun,constants=constants,
+                 matchfun=matchfun,constants=constants,
                  Fcovariates=covariates,Ffunctions=functions,model=model,
                  parameter_design=parameter_design)
   class(design) <- "emc.design"
 
-  p_vector <- sampled_pars(design)
   lhs_terms <- unlist(lapply(formula, function(x) as.character(stats::terms(x)[[2]])))
 
   # Check that all formula LHS terms are valid model p_types or parameter_design sources
-  if (!is.null(formula) && !all(lhs_terms %in% names(model()$p_types))) {
+  if (!is.null(formula) && !all(lhs_terms %in% names(model_list$p_types))) {
     if(!is.null(parameter_design)) {
       pd_sources <- colnames(parameter_design$weights)
     } else {
       pd_sources <- character(0)
     }
-    invalid_terms <- lhs_terms[!lhs_terms %in% c(names(model()$p_types), pd_sources)]
+    invalid_terms <- lhs_terms[!lhs_terms %in% c(names(model_list$p_types), pd_sources)]
     if (length(invalid_terms) > 0) {
       stop(paste0("Parameter(s) ", paste0(invalid_terms, collapse = ", "),
                   " in formula not found in model p_types"))
     }
   }
-  model_list <- model()
+  if (!all(vapply(formula, inherits, logical(1L), "formula")))
+    stop("formula must contain formulas")
+  names(formula) <- lhs_terms
+  if (is.null(contrasts)) contrasts <- list(stats::contr.treatment)
+  if (!is.list(contrasts)) stop("contrasts must be a list")
+  for (name in names(formula)) {
+    current <- if (length(contrasts) && is.list(contrasts[[1L]])) contrasts[[name]] else contrasts
+    if (is.null(current)) current <- list(stats::contr.treatment)
+    attr(formula[[name]], "Clist") <- current
+  }
+  design$Flist <- formula
+  p_vector <- sampled_pars(design)
   model_list$transform <- fill_transform(transform,model)
   model_list$bound <- fill_bound(bound,model)
   model_list$pre_transform <- fill_transform(pre_transform, model = model, p_vector = p_vector, is_pre = TRUE)
-  model <- function(){return(model_list)}
-  design$model <- model
+  design$model <- .model_function(model_list)
   attr(design,"p_vector") <- p_vector
   if (report_p_vector) {
     summary(design, data = data)
@@ -465,16 +475,11 @@ uses_accumulator <- function(f) {
 }
 
 
-design_model <- function(data,design,model=NULL,
+design_model <- function(data,design,
                          add_acc=TRUE,rt_resolution=1/60,verbose=TRUE,
-                         compress=TRUE,rt_check=TRUE, add_da = FALSE, all_cells_dm = FALSE,
-                         compress_dms=TRUE)
+                         compress=TRUE,rt_check=TRUE, add_da = FALSE)
 {
-  if (is.null(model)) {
-    if (is.null(design$model))
-      stop("Model must be supplied if it has not been added to design")
-    model <- design$model
-  }
+  model <- design$model
   model_info <- model()
   if (is_choice_only_model_type(model_info)) rt_check <- FALSE
   if(grepl("MRI", model_type(model_info))){
@@ -486,7 +491,7 @@ design_model <- function(data,design,model=NULL,
     attr(dadm,"sampled_p_names") <- sampled_p_names
     return(dadm)
   }
-  if (any(names(model()$p_types) %in% names(data)))
+  if (any(names(model_info$p_types) %in% names(data)))
     stop("Data cannot have columns with the same names as model parameters")
   if (!is.factor(data$subjects)) {
     data$subjects <- factor(data$subjects)
@@ -511,40 +516,13 @@ design_model <- function(data,design,model=NULL,
     da[,i] <- newF
   }
 
-  if (is.null(model_info$p_types)) stop("p_types must be supplied")
-  if (!all(unlist(lapply(design$Flist,class))=="formula"))
-    stop("Flist must contain formulas")
-  nams <- unlist(lapply(design$Flist,function(x)as.character(stats::terms(x)[[2]])))
-  names(design$Flist) <- nams
-  if (is.null(design$Clist)) design$Clist=list(stats::contr.treatment)
-  if (!is.list(design$Clist)) stop("Clist must be a list")
-  pnames <- names(model_info$p_types)
-
-  if (!is.list(design$Clist[[1]])[1]){
-    design$Clist <- stats::setNames(lapply(1:length(nams),
-                                           function(x)design$Clist),nams)
-  } else {
-   missing_p_types <- nams[!(nams %in% names(design$Clist))]
-   if (length(missing_p_types)>0) {
-     nok <- length(design$Clist)
-      for (i in 1:length(missing_p_types)) {
-        design$Clist[[missing_p_types[i]]] <- list(stats::contr.treatment)
-        names(design$Clist)[nok+i] <- missing_p_types[i]
-      }
-    }
-  }
-  for (i in nams) attr(design$Flist[[i]],"Clist") <- design$Clist[[i]]
-
   out <- mapply(
     function(form, p_name) {
       prepared_dm <- model_prepare_dm(model_info, p_name = p_name, form = form, da = da)
       make_dm(
         prepared_dm$form,
         da = prepared_dm$da,
-        Fcovariates = design$Fcovariates,
-        add_da = add_da,
-        all_cells_dm = all_cells_dm,
-        compress_dms = compress_dms
+        add_da = add_da
       )
     },
     design$Flist,
@@ -553,8 +531,7 @@ design_model <- function(data,design,model=NULL,
   )
   names(out) <- names(design$Flist)
   if (!is.null(design$parameter_design)) {
-    design$parameter_design <- parse_parameter_design(design$parameter_design)
-    pd_dms <- expand_parameter_design(design$parameter_design, da, compress_dms = compress_dms)
+    pd_dms <- expand_parameter_design(design$parameter_design, nrow(da))
     out <- c(out, pd_dms)
   }
   if (!is.null(rt_resolution) & !is.null(da$rt)) da$rt <- floor(da$rt/rt_resolution)*rt_resolution
@@ -581,25 +558,15 @@ design_model <- function(data,design,model=NULL,
     }
   }
 
-  #
-  p_names_raw <- unlist(lapply(out, function(x) {
-    ass <- attr(x, "assign")  # use assign to filter out factor columns
-    dimnames(x)[[2]][!is.na(ass)] }), use.names = FALSE)
-
-  # Duplicates are only allowed if they involve parameter_design columns
-  is_pd <- vapply(out, function(x) isTRUE(attr(x, "parameter_design")), logical(1))
-  regular_p_names <- unlist(lapply(out[!is_pd], function(x) {
-    ass <- attr(x, "assign")  # use assign to filter out factor columns
-    dimnames(x)[[2]][!is.na(ass)]}), use.names = FALSE)
-
-  bad_dups <- regular_p_names[duplicated(regular_p_names)]
-  if (length(bad_dups) > 0) {
+  columns <- lapply(out, function(x) colnames(x)[!is.na(attr(x, "assign"))])
+  ordinary <- !vapply(out, function(x) isTRUE(attr(x, "parameter_design")), logical(1L))
+  ordinary_names <- unlist(columns[ordinary], use.names = FALSE)
+  if (anyDuplicated(ordinary_names))
     stop("Duplicated parameter names in design matrices: ",
-         paste(bad_dups, collapse = ", "))
-  }
-
-  p_names <- unique(p_names_raw)
-  sampled_p_names <- p_names[!(p_names %in% names(design$constants))]
+         paste(unique(ordinary_names[duplicated(ordinary_names)]), collapse = ", "))
+  direct <- setdiff(unlist(columns[!ordinary], use.names = FALSE), names(out))
+  p_names <- unique(c(ordinary_names, direct))
+  sampled_p_names <- setdiff(p_names, names(design$constants))
   attr(dadm,"p_names") <- p_names
   attr(dadm,"sampled_p_names") <- sampled_p_names
 
@@ -620,18 +587,8 @@ design_model <- function(data,design,model=NULL,
 
 
 
-# Parse parameter_design: now only accepts weights matrix format
-parse_parameter_design <- function(parameter_design) {
-  if (!is.matrix(parameter_design$weights))
-    stop("parameter_design must contain a 'weights' matrix")
-  parameter_design
-}
-
-
 # Check and update formula list for parameter_design
 check_parameter_design <- function(parameter_design, formula, constants = NULL) {
-  if (is.null(parameter_design)) return(formula)
-
   weights     <- parameter_design$weights
   source_pars <- colnames(weights)
   target_pars <- rownames(weights)
@@ -685,39 +642,17 @@ check_parameter_design <- function(parameter_design, formula, constants = NULL) 
 
 # Expand a parameter_design weights matrix into a named list of design matrices,
 # one per output parameter (row of weights)
-expand_parameter_design <- function(parameter_design, da, compress_dms = TRUE) {
-  weights  <- parameter_design$weights
-  n_trials <- nrow(da)
-  out      <- list()
-
-  for (par in rownames(weights)) {
-    # Each output parameter gets a constant design matrix (one unique row)
-    dm <- matrix(
-      weights[par, ],
-      nrow = 1L,
-      ncol = ncol(weights),
-      dimnames = list(NULL, colnames(weights))
-    )
-
-    if (compress_dms) {
-      attr(dm, "expand")           <- rep(1L, n_trials)
-      attr(dm, "parameter_design") <- TRUE
-      attr(dm, "assign")           <- rep(0L, ncol(dm))
-    } else {
-      dm <- dm[rep(1L, n_trials), , drop = FALSE]
-      attr(dm, "expand")           <- seq_len(n_trials)
-      attr(dm, "parameter_design") <- TRUE
-      attr(dm, "assign")           <- rep(0L, ncol(dm))
-    }
-
-    out[[par]] <- dm
-  }
-
-  return(out)
+expand_parameter_design <- function(parameter_design, rows) {
+  weights <- parameter_design$weights
+  out <- lapply(seq_len(nrow(weights)), function(i) {
+    dm <- weights[i, , drop = FALSE]
+    attr(dm, "expand") <- rep(1L, rows)
+    attr(dm, "parameter_design") <- TRUE
+    attr(dm, "assign") <- seq_len(ncol(dm))
+    dm
+  })
+  setNames(out, rownames(weights))
 }
-
-
-
 
 make_full_dm <- function(form, Clist, da) {
   if (is.null(Clist)) Clist <- attr(form, "Clist")
@@ -744,53 +679,23 @@ make_full_dm <- function(form, Clist, da) {
   out
 }
 
-make_dm <- function(form,da,Clist=NULL,Fcovariates=NULL, add_da = FALSE, all_cells_dm = FALSE, compress_dms=TRUE)
-  # Makes a design matrix based on formula form from augmented data frame da
-{
+compress_design <- function(dm, labels = NULL) {
+  columns <- as.data.frame(dm)
+  if (!is.null(labels)) columns <- cbind(labels, columns)
+  keys <- do.call(paste, c(columns, sep = "\r"))
+  keep <- !duplicated(keys)
+  out <- dm[keep, , drop = FALSE]
+  if (!is.null(labels)) out <- cbind(labels[keep, , drop = FALSE], out)
+  attr(out, "assign") <- c(rep(NA_integer_, if (is.null(labels)) 0L else ncol(labels)),
+                            seq_len(ncol(dm)))
+  attr(out, "expand") <- match(keys, unique(keys))
+  out
+}
 
-  compress_dm <- function(dm, da = NULL, all_cells_dm = FALSE) {
-    # vectorized row key for dm
-    dm_df  <- as.data.frame(dm, stringsAsFactors = FALSE)
-    cells  <- do.call(paste, c(dm_df, sep = "_"))
-
-    ass    <- attr(dm, "assign")
-    contr  <- attr(dm, "contrasts")
-
-    if (!is.null(da)) {
-      da_df   <- as.data.frame(da, stringsAsFactors = FALSE)
-      da_key  <- do.call(paste0, da_df)  # vectorized row key for da
-      dups    <- duplicated(paste0(cells, da_key))
-    } else {
-      dups    <- duplicated(cells)
-    }
-
-    out_dm <- dm[!dups, , drop = FALSE]
-
-    if (!is.null(da) && !all_cells_dm && nrow(da) != 0) {
-      da_cols <- da[!dups, colnames(da) != "subjects", drop = FALSE]
-      out <- cbind(da_cols, out_dm)
-      # Prepend NA to assign for each prepended da column
-      attr(out, "assign") <- c(rep(NA_integer_, ncol(da_cols)), ass)
-    } else {
-      out <- out_dm
-      attr(out, "assign") <- ass
-    }
-    attr(out,"expand") <- as.integer(factor(cells,levels=unique(cells)))
-    attr(out,"contrasts") <- contr
-    out
-  }
-  out <- make_full_dm(form, Clist, da)
-  if(!compress_dms) {
-    return(out)
-  }
-
-  if(add_da){
-    da <- da[,all.vars(form)[-1], drop = F]
-    out <- compress_dm(out, da, all_cells_dm)
-  } else{
-    out <- compress_dm(out)
-  }
-  return(out)
+make_dm <- function(form, da, add_da = FALSE) {
+  dm <- make_full_dm(form, attr(form, "Clist"), da)
+  labels <- if (add_da) da[, setdiff(all.vars(form[[3L]]), "subjects"), drop = FALSE] else NULL
+  compress_design(dm, labels)
 }
 
 # data generation
@@ -888,8 +793,6 @@ mapped_pars.emc.design <- function(x, p_vector = NULL, digits = 3L,
 #' @param doMap logical. If `TRUE` will also include an attribute `map`
 #' with the design matrices that perform the mapping back to the design
 #' @param add_da Boolean. Whether to include the relevant data columns in the map attribute
-#' @param all_cells_dm Boolean. Whether to include all levels of a factor in the mapping attribute,
-#' even when one is dropped in the design
 #' @param data A data frame to be included for accurate covariate mapping in summary.design
 #'
 #'
@@ -903,27 +806,28 @@ mapped_pars.emc.design <- function(x, p_vector = NULL, digits = 3L,
 #' sampled_pars(design_DDMaE)
 #'
 #' @export
-sampled_pars <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL)
+sampled_pars <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, data = NULL)
 {
   UseMethod("sampled_pars")
 }
 
 #' @rdname sampled_pars
 #' @export
-sampled_pars.emc.design <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL) {
+sampled_pars.emc.design <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, data = NULL) {
   if (grepl("MRI", x$model()$type)) {
     names <- setdiff(names(x$model()$p_types), names(x$constants))
     out <- setNames(numeric(length(names)), names)
+  } else if (!doMap && !is.null(attr(x, "p_vector"))) {
+    out <- attr(x, "p_vector")
   } else {
     x$Ffactors$subjects <- 1
     grid <- minimal_design(x, drop_subjects = FALSE, drop_R = FALSE,
                            verbose = FALSE, data = data, do_functions = FALSE)
     dadm <- design_model(grid, x, add_acc = FALSE, verbose = FALSE,
-                        rt_check = FALSE, compress = FALSE, add_da = add_da,
-                        all_cells_dm = all_cells_dm)
+                        rt_check = FALSE, compress = FALSE, add_da = add_da)
     names <- attr(dadm, "sampled_p_names")
     out <- setNames(numeric(length(names)), names)
-    if (doMap) attr(out, "map") <- lapply(attr(dadm, "designs"), function(x) x[, , drop = FALSE])
+    if (doMap) attr(out, "map") <- attr(dadm, "designs")
   }
   if (!is.null(group_design)) {
     map <- attr(out, "map")
@@ -960,12 +864,11 @@ unique_rows_by_index <- function(df, columns) {
 #' @return Invisibly returns the design matrices
 #' @export
 summary.emc.design <- function(object, ...){
-  p_vector <- sampled_pars(object, doMap = TRUE)
+  p_vector <- sampled_pars(object)
   cat("\n Sampled Parameters: \n")
   print(names(p_vector))
   cat("\n Design Matrices: \n")
   map_out <- sampled_pars(object,add_da = TRUE, doMap = TRUE, data = list(...)$data)
-  print_map <-
   print(lapply(attr(map_out, "map"), unique_rows_by_index,
                c(names(object$Ffactors), names(object$Ffunctions), 'lM', 'lR')), row.names = FALSE)
   return(invisible(map_out))
@@ -1037,4 +940,9 @@ get_designs_expanded <- function(dadm) {
     attr(out, "parameter_design") <- attr(x, "parameter_design")
     out
   })
+}
+
+.model_function <- function(model) {
+  force(model)
+  function() model
 }

@@ -92,8 +92,6 @@ LNR <- function() {
     p_types=c("m" = 1,"s" = log(1),"t0" = log(0)),
     transform=list(func=c(m = "identity",s = "exp", t0 = "exp")),
     bound=list(minmax=cbind(m=c(-Inf,Inf),s = c(0, Inf), t0=c(0.05,Inf))),
-    # Trial dependent parameter transform
-    Ttransform = function(pars,dadm) pars,
     # Random function for racing accumulators
     rfun=function(data=NULL,pars) rLNR(data$lR, pars, ok = attr(pars, "ok")),
     # Density function (PDF) for single accumulator

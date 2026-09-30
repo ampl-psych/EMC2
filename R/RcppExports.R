@@ -13,6 +13,10 @@ emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll)
     .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll)
 }
 
+emc_likelihood_valid <- function(pointer) {
+    .Call(`_EMC2_emc_likelihood_valid`, pointer)
+}
+
 accumulatr_context_valid <- function(context) {
     .Call(`_EMC2_accumulatr_context_valid`, context)
 }

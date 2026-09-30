@@ -10,7 +10,6 @@ sampled_pars(
   group_design = NULL,
   doMap = FALSE,
   add_da = FALSE,
-  all_cells_dm = FALSE,
   data = NULL
 )
 
@@ -19,7 +18,6 @@ sampled_pars(
   group_design = NULL,
   doMap = FALSE,
   add_da = FALSE,
-  all_cells_dm = FALSE,
   data = NULL
 )
 }
@@ -32,9 +30,6 @@ sampled_pars(
 with the design matrices that perform the mapping back to the design}
 
 \item{add_da}{Boolean. Whether to include the relevant data columns in the map attribute}
-
-\item{all_cells_dm}{Boolean. Whether to include all levels of a factor in the mapping attribute,
-even when one is dropped in the design}
 
 \item{data}{A data frame to be included for accurate covariate mapping in summary.design}
 }

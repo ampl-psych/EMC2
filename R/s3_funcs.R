@@ -62,11 +62,12 @@ plot.emc <- function(x, ...) plot_pars(x, ...)
 #' @param new_individuals Generate new random effects conditional on each draw.
 #' @param seed Optional random seed.
 #' @param data Optional simulation data, with the model's participant identities.
-#' @param ... Arguments passed to make_data.
+#' @inheritParams make_data
 #' @return Simulated data with postn and attributes pars and draw_indices.
 #' @export
 predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
-                        new_individuals = FALSE, seed = NULL, data = NULL, ...) {
+                        new_individuals = FALSE, seed = NULL, data = NULL,
+                        expand = 1L, functions = NULL, return_trialwise_parameters = FALSE) {
   if (length(n_post) != 1L || !is.finite(n_post) || n_post < 1 || n_post != floor(n_post))
     stop("n_post must be a positive integer")
   if (!is.null(seed)) set.seed(seed)
@@ -79,30 +80,34 @@ predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
   alpha <- BYOM::coefficient_draws(selected$fit)
   if (is.null(data)) data <- object$data
   subjects <- dimnames(alpha)[[3L]]
-  dots <- list(...)
-  if (!is.data.frame(data) || !"subjects" %in% names(data))
-    stop("Simulation data must contain a subjects column")
-  if (any(!as.character(data$subjects) %in% subjects))
-    stop("Simulation data contain participant identities absent from the compiled model")
+  model <- object$design$model()
+  prepared <- .prepare_simulation(object$design, model, data, subjects,
+                                   expand = expand, functions = functions)
   columns <- object$parameter_columns
+  coefficient_names <- names(sampled_pars(object$design))
   pars <- lapply(seq_len(n_post), function(i) {
     out <- matrix(alpha[1L, i, , columns, drop = FALSE], length(subjects), length(columns),
-                  dimnames = list(subjects, names(sampled_pars(object$design))))
+                  dimnames = list(subjects, coefficient_names))
     out[unique(as.character(data$subjects)), , drop = FALSE]
   })
-  simulate <- function(i) {
-    do.call(make_data, c(list(parameters = pars[[i]], design = object$design, data = data), dots))
+  simulate <- function(subject) {
+    candidates <- matrix(alpha[1L, , subject, columns, drop = FALSE], n_post, length(columns),
+                          dimnames = list(NULL, coefficient_names))
+    rows <- prepared[[subject]]
+    mapped <- mapped_parameters(candidates, rows, model)
+    lapply(mapped, function(p) .simulate_subject(rows, p, model, return_trialwise_parameters))
   }
-  simulated <- auto_mclapply(seq_len(n_post), simulate, mc.cores = n_cores)
+  simulated <- auto_mclapply(names(prepared), simulate, mc.cores = n_cores)
   failed <- vapply(simulated, inherits, logical(1L), "try-error")
   if (any(failed)) stop("Predictive simulation failed: ", simulated[[which(failed)[1L]]])
-  result <- do.call(rbind, lapply(seq_along(simulated), function(i)
-    cbind(postn = i, simulated[[i]])))
+  result <- do.call(rbind, lapply(seq_len(n_post), function(i)
+    cbind(postn = i, do.call(rbind, lapply(simulated, `[[`, i)))))
   rownames(result) <- NULL
   attr(result, "pars") <- pars
   attr(result, "draw_indices") <- selected$indices
-  if (isTRUE(dots$return_trialwise_parameters))
-    attr(result, "trialwise_parameters") <- lapply(simulated, attr, "trialwise_parameters")
+  if (return_trialwise_parameters)
+    attr(result, "trialwise_parameters") <- lapply(seq_len(n_post), function(i)
+      do.call(rbind, lapply(simulated, function(s) attr(s[[i]], "trialwise_parameters"))))
   result
 }
 

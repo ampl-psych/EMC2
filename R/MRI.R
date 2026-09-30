@@ -584,14 +584,14 @@ design_fmri <- function(design_matrix,
   # Make pre transforms
   par_names <- c(betas, names(p_not_beta))
   model_list$pre_transform$func <- setNames(rep("identity", length(par_names)), par_names)
-  model <- function() {return(model_list)}
+  model <- .model_function(model_list)
   n_pars <- length(par_names)
 
   # Fill up final results
   model_list$transform <- fill_transform(dots$transform,model)
   model_list$bound <- fill_bound(dots$bound,model)
   model_list$pre_transform <- fill_transform(dots$pre_transform, model = model, p_vector = model_list$p_types, is_pre = TRUE)
-  model <- function(){return(model_list)}
+  model <- .model_function(model_list)
 
 
 

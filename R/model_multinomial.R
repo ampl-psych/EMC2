@@ -37,9 +37,6 @@ rMULTINOMIAL_LOGIT <- function(lR, pars, p_types = "utility") {
     p_types = c("utility" = 0),
     transform = list(func = c(utility = "identity")),
     bound = list(minmax = cbind(utility = c(-Inf, Inf))),
-    Ttransform = function(pars, dadm) {
-      pars
-    },
     rfun = function(data = NULL, pars) {
       rMULTINOMIAL_LOGIT(data$lR, pars)
     },

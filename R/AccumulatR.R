@@ -192,7 +192,7 @@ AccumulatR_model <- function(model) {
     context$native
   }
   simulate <- function(data, parameters) {
-    recipe <- .accumulatr_runtime_recipe(model, data, bridge)
+    recipe <- attr(data, "AccumulatR_bridge")$bridge
     runtime <- .accumulatr_runtime_parameters(parameters, recipe)
     trial_data <- data[, intersect(c("trials", "racer", "component", "onset"), names(data)), drop = FALSE]
     n_accumulators <- length(model$prep$accumulators)
@@ -219,7 +219,6 @@ AccumulatR_model <- function(model) {
     p_types = bridge$p_types,
     transform = bridge$transform,
     pre_transform = NULL,
-    Ttransform = function(parameters, data) parameters,
     bound = bridge$bound,
     rfun = simulate,
     spec = model,

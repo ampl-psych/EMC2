@@ -7,7 +7,8 @@ using namespace Rcpp;
 #include "fncs_seven.h"
 #include "tools.h"
 
-NumericVector d_DDM_Wien(NumericVector rts, IntegerVector Rs, NumericMatrix pars, std::vector<int> is_ok){
+void d_DDM_Wien(NumericVector rts, IntegerVector Rs, NumericMatrix pars,
+                const std::vector<int>& is_ok, NumericVector& out){
   int Epsflag = 1;
   double eps = 5e-3;
   int K = 0;
@@ -15,7 +16,6 @@ NumericVector d_DDM_Wien(NumericVector rts, IntegerVector Rs, NumericMatrix pars
   int choice = 0; //the type of integration method to choose.
   //0 = "v", 1 = "a", 2= "sv", 3 = "t0", 4 = "st0", 5 = "s", 6 = "Z", 7 = "SZ",
   int N = rts.length();
-  NumericVector out(N);
   for(int i = 0; i < N; i++){
     if (!is_ok[i]) {
       out[i] = R_NegInf;
@@ -39,7 +39,6 @@ NumericVector d_DDM_Wien(NumericVector rts, IntegerVector Rs, NumericMatrix pars
       }
     }
   }
-  return(out);
 }
 
 

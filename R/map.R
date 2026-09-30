@@ -1,92 +1,41 @@
 fill_transform <- function(transform, model, p_vector,
-                           supported=c("identity","exp","pnorm"),
-                           has_lower=c("exp","pnorm"),has_upper=c("pnorm"),
-                           is_pre = FALSE){
-  if(!is.null(transform)){
-    if (!all(transform$func %in% supported)){
-      stop("Only ", paste(supported, collapse = ", "), " transforms supported")
-    }
-    if(!is_pre){
-      if (!all(names(transform$func) %in% names(model()$p_types)))stop("func transform on parameter not in the model p_types")
-      if (!all(names(transform$lower) %in% names(model()$p_types)))stop("lower transform on parameter not in the model p_types")
-      if (!all(names(transform$upper) %in% names(model()$p_types)))stop("upper transform on parameter not in the model p_types")
-    } else{
-      if (!all(names(transform$func) %in% names(p_vector))) stop("pre_transform on parameter not in the sampled_pars")
-      if (!all(names(transform$lower) %in% names(p_vector))) stop("pre_transform lower on parameter not in the model p_types")
-      if (!all(names(transform$upper) %in% names(p_vector))) stop("pre_transform upper on parameter not in the model p_types")
-    }
-  }
-  model_list <- model()
-  p_names <- names(model_list$p_types)
-  if(is_pre){
-    p_names <- names(p_vector)
-  }
-  filled_func <- filled_lower <- filled_upper <- setNames(rep(NA, length(p_names)), p_names)
-  # First update from the model
-  if(is_pre){
-    filled_func[names(model_list$pre_transform$func)] <- model_list$pre_transform$func
-    filled_lower[names(model_list$pre_transform$lower)] <- model_list$pre_transform$lower
-    filled_upper[names(model_list$pre_transform$upper)] <- model_list$pre_transform$upper
-  } else{
-    filled_func[names(model_list$transform$func)] <- model_list$transform$func
-    filled_lower[names(model_list$transform$lower)] <- model_list$transform$lower
-    filled_upper[names(model_list$transform$upper)] <- model_list$transform$upper
-  }
-  # Now updates from the user transform (they override the model)
-  filled_func[names(transform$func)] <- transform$func
-  filled_lower[names(transform$lower)] <- transform$lower
-  filled_upper[names(transform$upper)] <- transform$upper
-
-  # Now fill in remainers
-  filled_func[is.na(filled_func)] <- "identity"
-  filled_lower[is.na(filled_lower) & (filled_func %in% has_lower)] <- 0
-  filled_upper[is.na(filled_upper) & (filled_func %in% has_upper)] <- 1
-  # Remainers must be identity and have no bounds
-  filled_lower[is.na(filled_lower)] <- -Inf
-  filled_upper[is.na(filled_upper)] <- Inf
-  return(list(func=filled_func,lower=filled_lower,upper=filled_upper))
+                           supported = c("identity", "exp", "pnorm"),
+                           has_lower = c("exp", "pnorm"), has_upper = c("exp", "pnorm"),
+                           is_pre = FALSE) {
+  model <- model()
+  parameters <- if (is_pre) names(p_vector) else names(model$p_types)
+  fields <- c("func", "lower", "upper")
+  declared <- unique(unlist(lapply(transform[fields], names), use.names = FALSE))
+  if (any(!declared %in% parameters))
+    stop("Unknown transform parameter: ", paste(setdiff(declared, parameters), collapse = ", "))
+  if (any(!transform$func %in% supported))
+    stop("Only ", paste(supported, collapse = ", "), " transforms supported")
+  out <- setNames(rep(list(setNames(rep(NA, length(parameters)), parameters)), length(fields)), fields)
+  defaults <- if (is_pre) model$pre_transform else model$transform
+  for (specification in list(defaults, transform)) for (field in fields)
+    out[[field]][names(specification[[field]])] <- specification[[field]]
+  out$func[is.na(out$func)] <- "identity"
+  out$lower[is.na(out$lower) & out$func %in% has_lower] <- 0
+  out$upper[is.na(out$upper) & out$func %in% has_upper] <- 1
+  out$lower[is.na(out$lower)] <- -Inf
+  out$upper[is.na(out$upper)] <- Inf
+  out
 }
 
 fill_bound <- function(bound, model) {
-  filled_bound <- model()$bound
-  if (!is.null(bound)) {
-    if (names(bound)[1] != "minmax")
-      stop("first entry of bound must be named minmax")
-    if (!all(colnames(bound$minmax) %in% names(model()$p_types)))
-      stop("minmax column names must correspond to parameter types")
-    if (!is.null(bound$exception) && (!all(names(bound$exception) %in% names(model()$p_types)))) {
-      stop("exception names must correspond to parameter types")
-    }
-    ## minmax
-    mm_filled <- filled_bound$minmax  # existing default
-    mm_bound  <- bound$minmax         # user-specified
-    new_cols <- setdiff(colnames(mm_bound), colnames(mm_filled))
-    if (length(new_cols)) {
-      mm_filled <- cbind(mm_filled,
-                         mm_bound[, new_cols, drop = FALSE])
-    }
-    # overlapping columns: overwrite defaults with user values
-    common_cols <- intersect(colnames(mm_bound), colnames(mm_filled))
-    if (length(common_cols)) {
-      mm_filled[, common_cols] <- mm_bound[, common_cols, drop = FALSE]
-    }
-
-    filled_bound$minmax <- mm_filled
-    # exceptions
-    if (!is.null(bound$exception)) {
-      fe <- filled_bound$exception
-      be <- bound$exception
-      # override or append: user values win
-      fe[names(be)] <- be
-      filled_bound$exception <- fe
-    }
-
-    filled_bound
-  }
-  filled_bound
+  model <- model()
+  out <- model$bound
+  if (is.null(bound)) return(out)
+  if (is.null(bound$minmax)) stop("bound must contain a minmax matrix")
+  declared <- union(colnames(bound$minmax), names(bound$exception))
+  if (any(!declared %in% names(model$p_types)))
+    stop("Unknown bound parameter: ", paste(setdiff(declared, names(model$p_types)), collapse = ", "))
+  added <- setdiff(colnames(bound$minmax), colnames(out$minmax))
+  if (length(added)) out$minmax <- cbind(out$minmax, bound$minmax[, added, drop = FALSE])
+  out$minmax[, colnames(bound$minmax)] <- bound$minmax
+  out$exception[names(bound$exception)] <- bound$exception
+  out
 }
-
-
 
 mapped_parameters <- function(p, data, model) {
   coefficient_names <- attr(data, "sampled_p_names")
@@ -106,11 +55,10 @@ mapped_parameters <- function(p, data, model) {
 
 verbal_dm <- function(design) {
   maps <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")
-  numeric_maps <- attr(sampled_pars(design, doMap = TRUE), "map")
   model <- design$model()
   for (name in names(maps)) {
     map <- maps[[name]]
-    coefficients <- colnames(numeric_maps[[name]])
+    coefficients <- colnames(map)[!is.na(attr(map, "assign"))]
     labels <- setdiff(colnames(map), coefficients)
     equations <- vapply(seq_len(nrow(map)), function(i) {
       weights <- as.numeric(map[i, coefficients, drop = TRUE])

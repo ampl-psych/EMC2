@@ -24,22 +24,37 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   }
   if (!inherits(design, "emc.design")) stop("design must be an emc.design")
   model <- design$model()
-  coefficient_names <- names(sampled_pars(design))
   if (is.null(dim(parameters))) {
-    if (is.null(names(parameters))) names(parameters) <- coefficient_names
+    if (is.null(names(parameters))) names(parameters) <- names(sampled_pars(design))
     subjects <- if (is.null(data)) design$Ffactors$subjects else unique(as.character(data$subjects))
     if (is.null(subjects)) subjects <- "1"
     parameters <- matrix(rep(parameters, each = length(subjects)), length(subjects),
                          dimnames = list(subjects, names(parameters)))
   } else {
     parameters <- as.matrix(parameters)
-    if (is.null(colnames(parameters)) && ncol(parameters) == length(coefficient_names))
-      colnames(parameters) <- coefficient_names
+    if (is.null(colnames(parameters))) colnames(parameters) <- names(sampled_pars(design))
     if (is.null(rownames(parameters))) stop("Parameter matrix rows must name participants")
   }
+  subjects <- .prepare_simulation(design, model, data, rownames(parameters),
+                                  n_trials, expand, functions, covariates)
+  simulated <- lapply(names(subjects), function(subject) {
+    rows <- subjects[[subject]]
+    pars <- mapped_parameters(parameters[subject, , drop = FALSE], rows, model)[[1L]]
+    .simulate_subject(rows, pars, model, return_trialwise_parameters)
+  })
+  out <- do.call(rbind, simulated)
+  rownames(out) <- NULL
+  attr(out, "p_vector") <- parameters
+  if (return_trialwise_parameters)
+    attr(out, "trialwise_parameters") <- do.call(rbind, lapply(simulated, attr, "trialwise_parameters"))
+  out
+}
+
+.prepare_simulation <- function(design, model, data, subjects, n_trials = NULL,
+                                 expand = 1L, functions = NULL, covariates = NULL) {
   if (is.null(data)) {
     if (is.null(n_trials)) stop("Supply data or n_trials")
-    design$Ffactors$subjects <- rownames(parameters)
+    design$Ffactors$subjects <- subjects
     grid_design <- design
     grid_design$Fcovariates <- setdiff(grid_design$Fcovariates, names(functions))
     grid_design$Ffunctions <- Filter(function(f) !uses_accumulator(f), grid_design$Ffunctions)
@@ -48,7 +63,7 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   }
   if (!is.data.frame(data) || !"subjects" %in% names(data))
     stop("Simulation data must contain subjects")
-  if (any(!as.character(data$subjects) %in% rownames(parameters)))
+  if (any(!as.character(data$subjects) %in% subjects))
     stop("Parameter matrix must have a row for each participant in data")
   if (length(expand) != 1L || !is.finite(expand) || expand < 1L || expand != floor(expand))
     stop("expand must be a positive integer")
@@ -64,36 +79,30 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     design_model(expanded, design, add_acc = FALSE, compress = FALSE,
                  verbose = FALSE, rt_check = FALSE, rt_resolution = NULL)
   }
-  subjects <- dm_list(prepared)
-  trialwise <- vector("list", length(subjects))
-  names(trialwise) <- names(subjects)
-  simulated <- lapply(names(subjects), function(subject) {
-    rows <- subjects[[subject]]
-    pars <- mapped_parameters(parameters[subject, , drop = FALSE], rows, model)[[1L]]
-    if (any(!attr(pars, "ok")))
-      stop("Mapped parameters fall outside model bounds for participant ", subject)
-    trialwise[[subject]] <<- pars
-    if (!is.null(model$Ttransform)) pars <- model$Ttransform(pars, rows)
+  dm_list(prepared)
+}
+
+.simulate_subject <- function(rows, pars, model, return_trialwise_parameters) {
+  if (any(!attr(pars, "ok")))
+    stop("Mapped parameters fall outside model bounds for participant ", as.character(rows$subjects[1L]))
+  if (return_trialwise_parameters) trialwise <- pars
+  if (!is.null(model$Ttransform)) {
+    pars <- model$Ttransform(pars, rows)
     attr(pars, "ok") <- rep(TRUE, nrow(pars))
-    if (is_mri) {
-      response <- setdiff(names(rows), c("subjects", "run", "time", "trials"))
-      if (length(response) != 1L) stop("MRI simulation requires exactly one response column")
-      outcome <- setNames(data.frame(model$rfun(pars)), response)
-    } else {
-      outcome <- if ("RACE" %in% names(rows)) RACE_rfun(rows, pars, design$model) else
-        model$rfun(rows, pars)
-      if (!is.null(rows$lR)) rows <- rows[rows$lR == levels(rows$lR)[1L], , drop = FALSE]
-    }
-    rows <- as.data.frame(as.list(rows[, !names(rows) %in% c("lR", "lM", "winner", "racer"), drop = FALSE]))
-    for (name in names(outcome)) rows[[name]] <- outcome[[name]]
-    if (is_choice_only_model_type(model) && all(is.na(rows$rt))) rows$rt <- NULL
-    rows
-  })
-  out <- do.call(rbind, simulated)
-  rownames(out) <- NULL
-  attr(out, "p_vector") <- parameters
-  if (return_trialwise_parameters) attr(out, "trialwise_parameters") <- do.call(rbind, trialwise)
-  out
+  }
+  if (grepl("MRI", model$type)) {
+    response <- setdiff(names(rows), c("subjects", "run", "time", "trials"))
+    outcome <- setNames(data.frame(model$rfun(pars)), response)
+  } else {
+    outcome <- if (model_type(model) == "RACE" && "RACE" %in% names(rows))
+      RACE_rfun(rows, pars, model) else model$rfun(rows, pars)
+    if (!is.null(rows$lR)) rows <- rows[rows$lR == levels(rows$lR)[1L], , drop = FALSE]
+  }
+  rows <- as.data.frame(as.list(rows[, !names(rows) %in% c("lR", "lM", "winner", "racer"), drop = FALSE]))
+  for (name in names(outcome)) rows[[name]] <- outcome[[name]]
+  if (is_choice_only_model_type(model) && all(is.na(rows$rt))) rows$rt <- NULL
+  if (return_trialwise_parameters) attr(rows, "trialwise_parameters") <- trialwise
+  rows
 }
 
 RACE_rfun <- function(data, pars, model) {
@@ -106,7 +115,7 @@ RACE_rfun <- function(data, pars, model) {
     current$lR <- droplevels(current$lR)
     parameters <- pars[rows, , drop = FALSE]
     attr(parameters, "ok") <- rep(TRUE, nrow(parameters))
-    simulated <- model()$rfun(current, parameters)
+    simulated <- model$rfun(current, parameters)
     simulated$R <- as.numeric(simulated$R)
     out[race == count, ] <- as.matrix(simulated)
   }

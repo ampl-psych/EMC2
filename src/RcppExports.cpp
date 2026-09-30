@@ -52,6 +52,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// emc_likelihood_valid
+bool emc_likelihood_valid(SEXP pointer);
+RcppExport SEXP _EMC2_emc_likelihood_valid(SEXP pointerSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type pointer(pointerSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_likelihood_valid(pointer));
+    return rcpp_result_gen;
+END_RCPP
+}
 // accumulatr_context_valid
 bool accumulatr_context_valid(SEXP context);
 RcppExport SEXP _EMC2_accumulatr_context_valid(SEXP contextSEXP) {
@@ -314,6 +325,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
     {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 7},
     {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
+    {"_EMC2_emc_likelihood_valid", (DL_FUNC) &_EMC2_emc_likelihood_valid, 1},
     {"_EMC2_accumulatr_context_valid", (DL_FUNC) &_EMC2_accumulatr_context_valid, 1},
     {"_EMC2_dlba", (DL_FUNC) &_EMC2_dlba, 6},
     {"_EMC2_plba", (DL_FUNC) &_EMC2_plba, 6},

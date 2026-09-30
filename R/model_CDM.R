@@ -226,7 +226,6 @@ CDM <- function(){
       ),
       exception = c(sv = 0, t0 = 0)
     ),
-    Ttransform = function(pars, dadm) { pars },
     # Random function: directly call rCDM with per-trial parameters
     rfun = function(data = NULL, pars) rCDM(pars, attr(pars, "ok")),
     # Density function used by the log-likelihood (captures preloaded bessel constants)
@@ -678,7 +677,6 @@ SDM <- function() {
       ),
       exception = c(sv = 0, t0 = 0)
     ),
-    Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rSDM(pars, attr(pars, "ok")),
     dfun = function(rt, R, R2, pars) dSDM(rt, R, R2, pars)
   )
@@ -746,7 +744,6 @@ HSDM <- function() {
       ),
       exception = c(sv = 0, t0 = 0)
     ),
-    Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rHSDM(pars, attr(pars, "ok")),
     dfun = function(rt, R, R2, R3, pars) dHSDM(rt, R, R2, R3, pars)
   )
@@ -806,7 +803,6 @@ PSDM <- function() {
       ),
       exception = c(sv = 0, t0 = 0)
     ),
-    Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rPSDM(pars, attr(pars, "ok")),
     dfun = function(rt, R, pars) dPSDM(rt, R, pars)
   )
@@ -870,7 +866,6 @@ PHSDM <- function() {
       ),
       exception = c(sv = 0, t0 = 0)
     ),
-    Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rPHSDM(pars, attr(pars, "ok")),
     dfun = function(rt, R, R2, pars) dPHSDM(rt, R, R2, pars)
   )

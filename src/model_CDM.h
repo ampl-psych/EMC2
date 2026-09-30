@@ -261,10 +261,9 @@ inline double log_i0_stable_scalar(double x) {
 } // namespace cdm_internal
 
 // Returns log-density per trial (R_NegInf if invalid)
-inline NumericVector c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, LogicalVector is_ok) {
+inline void c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
-  NumericVector out(N);
 
   // Extract columns by index according to R model: v, theta, a, t0, s, sv
   NumericVector v   = pars(_, 0);
@@ -342,15 +341,13 @@ inline NumericVector c_dCDM(NumericVector rts, NumericVector Rs, NumericMatrix p
     out[i] = log_raw;
   }
 
-  return out;
 }
 
 // Returns log-density per trial for SDM (R, R2)
-inline NumericVector c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
-                            NumericMatrix pars, LogicalVector is_ok) {
+inline void c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
+                            NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
-  NumericVector out(N);
 
   NumericVector v   = pars(_, 0);
   NumericVector th1 = pars(_, 1);
@@ -416,15 +413,13 @@ inline NumericVector c_dSDM(NumericVector rts, NumericVector Rs, NumericVector R
     out[i] = log_density_core_scalar(log_fpt, tt, ai, vi, sig2, svi, cos_term, 3, log_surface);
   }
 
-  return out;
 }
 
 // Returns log-density per trial for HSDM (R, R2, R3)
-inline NumericVector c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s, NumericVector R3s,
-                             NumericMatrix pars, LogicalVector is_ok) {
+inline void c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s, NumericVector R3s,
+                             NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
-  NumericVector out(N);
 
   NumericVector v   = pars(_, 0);
   NumericVector th1 = pars(_, 1);
@@ -499,14 +494,12 @@ inline NumericVector c_dHSDM(NumericVector rts, NumericVector Rs, NumericVector 
     out[i] = log_density_core_scalar(log_fpt, tt, ai, vi, sig2, svi, cos_term, 4, log_surface);
   }
 
-  return out;
 }
 
 // Returns log-density per trial for PSDM (R)
-inline NumericVector c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, LogicalVector is_ok) {
+inline void c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
-  NumericVector out(N);
 
   NumericVector v   = pars(_, 0);
   NumericVector th1 = pars(_, 1);
@@ -574,15 +567,13 @@ inline NumericVector c_dPSDM(NumericVector rts, NumericVector Rs, NumericMatrix 
     out[i] = log_raw;
   }
 
-  return out;
 }
 
 // Returns log-density per trial for PHSDM (R, R2)
-inline NumericVector c_dPHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
-                              NumericMatrix pars, LogicalVector is_ok) {
+inline void c_dPHSDM(NumericVector rts, NumericVector Rs, NumericVector R2s,
+                              NumericMatrix pars, const std::vector<int>& is_ok, NumericVector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
-  NumericVector out(N);
 
   NumericVector v   = pars(_, 0);
   NumericVector th1 = pars(_, 1);
@@ -663,7 +654,6 @@ inline NumericVector c_dPHSDM(NumericVector rts, NumericVector Rs, NumericVector
     out[i] = log_raw;
   }
 
-  return out;
 }
 
 

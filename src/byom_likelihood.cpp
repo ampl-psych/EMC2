@@ -94,13 +94,14 @@ public:
     }
     mapping_.reset(mapping_api_.create(input_names, observation_designs,
       mapping_links(parameter_names, List(specification["transform"])), coefficient_links));
+    mapping_api_.prepare(mapping_.get(), scratch_);
     bounds = prepare_bounds(parameters, List(specification["bound"]));
   }
 
-  void evaluate(const Eigen::Ref<const byom::Vec>& candidate) {
+  template<class Derived>
+  void evaluate(const Eigen::MatrixBase<Derived>& candidate) {
     coefficients_.head(sampled_) = candidate;
-    byom::Mat mapped = mapping_api_.evaluate(mapping_.get(), coefficients_, scratch_);
-    std::copy(mapped.data(), mapped.data() + mapped.size(), parameters.base.begin());
+    mapping_api_.evaluate_into(mapping_.get(), coefficients_, scratch_, parameters.base.begin());
   }
 };
 
@@ -108,16 +109,14 @@ public:
 // survive every proposal batch; only candidate values and work buffers change.
 class PreparedLikelihood {
   DataFrame data_;
-  std::string type_;
   double min_ll_;
-  int rows_, responses_ = 1;
+  int rows_;
   PreparedMapping mapping_;
   std::vector<int> row_ok_;
-  IntegerVector expand_;
-  NumericVector outcomes_;
-  NativeRaceEvaluator native_race_;
+  NativeEvaluator native_;
 
   List context_;
+  SEXP native_context_ = R_NilValue;
   AccumulatRBridgePlan bridge_;
   NumericMatrix runtime_;
   IntegerVector trial_counts_;
@@ -130,14 +129,15 @@ class PreparedLikelihood {
 public:
   PreparedLikelihood(const DataFrame& data, const List& specification,
                      const CharacterVector& coefficient_names, double min_ll)
-    : data_(clone(data)), type_(as<std::string>(specification["c_name"])),
+    : data_(clone(data)),
       min_ll_(min_ll), rows_(data_.nrows()), mapping_(rows_, specification, coefficient_names),
       row_ok_(rows_, 1) {
     if (rows_ < 1) stop("A likelihood component must contain observation rows");
-    if (type_ == "AccumulatR") {
+    const std::string type = as<std::string>(specification["c_name"]);
+    if (type == "AccumulatR") {
       context_ = specification["accumulatr_context"];
-      SEXP native = context_["native"];
-      if (TYPEOF(native) != EXTPTRSXP || !R_ExternalPtrAddr(native))
+      native_context_ = context_["native"];
+      if (TYPEOF(native_context_) != EXTPTRSXP || !R_ExternalPtrAddr(native_context_))
         stop("AccumulatR likelihood context is missing");
       List recipe = context_["bridge"];
       bridge_ = prepare_accumulatr_bridge(recipe, mapping_.parameters, mapping_.bounds);
@@ -160,31 +160,13 @@ public:
         if (!slot) weight_columns_.push_back(j);
       }
       accumulatr_ = accumulatr::loglik_trials_ccallable();
-    } else if (type_ == "MRI" || type_ == "MRI_AR1") {
-      outcomes_ = extract_y(data_);
     } else {
-      const std::vector<std::string> supported = {"DDM", "CDM", "PSDM", "PHSDM",
-        "ORDERED_PROBIT", "ORDERED_LOGIT", "MULTINOMIAL_LOGIT", "LNR", "LBA", "RDM", "RDM-A0"};
-      if (std::find(supported.begin(), supported.end(), type_) == supported.end())
-        stop("Unsupported native BYOM likelihood '%s'", type_.c_str());
-      if (type_ == "LNR" || type_ == "LBA" || type_ == "RDM" || type_ == "RDM-A0")
-        native_race_ = prepare_native_race(type_, data_, mapping_.parameters, min_ll_);
-      expand_ = data_.attr("expand");
-      if (!expand_.size()) stop("Native likelihood data need trial expansion indices");
-      if (type_ == "ORDERED_PROBIT" || type_ == "ORDERED_LOGIT" ||
-          type_ == "MULTINOMIAL_LOGIT" || native_race_) {
-        IntegerVector levels = data_["lR"];
-        responses_ = unique(levels).size();
-        if (responses_ < 1 || rows_ % responses_)
-          stop("Response rows must form complete trial blocks");
-      }
-      int trials = rows_ / responses_;
-      for (int index : expand_) if (index < 1 || index > trials)
-        stop("Trial expansion index is out of range");
+      native_ = prepare_native_likelihood(type, data_, mapping_.parameters, min_ll_);
     }
   }
 
-  double evaluate(const Eigen::Ref<const byom::Vec>& candidate) {
+  template<class Derived>
+  double evaluate(const Eigen::MatrixBase<Derived>& candidate) {
     mapping_.evaluate(candidate);
     if (accumulatr_) {
       bool all_valid = check_bounds(mapping_.parameters, bridge_.active_bounds, row_ok_);
@@ -200,7 +182,7 @@ public:
         if (!valid || sum > 1) { row_ok_[row] = 0; all_valid = false; }
       }
       if (!all_valid) prepare_accumulatr_trial_ok(row_ok_, rows_per_trial_, trial_ok_);
-      accumulatr_(context_["native"], runtime_, data_,
+      accumulatr_(native_context_, runtime_, data_,
         all_valid ? R_NilValue : static_cast<SEXP>(trial_ok_), min_ll_, trial_loglik_.begin());
       double result = 0;
       for (int trial = 0; trial < trial_counts_.size(); ++trial)
@@ -209,25 +191,7 @@ public:
     }
 
     check_bounds(mapping_.parameters, mapping_.bounds, row_ok_);
-    if (native_race_) return native_race_(mapping_.parameters, row_ok_);
-    NumericMatrix& pars = mapping_.parameters.base;
-    if (type_ == "DDM")
-      return c_log_likelihood_DDM(pars, data_, rows_, expand_, min_ll_, row_ok_);
-    if (type_ == "CDM")
-      return c_log_likelihood_CDM(pars, data_, rows_, expand_, min_ll_, row_ok_);
-    if (type_ == "PSDM")
-      return c_log_likelihood_PSDM(pars, data_, rows_, expand_, min_ll_, row_ok_);
-    if (type_ == "PHSDM")
-      return c_log_likelihood_PHSDM(pars, data_, rows_, expand_, min_ll_, row_ok_);
-    if (type_ == "MRI" || type_ == "MRI_AR1")
-      return type_ == "MRI_AR1"
-        ? c_log_likelihood_MRI_white(pars, outcomes_, row_ok_, rows_, pars.ncol(), min_ll_)
-        : c_log_likelihood_MRI(pars, outcomes_, row_ok_, rows_, pars.ncol(), min_ll_);
-    trial_bounds(row_ok_, responses_);
-    if (type_ == "MULTINOMIAL_LOGIT")
-      return c_log_likelihood_multinomial_logit(pars, data_, responses_, expand_, min_ll_, row_ok_);
-    return c_log_likelihood_ordered(pars, data_, responses_, expand_, min_ll_, row_ok_,
-                                    type_ == "ORDERED_PROBIT");
+    return native_(mapping_.parameters, row_ok_);
   }
 };
 
@@ -274,16 +238,18 @@ SEXP emc_likelihood(List dadm_list, List specifications,
   for (int factor = 0; factor < dadm_list.size(); ++factor)
     factors->emplace_back(new PreparedLikelihood(DataFrame(dadm_list[factor]),
       List(specifications[factor]), coefficient_names, min_ll));
-  const int columns = coefficient_names.size();
-  auto callback = new byom::Likelihood([factors, columns](int factor, const byom::Mat& candidates) {
-    if (factor < 0 || factor >= static_cast<int>(factors->size()) || candidates.cols() != columns)
-      throw std::invalid_argument("Native likelihood factor or coefficient dimensions are invalid");
+  auto callback = new byom::Likelihood([factors](int factor, const byom::Mat& candidates) {
     byom::Vec result(candidates.rows());
     for (int row = 0; row < candidates.rows(); ++row) {
-      byom::Vec candidate = candidates.row(row).transpose();
-      result[row] = (*factors)[factor]->evaluate(candidate);
+      result[row] = (*factors)[factor]->evaluate(candidates.row(row).transpose());
     }
     return result;
   });
   return XPtr<byom::Likelihood>(callback, true, Rf_install(byom::likelihood_pointer_tag));
+}
+
+// [[Rcpp::export]]
+bool emc_likelihood_valid(SEXP pointer) {
+  return TYPEOF(pointer) == EXTPTRSXP && R_ExternalPtrAddr(pointer) &&
+    R_ExternalPtrTag(pointer) == Rf_install(byom::likelihood_pointer_tag);
 }

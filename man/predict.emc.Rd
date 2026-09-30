@@ -12,7 +12,9 @@
   new_individuals = FALSE,
   seed = NULL,
   data = NULL,
-  ...
+  expand = 1L,
+  functions = NULL,
+  return_trialwise_parameters = FALSE
 )
 }
 \arguments{
@@ -30,7 +32,11 @@
 
 \item{data}{Optional simulation data, with the model's participant identities.}
 
-\item{...}{Arguments passed to make_data.}
+\item{expand}{Number of repetitions of supplied observation rows.}
+
+\item{functions}{Named functions creating observation covariates.}
+
+\item{return_trialwise_parameters}{Attach mapped observation parameters.}
 }
 \value{
 Simulated data with postn and attributes pars and draw_indices.

@@ -4,10 +4,9 @@
 #include <Rcpp.h>
 using namespace Rcpp;
 
-double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, std::vector<int> is_ok,
+double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, const std::vector<int>& is_ok,
                             int n, int m,
-                            double min_ll = std::log(1e-10)) {
-  NumericVector y_hat(n);
+                            double min_ll, NumericVector& y_hat, NumericVector& ll) {
 
 
   // Compute row sums of betas and accumulate for overall mean
@@ -20,7 +19,6 @@ double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, std::vector<int
 
   }
 
-  NumericVector ll(n);
 
   // LL calculation
   for (int i = 0; i < n; i++) {
@@ -37,10 +35,9 @@ double c_log_likelihood_MRI(NumericMatrix pars, NumericVector y, std::vector<int
   ll[ll < min_ll] = min_ll;
   return sum(ll);
 }
-double c_log_likelihood_MRI_white(NumericMatrix pars, NumericVector y, std::vector<int> is_ok,
+double c_log_likelihood_MRI_white(NumericMatrix pars, NumericVector y, const std::vector<int>& is_ok,
                                         int n, int m,
-                                        double min_ll = std::log(1e-10)) {
-  NumericVector y_hat(n);
+                                        double min_ll, NumericVector& y_hat, NumericVector& ll) {
 
   // Compute row sums of the betas (assumed to be in the first m-2 columns)
   for (int i = 0; i < n; i++) {
@@ -52,7 +49,6 @@ double c_log_likelihood_MRI_white(NumericMatrix pars, NumericVector y, std::vect
 
   }
 
-  NumericVector ll(n);
 
   // For the first observation: use the stationary variance directly.
   // sigma is assumed to be the stationary standard deviation (last column of pars).

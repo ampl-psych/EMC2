@@ -29,15 +29,15 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
                             rt_resolution = NULL)
   if (model$c_name %in% c("MRI", "MRI_AR1"))
     reporting <- .mri_reporting_rows(reporting, design, model)
-  likelihood_data <- .likelihood_rows(reporting, design, model, compress, rt_resolution)
-  prepared <- dm_list(likelihood_data)
   designs <- BYOM::parameter_designs(get_designs_expanded(reporting),
                                       outputs = names(model$p_types))
+  attr(reporting, "designs") <- lapply(designs, compress_design)
+  likelihood_data <- .likelihood_rows(reporting, design, model, compress, rt_resolution)
+  prepared <- dm_list(likelihood_data)
   coefficients <- unique(unlist(lapply(designs, colnames), use.names = FALSE))
   coefficients <- setdiff(coefficients, names(design$constants))
   parameters <- names(designs)
   links <- model$transform$func[parameters]
-  links[is.na(links)] <- "identity"
   links[links == "pnorm"] <- "probit"
   offset <- stats::setNames(rep(0, length(parameters)), parameters)
   multiplier <- stats::setNames(rep(1, length(parameters)), parameters)
@@ -99,8 +99,7 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
       context <- attr(data, "AccumulatR_bridge")
       context$native <- model$native_context()
     }
-    list(designs = BYOM::parameter_designs(get_designs_expanded(data),
-                                          outputs = names(model$p_types)), constants = x$design$constants,
+    list(designs = get_designs_expanded(data), constants = x$design$constants,
          c_name = model$c_name, bound = model$bound, transform = model$transform,
          pre_transform = model$pre_transform, p_types = names(model$p_types),
          accumulatr_context = context)
@@ -124,7 +123,8 @@ fit <- function(x, ...) UseMethod("fit")
 #' @export
 fit.emc <- function(x, iterations = 2000L, warmup = 1000L, seed = 20260812,
                     checkpoint = NULL, resume = FALSE, ...) {
-  x$model$likelihoods <- list(.emc_likelihood(x))
+  if (!emc_likelihood_valid(x$model$likelihoods[[1L]]$pointer))
+    x$model$likelihoods <- list(.emc_likelihood(x))
   x$fit <- BYOM::sample_mcmc(x$model, iterations = iterations, chains = x$settings$chains,
     warmup = warmup, seed = seed, checkpoint = checkpoint, resume = resume, ...)
   x
