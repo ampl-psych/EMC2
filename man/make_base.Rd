@@ -104,8 +104,8 @@ design_RDM <- design(
   trend   = trend
 )
 
-emc <- make_emc(data, design_RDM, type = "single")
-attr(emc[[1]]$data[[1]], "covariate_coding")
+dadm <- EMC2:::design_model(data, design_RDM)
+attr(dadm, "covariate_coding")
 
 
 # --- Multiple covariate coding (advantage + sum, for RL-ARD models) ---

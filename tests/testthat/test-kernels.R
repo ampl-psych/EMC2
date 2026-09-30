@@ -9,8 +9,8 @@ make_tiny_design <- function(trend, ...) {
                 model = LNR, report_p_vector = FALSE))
 }
 
-make_minimal_emc <- function(trend, n_trials=5, covariate1=1:5, ...) {
-  ## This *ONLY* creates an EMC object with the covariates. Kernel pars are ignored
+kernel_fixture <- function(trend, n_trials=5, covariate1=1:5, ...) {
+  # Compile data and design without initializing a sampler.
   this_design <- make_tiny_design(trend, ...)
   p_vector <- sampled_pars(this_design, doMap = FALSE)  # no kernel pars
 
@@ -24,10 +24,17 @@ make_minimal_emc <- function(trend, n_trials=5, covariate1=1:5, ...) {
   dat <- make_data(p_vector, this_design, n_trials = n_trials, covariates = covariates)
 
 
-  emc <- make_emc(dat, this_design, type='single')
-  return(emc)
+  list(design = this_design, data = EMC2:::design_model(dat, this_design, verbose = FALSE))
 }
 
+
+kernel_matrix <- function(kernel_pars, fixture) {
+  model <- fixture$design$model()
+  pars <- sampled_pars(fixture$design)
+  pars[names(kernel_pars)] <- kernel_pars
+  out <- EMC2:::get_pars_oo(t(pars), fixture$data, model, return_kernel_matrix = TRUE)
+  out[, grepl(paste0("^", names(model$trend$kernels)[1L], "\\."), colnames(out)), drop = FALSE]
+}
 
 # lin_incr ----------------------------------------------------------------
 trend_lin_incr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'lin_incr')))
@@ -35,98 +42,98 @@ trend_lin_incr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'li
 #                             cov_names = 'covariate1',
 #                             kernels = 'lin_incr')
 kernel_pars <- NULL
-emc <- make_minimal_emc(trend_lin_incr)
+emc <- kernel_fixture(trend_lin_incr)
 expected_output <- 1:5
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("lin_incr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # lin_decr ----------------------------------------------------------------
 trend_lin_decr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'lin_decr')))
 kernel_pars <- NULL
-emc <- make_minimal_emc(trend_lin_decr)
+emc <- kernel_fixture(trend_lin_decr)
 expected_output <- -(1:5)
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("lin_decr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # exp_decr ----------------------------------------------------------------
 trend_exp_decr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'exp_decr')))
 kernel_pars <- c('m.d_ed'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_exp_decr, covariate1 = covariate1)
+emc <- kernel_fixture(trend_exp_decr, covariate1 = covariate1)
 expected_output <- exp(-exp(kernel_pars) * covariate1)
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("exp_decr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # exp_incr ----------------------------------------------------------------
 trend_exp_incr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'exp_incr')))
 kernel_pars <- c('m.d_ei'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_exp_incr, covariate1 = covariate1)
+emc <- kernel_fixture(trend_exp_incr, covariate1 = covariate1)
 expected_output <- 1-exp(-exp(kernel_pars) * covariate1)
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("exp_incr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # pow_decr ----------------------------------------------------------------
 trend_pow_decr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'pow_decr')))
 kernel_pars <- c('m.d_pd'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_pow_decr, covariate1 = covariate1)
+emc <- kernel_fixture(trend_pow_decr, covariate1 = covariate1)
 expected_output = (1 + covariate1)^(-exp(kernel_pars))
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("pow_decr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # pow_incr ----------------------------------------------------------------
 trend_pow_incr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'pow_incr')))
 kernel_pars <- c('m.d_pi'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_pow_incr, covariate1 = covariate1)
+emc <- kernel_fixture(trend_pow_incr, covariate1 = covariate1)
 expected_output <- 1-(1 + covariate1)^(-exp(kernel_pars))
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("pow_incr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # poly2: Quadratic polynomial: k = d1 * c + d2 * c^2 -----------
 trend_poly2 <- make_trend(make_base('m', 'add', make_kernel('covariate1', 'poly2')))
 kernel_pars <- c('m.d1'=1, 'm.d2'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_poly2, covariate1 = covariate1)
+emc <- kernel_fixture(trend_poly2, covariate1 = covariate1)
 expected_output <- kernel_pars[[1]]*covariate1+kernel_pars[[2]]*covariate1^2
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("poly2_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # poly3: Cubic polynomial: k = d1 * c + d2 * c^2 + d3 * c^3 ----------
 trend_poly3 <- make_trend(make_base('m', 'add', make_kernel('covariate1', 'poly3')))
 kernel_pars <- c('m.d1'=1, 'm.d2'=1, 'm.d3'=1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_poly3, covariate1 = covariate1)
+emc <- kernel_fixture(trend_poly3, covariate1 = covariate1)
 expected_output <- kernel_pars[[1]]*covariate1+kernel_pars[[2]]*covariate1^2+kernel_pars[[3]]*covariate1^3
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("poly3_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 # poly4: Quartic polynomial: k = d1 * c + d2 * c^2 + d3 * c^3 + d4 * c^4 ---------
 trend_poly4 <- make_trend(make_base('m', 'add', make_kernel('covariate1', 'poly4')))
 kernel_pars <- c('m.d1'=1, 'm.d2'=1, 'm.d3'=1, 'm.d4'=.1)
 covariate1 <- 1:5
-emc <- make_minimal_emc(trend_poly4, covariate1 = covariate1)
+emc <- kernel_fixture(trend_poly4, covariate1 = covariate1)
 expected_output <- kernel_pars[[1]]*covariate1+kernel_pars[[2]]*covariate1^2+kernel_pars[[3]]*covariate1^3+kernel_pars[[4]]*covariate1^4
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("poly4_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 
@@ -137,11 +144,11 @@ test_that("poly4_Rcpp", {
 trend_delta <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'delta')))
 kernel_pars <- c('m.q0'=0.5, 'm.alpha'=qnorm(0.2))
 covariate1 <- c(NA, 1, NA, 1, NA)
-emc <- make_minimal_emc(trend_delta, covariate1 = covariate1)
+emc <- kernel_fixture(trend_delta, covariate1 = covariate1)
 expected_output <- matrix(c(0.5, 0.5, 0.6, 0.6, 0.68)) # manually computed for this specific covariate + parameter vector
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("delta_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 
@@ -149,11 +156,11 @@ test_that("delta_Rcpp", {
 trend_delta2lr <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'delta2lr')))
 kernel_pars <- c('m.q0'=0.5, 'm.alphaPos'=qnorm(0.5), 'm.alphaNeg' = qnorm(0.25))
 covariate1 <- c(NA, 1, NA, 0, NA)
-emc <- make_minimal_emc(trend_delta2lr, covariate1 = covariate1)
+emc <- kernel_fixture(trend_delta2lr, covariate1 = covariate1)
 expected_output <- matrix(c(0.5, 0.5, 0.75, 0.75, 0.5625)) # manually computed for this specific covariate + parameter vector
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("delta2lr_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 
@@ -173,10 +180,10 @@ test_that("delta2lr_Rcpp", {
 # do_switch <- abs(delta_fast - delta_slow) > kernel_pars[4]
 # expected_output <- delta_slow
 # expected_output[do_switch] <- delta_fast[do_switch]
-# emc <- make_minimal_emc(trend_delta2kernel, n_trials=8, covariate1 = covariate1)
-# all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+# emc <- kernel_fixture(trend_delta2kernel, n_trials=8, covariate1 = covariate1)
+# all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 # test_that("delta2kernel_Rcpp", {
-#   expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+#   expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 # })
 
 
@@ -184,11 +191,11 @@ test_that("delta2lr_Rcpp", {
 trend_delta <- make_trend(make_base('m', 'lin', make_kernel('covariate1', 'delta', kernel_args = list(q_reset_column='do_reset'))))
 kernel_pars <- c('m.q0'=0, 'm.alpha'=qnorm(0.2))
 covariate1 <- c(1, 1, 1, 1, 1)
-emc <- make_minimal_emc(trend_delta, covariate1 = covariate1, do_reset=c(F,F,T,F,F))
+emc <- kernel_fixture(trend_delta, covariate1 = covariate1, do_reset=c(F,F,T,F,F))
 expected_output <- matrix(c(0, 0.2, 0, 0.2, 0.36)) # manually computed for this specific covariate + parameter vector
-all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 test_that("delta_Rcpp", {
-  expect_snapshot(matrix(apply_kernel(kernel_pars, emc)))
+  expect_snapshot(matrix(kernel_matrix(kernel_pars, emc)))
 })
 
 
@@ -210,16 +217,16 @@ covariate_matrix <- matrix(c(NA,NA,  1,  1,
 covariates <- data.frame(covariate_matrix)
 colnames(covariates) <- paste0('covariate', 1:4)
 covariates$do_reset <- rep(FALSE, 5)
-emc <- make_minimal_emc(trend_delta,
+emc <- kernel_fixture(trend_delta,
                         covariate1 = covariates$covariate1,
                         covariate2 = covariates$covariate2,
                         covariate3 = covariates$covariate3,
                         covariate4 = covariates$covariate4,
                         do_reset=c(F,F,F,T,F))
 kernel_pars <- c('m.q0'=0, 'm.alpha'=0.2)
-apply_kernel(kernel_pars, emc)
+kernel_matrix(kernel_pars, emc)
 ## looks ok...
-# all.equal(matrix(apply_kernel(kernel_pars, emc)), matrix(expected_output))
+# all.equal(matrix(kernel_matrix(kernel_pars, emc)), matrix(expected_output))
 
 
 # ----------------------------------------------------------------------------~
@@ -234,8 +241,8 @@ covariate1 <- c(
   0, 1, 0, 0, 0, 0, 1, NA, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, NA, 0, 1, 0, 0
 )
 
-make_minimal_emc_wrap <- function(kernel_name, output_code = 1L) {
-  make_minimal_emc(
+kernel_fixture_wrap <- function(kernel_name, output_code = 1L) {
+  kernel_fixture(
     trend = make_trend(
       make_base(
         target_parameter = "m",
@@ -262,7 +269,7 @@ output_types <- c("mean")
 emc <- setNames(lapply(
   X = output_codes,
   FUN = function(x) {
-    make_minimal_emc_wrap("beta_binomial", output_code = x)
+    kernel_fixture_wrap("beta_binomial", output_code = x)
   }
 ), output_types)
 snapshot_list <- vector(mode = "list", length = 3L)
@@ -281,7 +288,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 snapshot_list[["uniform"]] <- list(
@@ -294,7 +301,7 @@ reset_column <- rep(FALSE, times = length(covariate1))
 reset_idx <- floor(length(covariate1)/2)
 reset_column[reset_idx] <- TRUE
 
-emc_reset <- make_minimal_emc(
+emc_reset <- kernel_fixture(
   trend = make_trend(
     make_base(
       target_parameter = "m",
@@ -316,7 +323,7 @@ true_out <- beta_binomial(
   x = covariate1, a0 = exp(kernel_pars[1]), b0 = exp(kernel_pars[2]),
   belief_reset = reset_column
 )
-emc_out <- as.numeric(apply_kernel(kernel_pars, emc_reset))
+emc_out <- as.numeric(kernel_matrix(kernel_pars, emc_reset))
 all.equal(emc_out, true_out)
 identical(emc_out[1], emc_out[reset_idx])
 snapshot_list[["uniform_reset"]] <- list(
@@ -340,7 +347,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 snapshot_list[["informative"]] <- list(
@@ -356,7 +363,7 @@ test_that("beta_binomial_Rcpp", {expect_snapshot(snapshot_list)})
 emc <- lapply(
   X = output_codes,
   FUN = function(x) {
-    make_minimal_emc_wrap("beta_binomial_decay", output_code = x)
+    kernel_fixture_wrap("beta_binomial_decay", output_code = x)
   }
 )
 names(emc) <- output_types
@@ -375,7 +382,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 # conclude with test snapshot
@@ -388,7 +395,7 @@ test_that("beta_binomial_decay_Rcpp", {
 emc <- lapply(
   X = output_codes,
   FUN = function(x) {
-    make_minimal_emc_wrap("beta_binomial_window", output_code = x)
+    kernel_fixture_wrap("beta_binomial_window", output_code = x)
   }
 )
 names(emc) <- output_types
@@ -409,7 +416,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 snapshot_list[["uniform"]] <- list(
@@ -418,7 +425,7 @@ snapshot_list[["uniform"]] <- list(
 )
 
 # test belief resetting
-emc_reset <- make_minimal_emc(
+emc_reset <- kernel_fixture(
   trend = make_trend(
     make_base(
       target_parameter = "m",
@@ -441,7 +448,7 @@ true_out <- beta_binomial(
   window = exp(kernel_pars[3]),
   belief_reset = reset_column
 )
-emc_out <- as.numeric(apply_kernel(kernel_pars, emc_reset))
+emc_out <- as.numeric(kernel_matrix(kernel_pars, emc_reset))
 all.equal(emc_out, true_out)
 identical(emc_out[1], emc_out[reset_idx])
 snapshot_list[["uniform_reset"]] <- list(
@@ -459,7 +466,7 @@ test_that("beta_binomial_window_Rcpp", {
 emc <- lapply(
   X = output_codes,
   FUN = function(x) {
-    make_minimal_emc_wrap("dbm", output_code = x)
+    kernel_fixture_wrap("dbm", output_code = x)
   }
 )
 names(emc) <- output_types
@@ -483,7 +490,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 
@@ -491,12 +498,12 @@ emc_out_bb <- sapply(
   X = output_codes,
   FUN = function(x) {
     as.numeric(
-      apply_kernel(
+      kernel_matrix(
         kernel_pars = c(
           "m.a0" = log(mean(covariate1, na.rm = TRUE) * 10),
           "m.b0" = log((1 - mean(covariate1, na.rm = TRUE)) * 10)
         ),
-        emc = make_minimal_emc_wrap("beta_binomial", output_code = x)
+        emc = kernel_fixture_wrap("beta_binomial", output_code = x)
       )
     )
   }
@@ -528,7 +535,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 
@@ -583,7 +590,7 @@ true_out <- sapply(
 )
 emc_out <- sapply(
   X = emc,
-  FUN = function(x) {as.numeric(apply_kernel(kernel_pars, x))}
+  FUN = function(x) {as.numeric(kernel_matrix(kernel_pars, x))}
 )
 all.equal(emc_out, true_out)
 
@@ -593,7 +600,7 @@ snapshot_list[["cp_real"]] <- list(
 )
 
 # test belief resetting
-emc_reset <- make_minimal_emc(
+emc_reset <- kernel_fixture(
   trend = make_trend(
     make_base(
       target_parameter = "m",
@@ -616,7 +623,7 @@ true_out <- dbm(
   s0 = exp(kernel_pars[3]),
   belief_reset = reset_column
 )
-emc_out <- as.numeric(apply_kernel(kernel_pars, emc_reset))
+emc_out <- as.numeric(kernel_matrix(kernel_pars, emc_reset))
 all.equal(emc_out, true_out)
 identical(emc_out[1], emc_out[reset_idx])
 snapshot_list[["cp_real_reset"]] <- list(
@@ -667,7 +674,7 @@ true_out <- c(
   0.3248, 0.5993, 0.4633
 )
 
-emc <- make_minimal_emc(
+emc <- kernel_fixture(
   trend = make_trend(
     make_base(
       target_parameter = "m",
@@ -683,9 +690,9 @@ emc <- make_minimal_emc(
   covariate1 = covariate1
 )
 
-emc <- make_minimal_emc_wrap("tpm", output_code = 1L)
+emc <- kernel_fixture_wrap("tpm", output_code = 1L)
 kernel_pars <- c("m.cp" =  qnorm(0.2), "m.a0" = log(1), "m.b0" = log(1))
-emc_out <- as.numeric(apply_kernel(kernel_pars, emc))
+emc_out <- as.numeric(kernel_matrix(kernel_pars, emc))
 
 # NB after thorough debugging, it turns out that the output from the Matlab toolbox
 # is offset by one index relative to our output. Specifically, in Matlab,
@@ -701,67 +708,6 @@ all.equal(emc_out[-1], true_out[-length(true_out)], tolerance = 1e-3)
 test_that("tpm_Rcpp", {
   expect_snapshot(list(Matlab = true_out, emc = emc_out))
 })
-
-
-
-# # Custom kernel -- only C -------------------------------------------------
-# This cannot be part of that-test :-( but we can still use it for manual tests...
-# Write a custom kernel to a separate file
-# tf <- tempfile(fileext = ".cpp")
-# writeLines(c(
-#   "// [[Rcpp::depends(EMC2)]]",
-#   "#include <Rcpp.h>",
-#   "#include \"EMC2/userfun.hpp\"",
-#   "",
-#   "// Example: two params (a, b) and two inputs (covariate1, t0)",
-#   "Rcpp::NumericVector custom_kernel(Rcpp::NumericMatrix kernel_pars, Rcpp::NumericMatrix input) {",
-#   "  int n = input.nrow();",
-#   "  Rcpp::NumericVector out(n, 0.0);",
-#   "  for (int i = 0; i < n; ++i) {",
-#   "    double a = (kernel_pars.ncol() > 0) ? kernel_pars(i, 0) : 0.0;",
-#   "    double b = (kernel_pars.ncol() > 1) ? kernel_pars(i, 1) : 0.0;",
-#   "    double in1 = input(i, 0);  // covariate1",
-#   "    double in2 = input(i, 1);  // t0",
-#   "    if ((i % 2) == 0) out[i] = (Rcpp::NumericVector::is_na(in1) ? 0.0 : in1) + a;",
-#   "    else              out[i] = (Rcpp::NumericVector::is_na(in2) ? 0.0 : in2) * b;",
-#   "  }",
-#   "  return out;",
-#   "}",
-#   "",
-#   "// Export pointer maker for registration",
-#   "// [[Rcpp::export]]",
-#   "SEXP EMC2_make_custom_kernel_ptr();",
-#   "EMC2_MAKE_PTR(custom_kernel)"
-# ), tf)
-#
-# # Register with parameter names, transforms, and a default base
-# ck <- register_kernel(
-#   kernel_parameters = c("a", "b"),
-#   file = tf,
-#   transforms = c(a = "identity", b = "pnorm")
-# #  base = "add"
-# )
-# kernel <- make_kernel('custom', 'covariate1', par_input='t0', custom_kernel = ck)
-# trend_custom <- make_trend(make_base('add', target_parameter='m', kernel=kernel))
-#
-
-##
-# kernel_pars <- c('m.a'=0.1, 'm.b'=1)
-# covariate1 <- c(NA, 1, 2, 0, 20, 2, 1)
-# t0 <- matrix(rep(0.2, length(covariate1)))
-# colnames(t0) <- 't0'
-# emc <- make_minimal_emc(trend_custom, covariate1 = covariate1, n_trials=7)
-# expected_output <- matrix(NA, nrow=length(covariate1))
-# a <- rep(kernel_pars['m.a'], length(covariate1))
-# b <- rep(kernel_pars['m.b'], length(covariate1))
-# for(i in 1:length(covariate1)) {
-#   if((i%%2) == 1) {  # NB: Rcpp does 0-based indexing, so i%%2 == 0 corresponds to (i+1)%%2 here
-#     expected_output[i] <- ifelse(is.na(covariate1[i]), 0, covariate1[i])+a[i]
-#   } else {
-#     expected_output[i] <- ifelse(is.na(t0[i]), 0, t0[i])*pnorm(b)[i] # note that we need to pnorm b here!
-#   }
-# }
-# all.equal(matrix(apply_kernel(kernel_pars, emc, input_pars=t0)), matrix(expected_output))
 
 
 

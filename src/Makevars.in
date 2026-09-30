@@ -1,3 +1,4 @@
+CXX_STD = CXX17
 # src/Makevars.in — processed by ./configure into src/Makevars
 # Do not edit src/Makevars directly; edit this file instead.
 

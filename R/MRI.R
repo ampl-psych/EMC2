@@ -25,9 +25,15 @@ apply_contrasts <- function(events, contrast = NULL, cell_coding = FALSE, remove
     design <- matrix(1, nrow = nrow(events))
     colnames(design) <- factor_name
   } else if(cell_coding){
-    design <- model.matrix(as.formula(paste0("~ 0 + ", factor_name)), events)
+    design <- BYOM::design_matrix(as.formula(paste0("~ 0 + ", factor_name)),
+                                  events[, factor_name, drop = FALSE])$matrix
+    colnames(design) <- paste0(factor_name, levels(events[[factor_name]]))
   } else {
-    design <- model.matrix(as.formula(paste0("~ ", factor_name)), events)
+    coding <- stats::contrasts(events[[factor_name]])
+    design <- BYOM::design_matrix(as.formula(paste0("~ ", factor_name)),
+                                  events[, factor_name, drop = FALSE],
+                                  stats::setNames(list(coding), factor_name))$matrix
+    colnames(design) <- c("(Intercept)", paste0(factor_name, colnames(coding)))
     colnames(design)[1] <- paste0(factor_name, "0")
     if(remove_intercept) design <- design[, -1, drop = FALSE]
   }
@@ -604,7 +610,7 @@ design_fmri <- function(design_matrix,
 
   design <- list(Flist = Flist, model = model, Ffactors = list(subjects = subjects))
   attr(design, "design_matrix") <- lapply(design_matrix, FUN=function(x) {
-    y <- x[,colnames(x) != 'subjects']
+    y <- x[,colnames(x) != 'subjects', drop = FALSE]
     DM_tmp <- data.matrix(y)
     rownames(DM_tmp) <- NULL
     return(DM_tmp)
@@ -1276,6 +1282,31 @@ make_mri_sampling_design <- function(design, sampled_p_names){
   return(out)
 }
 
+.mri_reporting_rows <- function(data, design, model) {
+  matrices <- attr(design, "design_matrix")
+  subjects <- levels(droplevels(data$subjects))
+  if (!setequal(names(matrices), subjects))
+    stop("MRI design matrices must name every observed subject.")
+  columns <- colnames(matrices[[1L]])
+  full <- matrix(0, nrow(data), length(columns), dimnames = list(NULL, columns))
+  for (subject in subjects) {
+    rows <- which(data$subjects == subject)
+    current <- matrices[[subject]]
+    if (nrow(current) != length(rows) || !identical(colnames(current), columns))
+      stop("MRI design rows and coefficient columns must align with each subject's observations.")
+    full[rows, ] <- current
+  }
+  parameters <- names(model$p_types)
+  attr(data, "designs") <- make_mri_sampling_design(full, parameters)
+  attr(data, "design_matrix") <- NULL
+  attr(data, "model") <- design$model
+  attr(data, "p_names") <- parameters
+  attr(data, "sampled_p_names") <- setdiff(parameters, names(design$constants))
+  attr(data, "expand") <- seq_len(nrow(data))
+  attr(data, "s_expand") <- attr(data, "s_data") <- data$subjects
+  data
+}
+
 
 make_data_wrapper_MRI <- function(parameters, data, design){
   data_list <- list()
@@ -1296,9 +1327,4 @@ make_data_fMRI <- function(parameters, model, data, design, ...){
   pars <- get_pars_matrix_oo(parameters, data, model())
   data[, !colnames(data) %in% c("subjects", "run", "time", "trials")] <- model()$rfun(pars)
   return(data)
-}
-
-add_design_fMRI_predict <- function(design, emc){
-  design$fMRI_design <- lapply(emc[[1]]$data, function(x) return(attr(x,"designs")))
-  return(design)
 }

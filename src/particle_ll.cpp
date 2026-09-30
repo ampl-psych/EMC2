@@ -9,6 +9,7 @@
 #include "ParamTable.h"
 #include "TrendEngine.h"
 #include "math_utils.h"
+#include "likelihood_bridge.h"
 
 // Model headers — each includes RaceSpec.h themselves
 #include "model_LBA.h"
@@ -27,18 +28,7 @@ bool accumulatr_context_valid(SEXP context) {
   return TYPEOF(context) == EXTPTRSXP && R_ExternalPtrAddr(context) != nullptr;
 }
 
-struct AccumulatRBridgePlan {
-  struct Binding {
-    int destination;
-    int source;
-    int length;
-  };
-
-  SEXP parameter_names, defaults, sources, bounds;
-  std::vector<Binding> bindings;
-  std::vector<BoundSpec> active_bounds;
-
-  bool matches(const Rcpp::List& bridge, const ParamTable& table,
+bool AccumulatRBridgePlan::matches(const Rcpp::List& bridge, const ParamTable& table,
                const Rcpp::List& bound_definition) const {
     if (defaults != static_cast<SEXP>(bridge["defaults"]) ||
         sources != static_cast<SEXP>(bridge["source_names"]) ||
@@ -49,10 +39,9 @@ struct AccumulatRBridgePlan {
       if (STRING_ELT(parameter_names, i) != STRING_ELT(table.base_names, i)) return false;
     }
     return true;
-  }
-};
+}
 
-static const AccumulatRBridgePlan& accumulatr_bridge_plan(
+const AccumulatRBridgePlan& accumulatr_bridge_plan(
     const Rcpp::List& bridge,
     const ParamTable& parameter_table,
     const Rcpp::List& bound_definition,
@@ -121,7 +110,7 @@ static const AccumulatRBridgePlan& accumulatr_bridge_plan(
   return *plan;
 }
 
-static void fill_accumulatr_runtime_parameters(
+void fill_accumulatr_runtime_parameters(
     const ParamTable& parameter_table,
     const AccumulatRBridgePlan& plan,
     Rcpp::NumericMatrix& runtime) {
@@ -133,7 +122,7 @@ static void fill_accumulatr_runtime_parameters(
   }
 }
 
-static void prepare_accumulatr_trial_ok(
+void prepare_accumulatr_trial_ok(
     const std::vector<int>& row_ok,
     const int rows_per_trial,
     Rcpp::LogicalVector& trial_ok) {
@@ -473,6 +462,38 @@ double c_log_likelihood_race(ParamTable& pt,
     sum_ll += clamp(ll_ptr[exp_ptr[i] - 1]);
   }
   return sum_ll;
+}
+
+NativeRaceEvaluator prepare_native_race(const std::string& type, const DataFrame& data,
+                                        const ParamTable& parameters, double min_ll) {
+  NumericVector lR = data["lR"], rts = data["rt"];
+  IntegerVector expand = data.attr("expand");
+  LogicalVector winner = data["winner"];
+  const int n_acc = unique(lR).length();
+  std::vector<int> idx_win, idx_los;
+  idx_win.reserve(data.nrows());
+  idx_los.reserve(data.nrows());
+  const bool has_race = data.containsElementNamed("RACE");
+  NumericVector nacc;
+  CharacterVector levels;
+  if (has_race) { nacc = data["RACE"]; levels = nacc.attr("levels"); }
+  for (int row = 0; row < data.nrows(); ++row) {
+    if (winner[row]) idx_win.push_back(row);
+    else if (!has_race || lR[row] <= std::atoi(levels[nacc[row] - 1]))
+      idx_los.push_back(row);
+  }
+  NumericVector ll_row(data.nrows()), ll_trial(idx_win.size());
+  RaceScratch scratch;
+  scratch.reserve(std::max(idx_win.size(), idx_los.size()));
+  RaceModelSetup setup = make_race_setup(type, parameters);
+  return [rts, winner, expand, n_acc, min_ll, setup, idx_win = std::move(idx_win),
+          idx_los = std::move(idx_los), ll_row, ll_trial,
+          scratch = std::move(scratch)](ParamTable& table, std::vector<int>& ok) mutable {
+    lr_all(ok, n_acc);
+    std::fill(ll_row.begin(), ll_row.end(), 1.0);
+    return c_log_likelihood_race(table, setup, rts, winner, ok, idx_win, idx_los,
+                                 expand, min_ll, n_acc, ll_row, ll_trial, scratch);
+  };
 }
 
 
@@ -886,63 +907,13 @@ NumericVector calc_ll(NumericMatrix particle_matrix, DataFrame data, NumericVect
   // Race models (RDM, LBA, LNR)
   // -----------------------------------------------------------------------
   } else {
-    NumericVector lR     = data["lR"];
-    IntegerVector expand = data.attr("expand");
-    const int n_acc      = unique(lR).length();
-    NumericVector rts    = data["rt"];
-    LogicalVector winner = data["winner"];
-
-    // Precompute winner/loser index lists (once, outside particle loop)
-    std::vector<int> idx_win, idx_los;
-    idx_win.reserve(n_trials);
-    idx_los.reserve(n_trials);
-    int* win_flag = LOGICAL(winner);
-
-    // Pre-read RACE info needed for phantom filtering
-    const bool has_race_col = (sum(contains(data.names(), "RACE")) == 1);
-    NumericVector   NACC;
-    CharacterVector vals_NACC;
-    if (has_race_col) {
-      NACC      = data["RACE"];
-      vals_NACC = NACC.attr("levels");
-    }
-
-    // Identify which rows in the dadm correspond to winners, to losers, and which should be skipped entirely
-    for (int i = 0; i < n_trials; ++i) {
-      if (win_flag[i]) {
-        idx_win.push_back(i);
-      } else {
-        // skip phantom accumulators — data-dependent, built once
-        if (has_race_col && lR[i] > atoi(vals_NACC[NACC[i] - 1])) continue;
-        idx_los.push_back(i);
-      }
-    }
-    const int n_winners = (int)idx_win.size();
-
-    // Scratch buffers (reused across particles)
-    NumericVector ll_row(n_trials);  // stores (log)likelihood of row in dadm
-    NumericVector ll_trial(n_winners); // stores (log)likelihood of trials
-
-    RaceScratch scratch;
-    scratch.reserve(std::max((int)idx_win.size(), (int)idx_los.size()));
-
-    // Race model setup
-    RaceModelSetup setup = make_race_setup(type, ctx.param_table);
-
-    // Begin particle loop
+    NativeRaceEvaluator evaluate = prepare_native_race(std::string(type.get_cstring()), data,
+                                                       ctx.param_table, min_ll);
     for (int i = 0; i < n_particles; ++i) {
-      std::fill(is_ok.begin(), is_ok.end(), 1);
       if (i > 0) ctx.param_table.fill_from_particle_row(ctx.particle_matrix, i, ctx.pm_col_to_base_idx);
       run_pars_pipeline(ctx.param_table, designs, trend_runtime_ptr, cache);
       c_do_bound_pt(ctx.param_table, bound_specs, is_ok);
-      lr_all(is_ok, n_acc);
-      std::fill(ll_row.begin(), ll_row.end(), 1.0);
-      lls[i] = c_log_likelihood_race(
-        ctx.param_table, setup,  // operates directly on param_table - no need for param extraction
-        rts, winner, is_ok,
-        idx_win, idx_los, expand,
-        min_ll, n_acc, ll_row, ll_trial,
-        scratch);
+      lls[i] = evaluate(ctx.param_table, is_ok);
     }
   }
 
@@ -970,6 +941,15 @@ List get_pars_c_wrapper(NumericMatrix particle_matrix,
   const int n_particles = particle_matrix.nrow();
   const bool has_lR     = (sum(contains(data.names(), "lR")) == 1);
   const int n_lR        = has_lR ? unique(IntegerVector(data["lR"])).length() : 1;
+
+  if (trend.isNull()) {
+    if (return_kernel_matrix)
+      stop("return_kernel_matrix requested but no trend was provided");
+    List specification = List::create(_["designs"] = designs, _["p_types"] = designs.names(),
+      _["constants"] = constants, _["bound"] = bounds, _["transform"] = transforms,
+      _["pre_transform"] = pretransforms);
+    return map_parameters_byom(particle_matrix, specification, n_trials, n_lR, return_all_pars);
+  }
 
   // Shared setup
   PipelineContext ctx = make_pipeline_context(particle_matrix, data, constants,

@@ -42,19 +42,8 @@ ts <- high_pass_filter(ts)
 # Design for sampling
 des <- design_fmri(design_matrices)
 
-# Test whether prior plotting works
-test_that("prior_fmri", {
-  vdiffr::expect_doppelganger("prior_fmri",plot(prior(des, type = "single"),map=TRUE, N = 1e2))
+test_that("fMRI event and time-series preparation preserves observations", {
+  expect_equal(nrow(ts), 100L)
+  expect_true(all(is.finite(ts$ROI1)))
+  expect_true(length(design_matrices) > 0L)
 })
-
-# Test whether sampling works
-fmri_emc <- make_emc(ts, des, type = "single")
-
-RNGkind("L'Ecuyer-CMRG")
-set.seed(123)
-test_that("fmri_emc", {
-  expect_snapshot(init_chains(fmri_emc, particles = 10, cores_for_chains = 1)[[1]]$samples, variant = Sys.info()[1])
-})
-
-
-

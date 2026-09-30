@@ -1,7 +1,7 @@
 # lin_incr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,]    1
@@ -13,7 +13,7 @@
 # lin_decr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,]   -1
@@ -25,7 +25,7 @@
 # exp_decr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
                    [,1]
       [1,] 6.598804e-02
@@ -37,7 +37,7 @@
 # exp_incr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
                 [,1]
       [1,] 0.9340120
@@ -49,7 +49,7 @@
 # pow_decr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
                   [,1]
       [1,] 0.151955223
@@ -61,7 +61,7 @@
 # pow_incr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
                 [,1]
       [1,] 0.8480448
@@ -73,7 +73,7 @@
 # poly2_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,]    2
@@ -85,7 +85,7 @@
 # poly3_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,]    3
@@ -97,7 +97,7 @@
 # poly4_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
             [,1]
       [1,]   3.1
@@ -109,7 +109,7 @@
 # delta_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,] 0.50
@@ -121,7 +121,7 @@
 ---
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
            [,1]
       [1,] 0.00
@@ -133,7 +133,7 @@
 # delta2lr_Rcpp
 
     Code
-      matrix(apply_kernel(kernel_pars, emc))
+      matrix(kernel_matrix(kernel_pars, emc))
     Output
              [,1]
       [1,] 0.5000

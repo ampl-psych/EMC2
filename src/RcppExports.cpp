@@ -2,6 +2,7 @@
 // Generator token: 10BE3573-1514-4C36-9D1C-5A225CD40393
 
 #include <RcppArmadillo.h>
+#include <RcppEigen.h>
 #include <Rcpp.h>
 
 using namespace Rcpp;
@@ -20,6 +21,20 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// emc_likelihood
+SEXP emc_likelihood(List dadm_list, List specifications, CharacterVector coefficient_names, double min_ll);
+RcppExport SEXP _EMC2_emc_likelihood(SEXP dadm_listSEXP, SEXP specificationsSEXP, SEXP coefficient_namesSEXP, SEXP min_llSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type dadm_list(dadm_listSEXP);
+    Rcpp::traits::input_parameter< List >::type specifications(specificationsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type coefficient_names(coefficient_namesSEXP);
+    Rcpp::traits::input_parameter< double >::type min_ll(min_llSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_likelihood(dadm_list, specifications, coefficient_names, min_ll));
+    return rcpp_result_gen;
+END_RCPP
+}
 // EMC2_call_custom_trend
 Rcpp::NumericVector EMC2_call_custom_trend(Rcpp::NumericMatrix trend_pars, Rcpp::NumericMatrix input, SEXP funptrSEXP);
 RcppExport SEXP _EMC2_EMC2_call_custom_trend(SEXP trend_parsSEXP, SEXP inputSEXP, SEXP funptrSEXPSEXP) {
@@ -30,51 +45,6 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type input(inputSEXP);
     Rcpp::traits::input_parameter< SEXP >::type funptrSEXP(funptrSEXPSEXP);
     rcpp_result_gen = Rcpp::wrap(EMC2_call_custom_trend(trend_pars, input, funptrSEXP));
-    return rcpp_result_gen;
-END_RCPP
-}
-// sp_new
-Rcpp::List sp_new(const int iter, const arma::cube& lambda_varimax, const int q, const int p, const int dim_all_c, const arma::mat& all_c, const arma::mat& lambda_hat, const arma::uvec& st, arma::mat cost_matrix, arma::mat perm);
-RcppExport SEXP _EMC2_sp_new(SEXP iterSEXP, SEXP lambda_varimaxSEXP, SEXP qSEXP, SEXP pSEXP, SEXP dim_all_cSEXP, SEXP all_cSEXP, SEXP lambda_hatSEXP, SEXP stSEXP, SEXP cost_matrixSEXP, SEXP permSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const int >::type iter(iterSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type lambda_varimax(lambda_varimaxSEXP);
-    Rcpp::traits::input_parameter< const int >::type q(qSEXP);
-    Rcpp::traits::input_parameter< const int >::type p(pSEXP);
-    Rcpp::traits::input_parameter< const int >::type dim_all_c(dim_all_cSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type all_c(all_cSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type lambda_hat(lambda_hatSEXP);
-    Rcpp::traits::input_parameter< const arma::uvec& >::type st(stSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type cost_matrix(cost_matrixSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type perm(permSEXP);
-    rcpp_result_gen = Rcpp::wrap(sp_new(iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm));
-    return rcpp_result_gen;
-END_RCPP
-}
-// calculate_subject_means
-arma::mat calculate_subject_means(const Rcpp::List& group_designs, const arma::colvec& params);
-RcppExport SEXP _EMC2_calculate_subject_means(SEXP group_designsSEXP, SEXP paramsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type group_designs(group_designsSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type params(paramsSEXP);
-    rcpp_result_gen = Rcpp::wrap(calculate_subject_means(group_designs, params));
-    return rcpp_result_gen;
-END_RCPP
-}
-// draw_alpha_from_design
-arma::cube draw_alpha_from_design(const Rcpp::List& group_designs, const arma::mat& mu, const arma::cube& var);
-RcppExport SEXP _EMC2_draw_alpha_from_design(SEXP group_designsSEXP, SEXP muSEXP, SEXP varSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type group_designs(group_designsSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type var(varSEXP);
-    rcpp_result_gen = Rcpp::wrap(draw_alpha_from_design(group_designs, mu, var));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -621,10 +591,8 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
+    {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
     {"_EMC2_EMC2_call_custom_trend", (DL_FUNC) &_EMC2_EMC2_call_custom_trend, 3},
-    {"_EMC2_sp_new", (DL_FUNC) &_EMC2_sp_new, 10},
-    {"_EMC2_calculate_subject_means", (DL_FUNC) &_EMC2_calculate_subject_means, 2},
-    {"_EMC2_draw_alpha_from_design", (DL_FUNC) &_EMC2_draw_alpha_from_design, 3},
     {"_EMC2_dlba", (DL_FUNC) &_EMC2_dlba, 6},
     {"_EMC2_plba", (DL_FUNC) &_EMC2_plba, 6},
     {"_EMC2_dWald", (DL_FUNC) &_EMC2_dWald, 5},

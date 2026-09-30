@@ -2,51 +2,39 @@
 % Please edit documentation in R/plotting.R
 \name{pairs_posterior}
 \alias{pairs_posterior}
-\title{Plot Within-Chain Correlations}
+\title{Plot dependence between jointly sampled parameters}
 \usage{
 pairs_posterior(
-  emc,
-  selection = "alpha",
-  scale_subjects = TRUE,
+  x,
+  selection = "mean",
+  scale = "natural",
+  formula = NULL,
+  variables = NULL,
+  N = 500L,
   do_plot = TRUE,
-  N = 500,
   ...
 )
 }
 \arguments{
-\item{emc}{An emc object}
+\item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
 
-\item{selection}{A Character string. Indicates which parameter type to
-plot (\code{alpha}, \code{mu}, \code{variance}, \code{covariance}, \code{correlation}).}
+\item{selection}{One of individual, mean, variance, covariance or correlation.}
 
-\item{scale_subjects}{Boolean. To standardize each participant with \code{selection = "alpha"},
-by subtracting the mean and divding by the standard deviation. This ensures the plot has every participant on the same scale.}
+\item{scale}{One of coefficient, linear or natural.}
 
-\item{do_plot}{Boolean. Whether to plot the pairs plot, if \code{FALSE}, only the correlations
-are returned.}
+\item{formula}{Optional formula retaining conditions to summarize.}
 
-\item{N}{Integer for maximum number of iterations used (defaults to 500).
-If number of samples in stage or selection exceeds N, a random subset will be taken of size N}
+\item{variables}{Optional parameter names to retain.}
 
-\item{...}{Optional arguments that can be passed to \code{get_pars}}
+\item{N}{Maximum number of joint draws to plot.}
+
+\item{do_plot}{Whether to display the pairs plot.}
+
+\item{...}{Arguments passed to graphics::pairs.}
 }
 \value{
-Invisibly returns a matrix with the correlations between the parameters.
+Invisibly returns the empirical correlation matrix.
 }
 \description{
-Plots within-chain parameter correlations (upper triangle) and corresponding
-scatterplots (lower triangle) to visualize parameter sloppiness.
-}
-\details{
-If \code{selection = alpha} the parameter chains are concatenated across participants,
-(after standardizing if \code{scale_subjects = TRUE}) and then correlated.
-}
-\examples{
-\donttest{
-# Plot the sloppiness for the individual-level subjects
-pairs_posterior(samples_LNR, selection = "alpha")
-
-# We can also choose group-level parameters and subsets of the parameter space
-pairs_posterior(samples_LNR, use_par = c("m", "t0"), selection = "sigma2")
-}
+Plot dependence between jointly sampled parameters
 }

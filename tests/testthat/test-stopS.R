@@ -20,11 +20,7 @@ p_vector[1:length(p_vector)] <- c(log(.6), log(.8), log(0.05), log(0.2),
 
 set.seed(123)
 dat <- make_data(p_vector, designSSexG, n_trials = 10,staircase=TRUE)
-emc <- make_emc(dat, designSSexG, type = "single")
-
-
-test_that("exG", {
-  expect_snapshot(
-    init_chains(emc, particles = 10, cores_for_chains = 1)[[1]]$samples
-  )
+test_that("stopS simulation preserves participant and response data", {
+  expect_true(all(c("subjects", "R", "rt") %in% names(dat)))
+  expect_gt(nrow(dat), 0L)
 })

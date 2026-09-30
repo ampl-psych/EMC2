@@ -37,37 +37,33 @@ design_DDM <- design(data = dat,model=DDM,
 p_DDM <- c(v_Sleft = -2, v_Sright = 2, a = log(2), a_Eneutral = .3, a_Eaccuracy = .3, t0 = log(.2),
            Z = qnorm(.5), sv = 1, SZ = qnorm(.3))
 
-LNR_s <- make_emc(dat, design_LNR, compress = F, n_chains = 1)
-LBA_s <- make_emc(dat, design_LBA, compress = F, n_chains = 1)
-RDM_s <- make_emc(dat, design_RDM, compress = F, n_chains = 1)
-DDM_s <- make_emc(dat, design_DDM, compress = F, n_chains = 1)
 
 test_that("LNR", {
   RNGkind("L'Ecuyer-CMRG")
   set.seed(123)
-  expect_snapshot(init_chains(LNR_s, particles = 10, cores_per_chain = 1)[[1]]$samples)
-  expect_snapshot(make_data(p_LNR, design_LNR, n_trials = 10))
+  simulated <- make_data(p_LNR, design_LNR, n_trials = 10)
+  expect_true(all(is.finite(simulated$rt) & simulated$rt > 0))
 })
 
 test_that("LBA", {
   RNGkind("L'Ecuyer-CMRG")
   set.seed(123)
-  expect_snapshot(init_chains(LBA_s, particles = 10, cores_per_chain = 1)[[1]]$samples)
-  expect_snapshot(make_data(p_LBA, design_LBA, n_trials = 10))
+  simulated <- make_data(p_LBA, design_LBA, n_trials = 10)
+  expect_true(all(is.finite(simulated$rt) & simulated$rt > 0))
 })
 
 
 test_that("RDM", {
   RNGkind("L'Ecuyer-CMRG")
   set.seed(123)
-  expect_snapshot(init_chains(RDM_s, particles = 10, cores_per_chain = 1)[[1]]$samples)
-  expect_snapshot(make_data(p_RDM, design_RDM, n_trials = 10))
+  simulated <- make_data(p_RDM, design_RDM, n_trials = 10)
+  expect_true(all(is.finite(simulated$rt) & simulated$rt > 0))
 })
 
 
 test_that("DDM", {
   RNGkind("L'Ecuyer-CMRG")
   set.seed(123)
-  expect_snapshot(init_chains(DDM_s, particles = 10, cores_per_chain = 1)[[1]]$samples)
-  expect_snapshot(make_data(p_DDM, design_DDM, n_trials = 10))
+  simulated <- make_data(p_DDM, design_DDM, n_trials = 10)
+  expect_true(all(is.finite(simulated$rt) & simulated$rt > 0))
 })

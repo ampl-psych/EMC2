@@ -1,37 +1,3 @@
-robust_hist <- function(ps, breaks = 50, cutoff = 0.0015, do_plot = TRUE, prob = FALSE, ...){
-  ps <- ps[abs(ps) < 1000]
-  for(i in 1:log10(length(ps))){
-    cuts <- cut(ps, breaks = breaks)
-    tab_cuts <- table(cuts)
-    good_cuts <- tab_cuts/length(ps) > cutoff
-    ps <- ps[cuts %in% names(good_cuts)[good_cuts]]
-  }
-  if(do_plot){
-    hist(ps, breaks = breaks, freq = !prob, ...)
-  } else{
-    return(ps)
-  }
-}
-robust_density <- function(ps,r,bw,adjust,use_robust=FALSE)
-  # density estimate over range r (to avoid outlier influence, used
-  # here for hyper co/variance which can have long tails)
-{
-  if (use_robust) {
-    # isin <- ps>r[1]*.9 & ps < r[2]*1.1
-    isin <- ps> 0 & ps < r[2]*1.1
-    p <- mean(isin)
-    psc <- ps[isin]
-    if (length(psc)<10) {
-      dens <- density(ps)
-      dens$y[1:length(dens$y)] <- 0
-    } else {
-      dens <- density(psc,bw=bw,adjust=adjust)
-      dens$y <- p*dens$y
-    }
-    dens
-  } else density(ps,bw=bw,adjust=adjust)
-}
-
 plot_roc <- function(data,signalFactor="S",zROC=FALSE,qfun=NULL,main="",lim=NULL)
 
 {
@@ -53,82 +19,73 @@ plot_roc <- function(data,signalFactor="S",zROC=FALSE,qfun=NULL,main="",lim=NULL
   invisible(ctab)
 }
 
-#' Plot Within-Chain Correlations
-#'
-#' Plots within-chain parameter correlations (upper triangle) and corresponding
-#' scatterplots (lower triangle) to visualize parameter sloppiness.
-#'
-#' If ``selection = alpha`` the parameter chains are concatenated across participants,
-#' (after standardizing if ``scale_subjects = TRUE``) and then correlated.
-#'
-#' @param emc An emc object
-#' @param selection A Character string. Indicates which parameter type to
-#' plot (`alpha`, `mu`, `variance`, `covariance`, `correlation`).
-#' @param scale_subjects Boolean. To standardize each participant with ``selection = "alpha"``,
-#'  by subtracting the mean and divding by the standard deviation. This ensures the plot has every participant on the same scale.
-#' @param do_plot Boolean. Whether to plot the pairs plot, if ``FALSE``, only the correlations
-#' are returned.
-#' @param N Integer for maximum number of iterations used (defaults to 500).
-#' If number of samples in stage or selection exceeds N, a random subset will be taken of size N
-#' @param ... Optional arguments that can be passed to `get_pars`
-#' @return Invisibly returns a matrix with the correlations between the parameters.
-#' @examples \donttest{
-#' # Plot the sloppiness for the individual-level subjects
-#' pairs_posterior(samples_LNR, selection = "alpha")
-#'
-#' # We can also choose group-level parameters and subsets of the parameter space
-#' pairs_posterior(samples_LNR, use_par = c("m", "t0"), selection = "sigma2")
-#' }
+#' Plot dependence between jointly sampled parameters
+#' @inheritParams draws
+#' @param variables Optional parameter names to retain.
+#' @param N Maximum number of joint draws to plot.
+#' @param do_plot Whether to display the pairs plot.
+#' @param ... Arguments passed to graphics::pairs.
+#' @return Invisibly returns the empirical correlation matrix.
 #' @export
+pairs_posterior <- function(x, selection = "mean", scale = "natural", formula = NULL,
+                            variables = NULL, N = 500L, do_plot = TRUE, ...) {
+  values <- parameters(x, selection, scale, formula)
+  if (!is.null(variables)) values <- posterior::subset_draws(values, variable = variables)
+  values <- posterior::as_draws_matrix(values)
+  if (nrow(values) > N) values <- values[sample.int(nrow(values), N), , drop = FALSE]
+  if (do_plot) graphics::pairs(values, ...)
+  invisible(stats::cor(values))
+}
 
-pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
-                            do_plot=TRUE,N=500, ...)
-{
-  if(!is(emc, "emc")) stop("input must be an emc object")
-  panel.hist <- function(x, ...)
-  {
-    usr <- par("usr"); on.exit(par(usr))
-    par(usr = c(usr[1:2], 0, 1.5) )
-    h <- hist(x, plot = FALSE)
-    breaks <- h$breaks; nB <- length(breaks)
-    y <- h$counts; y <- y/max(y)
-    rect(breaks[-nB], 0, breaks[-1], y, col = "cyan", ...)
+#' Plot posterior parameter densities or chain traces
+#' @inheritParams draws
+#' @param variables Optional parameter names to retain.
+#' @param type Density plot or trace plot by chain.
+#' @param prior Overlay the corresponding prior density.
+#' @param n_prior Number of joint prior draws for an overlay.
+#' @param layout Optional graphics panel layout.
+#' @param ... Arguments passed to plot or matplot.
+#' @return Invisibly returns the selected posterior draws array.
+#' @export
+plot_pars <- function(x, selection = "mean", scale = "natural", formula = NULL,
+                      variables = NULL, type = c("density", "trace"), prior = FALSE,
+                      n_prior = 1000L, layout = NULL, ...) {
+  type <- match.arg(type)
+  values <- parameters(x, selection, scale, formula)
+  if (!is.null(variables)) values <- posterior::subset_draws(values, variable = variables)
+  variables <- posterior::variables(values)
+  prior_values <- NULL
+  if (prior) {
+    if (!inherits(x, "emc")) stop("A compiled EMC2 model is needed for a prior overlay")
+    prior_values <- parameters(BYOM::sample_prior(x$model, n_prior), selection, scale, formula)
+    prior_values <- posterior::as_draws_matrix(posterior::subset_draws(prior_values, variable = variables))
   }
-
-  ## put correlations on the upper panels,
-  panel.cor <- function(x, y, prefix = "", ...)
-  {
-    usr <- par("usr"); on.exit(par(usr))
-    par(usr = c(0, 1, 0, 1))
-    r <- round(cor(x, y),3)
-    txt <- format(c(r, 0.123456789), digits = 3)[1]
-    txt <- paste0(prefix, txt)
-    text(0.5, 0.5, txt, cex = 2)
-  }
-
-  do_scale <- function(df) {
-    for (i in levels(df[,1])) {
-      isin <- df[,1]==i
-      df[isin,2] <- (df[isin,2]-mean(df[isin,2]))/sd(df[isin,2])
+  oldpar <- graphics::par(no.readonly = TRUE)
+  on.exit(graphics::par(oldpar))
+  if (is.null(layout)) layout <- coda_setmfrow(Nparms = length(variables))
+  graphics::par(mfrow = layout)
+  dots <- list(...)
+  for (name in variables) {
+    chains <- values[, , name, drop = FALSE]
+    dim(chains) <- dim(values)[1:2]
+    if (type == "trace") {
+      do.call(graphics::matplot, c(list(x = seq_len(nrow(chains)), y = chains),
+        add_defaults(dots, type = "l", lty = 1, xlab = "Iteration", ylab = name)))
+    } else {
+      posterior_values <- as.numeric(chains)
+      density <- if (length(unique(posterior_values)) > 1L) stats::density(posterior_values) else NULL
+      prior_density <- if (!is.null(prior_values) && length(unique(prior_values[, name])) > 1L)
+        stats::density(prior_values[, name]) else NULL
+      limits <- range(posterior_values, if (!is.null(prior_values)) prior_values[, name])
+      height <- max(1, density$y, prior_density$y)
+      do.call(graphics::plot, c(list(x = limits, y = c(0, height)),
+        add_defaults(dots, type = "n", xlab = name, ylab = "Density")))
+      if (!is.null(prior_density)) graphics::lines(prior_density, col = "grey60", lty = 2) else
+        if (!is.null(prior_values)) graphics::abline(v = prior_values[1L, name], col = "grey60", lty = 2)
+      if (!is.null(density)) graphics::lines(density) else graphics::abline(v = posterior_values[1L])
     }
-    df[,2]
   }
-  dots <- add_defaults(list(...), stage = "sample")
-  use_par <- dots$use_par
-  N <- min(chain_n(emc)[,dots$stage], N)
-  pmat <- do.call(parameters, c(list(emc,selection=selection, N=N), fix_dots(dots, get_pars)))
-  if (selection=="alpha") {
-    if (length(levels(pmat$subjects))>1 && scale_subjects)
-      for (i in names(pmat)[-1]) pmat[,i] <- do_scale(pmat[,c("subjects",i)])
-    pmat <- pmat[,-1]
-  }
-  if (do_plot) suppressWarnings(
-    pairs(pmat,diag.panel = panel.hist,upper.panel = panel.cor))
-  rs <- cor(pmat)
-  r.names <- outer(dimnames(rs)[[1]],dimnames(rs)[[2]],paste,sep="~")[upper.tri(rs)]
-  rs <- rs[upper.tri(rs)]
-  names(rs) <- r.names
-  invisible(rs)
+  invisible(values)
 }
 
 #' Likelihood Profile Plots
@@ -222,301 +179,6 @@ profile_plot <- function(data, design, p_vector, range = .5, layout = NA,
   return(round(out, 3))
 }
 
-#' Plots Density for Parameters
-#'
-#' Plots the posterior and prior density for selected parameters of a model.
-#' Full range of samples manipulations described in `get_pars`.
-#'
-#' @param emc An emc object
-#' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.
-#' @param selection A Character string. Indicates which parameter type to use (e.g., `alpha`, `mu`, `sigma2`, `correlation`).
-#' @param show_chains Boolean (defaults to `FALSE`) plots a separate density for each chain.
-#' @param plot_prior Boolean. If ``TRUE`` will overlay prior density in the plot (default in red)
-#' @param N Integer. How many prior samples to draw
-#' @param use_prior_lim Boolean. If `TRUE` will use xlimits based on prior density, otherwise based on posterior density.
-#' @param lpos Character. Where to plot the contraction statistic.
-#' @param true_pars A vector or emc object. Can be used to visualize recovery.
-#' If a vector will plot a vertical line for each parameter at the appropriate place.
-#' If an emc object will plot the densities of the object as well, assumed to be the data-generating posteriors.
-#' @param all_subjects Boolean. Will plot the densities of all (selected) subjects overlaid with the group-level distribution
-#' @param prior_args A list. Optional additional arguments to be passed to plot.default for the plotting of the prior density (see `par()`)
-#' @param true_args A list. Optional additional arguments to be passed to plot.default for the plotting of the true parameters (see `par()`)
-#' @param ... Optional arguments that can be passed to `get_pars`, `density`, or `plot.default` (see `par()`)
-#'
-#' @return An invisible return of the contraction statistics for the selected parameter type
-#' @export
-#'
-#' @examples
-#' # Full range of possibilities described in get_pars
-#' plot_pars(samples_LNR)
-#' # Or plot all subjects
-#' plot_pars(samples_LNR, all_subjects = TRUE, col = 'purple')
-#' # Or plot recovery
-#' true_emc <- samples_LNR # This would normally be the data-generating samples
-#' plot_pars(samples_LNR, true_pars = true_emc, true_args = list(col = 'blue'), adjust = 2)
-plot_pars <- function(emc,layout=NA, selection="mu", show_chains = FALSE, plot_prior = TRUE, N = 1e4,
-                      use_prior_lim = !all_subjects, lpos = "topright", true_pars = NULL, all_subjects = FALSE,
-                      prior_args = list(), true_args = list(), ...)
-{
-  if(!is(emc, "emc")) stop("input must be an emc object")
-  oldpar <- par(no.readonly = TRUE) # code line i
-  on.exit(par(oldpar)) # code line i + 1
-  dots <- list(...)
-  # allow for setting par outside of this function (needed because par(mfrow=...) always overwrites the cex argument as well)
-  set.par <- !isFALSE(dots$set.par)
-  dots$set.par <- NULL
-  type <- emc[[1]]$type
-  if(length(dots$subject) == 1 || emc[[1]]$n_subjects == 1) dots$by_subject <- TRUE
-  if(type == "single" & !(selection %in% c("LL", "alpha"))) selection <- "alpha"
-  if(all_subjects){
-    dots$by_subject <- TRUE; show_chains <- TRUE; selection <- "alpha"
-    true_pars <- NULL
-    if(is.null(dots$lwd)) dots$lwd <- .3
-  }
-
-  MCMC_samples <- do.call(get_pars, c(list(emc, selection = selection), fix_dots(dots, get_pars)))
-  if(all_subjects) {
-    MCMC_samples <- list(lapply(MCMC_samples, function(x) do.call(rbind, x)))
-    names(MCMC_samples) <- "subjects"
-  }
-  psamples <-  do.call(get_objects, c(list(sampler = emc, design = get_design(emc),
-                           type = type, sample_prior = T,
-                           selection = selection, N = N,
-                           prior = get_prior(emc)), fix_dots(dots, get_objects,consider_dots = F)))
-  pMCMC_samples <- do.call(get_pars, c(list(psamples, selection = selection, type = type),
-                                       fix_dots(dots, get_pars, exclude = c("thin", "filter", "chain", "subject"))))
-  if(length(pMCMC_samples) < length(MCMC_samples)) pMCMC_samples <- rep(pMCMC_samples, length(MCMC_samples))
-
-  true_MCMC_samples <- NULL
-  if(!is.null(true_pars)){
-    if(!is(true_pars, "emc")){
-      true_pars <- do.call(get_pars, c(list(emc, selection = selection, type = type, true_pars = true_pars),
-                                       fix_dots(dots, get_pars, exclude = c("thin", "filter", "chain"))))
-    } else{
-      true_MCMC_samples <- do.call(get_pars, c(list(true_pars, selection = selection), fix_dots(dots, get_pars)))
-      true_pars <- NULL
-    }
-  }
-
-
-  n_objects <- length(MCMC_samples)
-  contraction_list <- list()
-
-  for(i in 1:n_objects){
-    cur_mcmc <- MCMC_samples[[i]]
-    all_cols <- unique(unlist(lapply(cur_mcmc, colnames)))
-    cur_mcmc <- lapply(cur_mcmc, function(m) {
-      m <- cbind(m, matrix(NA_real_, nrow(m), length(setdiff(all_cols, colnames(m))),
-                           dimnames = list(NULL, setdiff(all_cols, colnames(m)))))
-      m[, all_cols, drop = FALSE]
-    })
-    merged <- do.call(rbind, cur_mcmc)
-    # merged <- do.call(rbind, cur_mcmc_filled)
-    if(!show_chains) {
-      cur_mcmc <- list(merged)
-      if(!is.null(true_MCMC_samples)) true_MCMC_samples[[i]] <- list(do.call(rbind, true_MCMC_samples[[i]]))
-    }
-    n_chains <- length(cur_mcmc)
-    n_pars <- ncol(merged)
-    cur_contraction <- setNames(numeric(n_pars), colnames(merged))
-    if(set.par) {
-      if(any(is.na(layout))){
-        par(mfrow = coda_setmfrow(Nchains = n_chains, Nparms = n_pars, nplots = 1))
-      } else{
-        par(mfrow=layout)
-      }
-    }
-    for(l in 1:n_pars){
-      denses <- lapply(cur_mcmc, function(x){
-        if(is.na(x[1,l])) return(NULL)
-        do.call(density, c(list(x[,l]), fix_dots(dots, density.default, consider_dots = FALSE)))
-      })
-      denses <- denses[!sapply(denses, is.null)]
-      xlim <- range(c(sapply(cur_mcmc, function(x) {
-        if(is.na(x[1,l])) return(NA)
-        range(x[,l])
-        }), true_pars[[i]][[1]][,l]), na.rm = TRUE)
-      ylim <- range(sapply(denses, function(x) return(range(x$y))))
-      if(ncol(pMCMC_samples[[i]][[1]]) != n_pars){
-        p_idx <- 1
-      } else{p_idx <- l}
-      if(plot_prior){
-        if(selection != "alpha"){
-          p_curr <- robust_hist(pMCMC_samples[[i]][[1]][,p_idx], do_plot = F)
-        } else{ p_curr <-  pMCMC_samples[[i]][[1]][,p_idx]}
-        pdenses <- do.call(density, c(list(p_curr), fix_dots(dots, density.default, consider_dots = FALSE)))
-        if(use_prior_lim){
-          xlim <- range(c(xlim, p_curr))
-          ylim <- range(c(ylim, pdenses$y))
-        }
-      }
-      if(!is.null(true_MCMC_samples)){
-        true_denses <- lapply(true_MCMC_samples[[i]], function(x){
-          if(is.na(x[1,l])) return(NULL)
-          do.call(density, c(list(x[,l]), fix_dots(dots, density.default, consider_dots = FALSE)))
-        })
-        xlim <- range(c(sapply(true_MCMC_samples[[i]], function(x) {
-          if(is.na(x[1,l])) return(NULL)
-          range(x[,l])
-        }), true_pars[[i]][[1]][,l]))
-        ylim <- range(c(sapply(true_denses, function(x) return(range(x$y))), ylim))
-      }
-      n_chains <- length(denses)
-      for(k in 1:n_chains){
-        x_name <- ifelse(n_objects == 1, names(MCMC_samples)[i], paste0(selection, ": ", names(MCMC_samples)[i]))
-        if(k == 1){
-          cur_dots <- add_defaults(dots, xlim = xlim, ylim = ylim, ylab = "Density",
-                                   xlab = x_name, main = colnames(cur_mcmc[[k]])[l])
-          do.call(plot, c(list(denses[[k]]), fix_dots_plot(cur_dots)))
-        } else{
-          do.call(lines, c(list(denses[[k]]), fix_dots_plot(cur_dots)))
-        }
-        if(!is.null(true_MCMC_samples)){
-          cur_true_args <- add_defaults(true_args, col = "darkgreen")
-          do.call(lines, c(list(true_denses[[k]]), fix_dots_plot(cur_true_args)))
-        }
-      }
-      if(!is.null(true_pars)){
-        cur_true_args <- add_defaults(true_args, col = "darkgreen", lwd = 1.5, lty = 2)
-        do.call(abline, c(list(v = true_pars[[i]][[1]][,l]), fix_dots_plot(cur_true_args)))
-      }
-      cur_contraction[l] <- 1-(var(merged[,l], na.rm = TRUE)/var(pMCMC_samples[[i]][[1]][,p_idx]))
-      if(plot_prior){
-        cur_prior_args <- add_defaults(prior_args, col = "red")
-        do.call(lines, c(list(pdenses), fix_dots_plot(cur_prior_args)))
-        if(!all_subjects) legend(lpos,legend=round(cur_contraction[l],3),bty="n",title="Contraction")
-      }
-    }
-    contraction_list[[x_name]] <- cur_contraction
-  }
-  return(invisible(contraction_list))
-}
-
-get_recovery_stats <- function(MCMC, true_MCMC, true_pars, CI){
-  quantiles = c(.5 - CI/2, .5, .5 + CI/2)
-  if(!is.null(true_MCMC)){
-    quants_true <- get_posterior_quantiles(true_MCMC, probs = quantiles)
-    true_pars <- quants_true[,"50%"]
-  }
-  if(is.list(true_pars)) true_pars <- unlist(true_pars)
-  quants <- get_posterior_quantiles(MCMC, probs = quantiles)
-  pearson <- cor(true_pars,quants[,"50%"],method="pearson")
-  spearman <- cor(true_pars,quants[,"50%"],method="spearman")
-  rmse <- sqrt(mean((true_pars - quants[,"50%"])^2))
-  coverage = 100*mean((quants[,3] > true_pars)  & (quants[,1] < true_pars))
-  if(is.null(true_MCMC)){
-    quants_true <- matrix(true_pars)
-    colnames(quants_true) <- "50%"
-  }
-  return(list(true = quants_true, recovered = quants,
-              pearson = pearson, spearman = spearman, rmse = rmse, coverage = coverage))
-}
-
-make_recov_summary <- function(stats){
-  out <- list()
-  rec <- stats$recovered
-  true <- stats$true
-  if(ncol(true) == 1){
-    miss <- rec[,"50%"] - true
-    out$quantiles <- cbind(rec, true, miss)
-    colnames(out$quantiles)[4:5] <- c("true", "miss")
-  } else{
-    out$recovered <- rec
-    out$true <- true
-    out$miss <- rec-true
-  }
-  out$stats <- setNames(c(stats$pearson, stats$spearman, stats$rmse, stats$coverage),
-                        c("pearson", "spearman", "rmse", "coverage"))
-  return(out)
-}
-
-
-# #' Plot MCMC
-# #'
-# #' Uses the coda plot functions that are applied per chain
-# #'
-# #' @param emc An emc object
-# #' @param selection A Character string. Indicates which parameter type to plot (e.g., `alpha`, `mu`, `sigma2`, `correlation`).
-# #' @param fun A plot function that takes a vector/mcmc object as input, e.g. cumuplot, acf
-# #' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.
-# #' @param plot_type type argument passed on to coda fun.
-# #' @param chain Integer, which chain to include, if more than 1 will make separate plots per chain.
-# #' @param ... Optional arguments that can be passed to `get_pars`,
-# #' the chosen coda plot function, or `plot.default` (see `par()`)
-# #'
-# #' @return A coda plot
-plot_mcmc <- function(emc, selection = "mu", fun = 'cumuplot', layout=NA, chain = 1,
-                      plot_type = NULL, ...)
-{
-  oldpar <- par(no.readonly = TRUE) # code line i
-  on.exit(par(oldpar)) # code line i + 1
-  dots <- list(...)
-  if(length(dots$subject) == 1 || emc[[1]]$n_subjects == 1) dots$by_subject <- TRUE
-  MCMC_samples <- do.call(get_pars, c(list(emc, selection = selection, chain = chain),
-                                      fix_dots(dots, get_pars)))
-
-  for(i in 1:length(MCMC_samples)){
-    for(k in 1:length(MCMC_samples[[i]])){
-      if(any(is.na(layout))){
-        par(mfrow = coda_setmfrow(Nchains = length(MCMC_samples[[1]]), Nparms = max(ncol(MCMC_samples[[1]][[1]]), length(MCMC_samples)),
-                                  nplots = 1))
-      } else{par(mfrow=layout)}
-      for(j in 1:ncol(MCMC_samples[[i]][[1]])){
-        cur_dots <- dots
-        x_name <- ifelse(length(MCMC_samples) == 1, names(MCMC_samples)[i], paste0(selection, ": ", names(MCMC_samples)[i]))
-        cur_dots <- add_defaults(cur_dots, ylab = paste0("Chain : ", chain[k]),
-                                 xlab = x_name, main = colnames(MCMC_samples[[i]][[1]])[j],
-                                 type = plot_type, auto.layout = F, ask = F)
-        # do.call(fun, c(list(MCMC_samples[[i]][[k]][,j], ask = F, auto.layout =F), fix_dots(cur_dots, get(fun))))
-        do.call(fun, c(list(MCMC_samples[[i]][[k]][,j]), fix_dots_plot(cur_dots),
-                       fix_dots(cur_dots, get(fun), consider_dots = F, exclude =
-                                  c(names(par()), names(formals(arrows)), names(formals(plot.default))))))
-      }
-
-
-    }
-  }
-}
-
-# #' Plot MCMC.list
-# #'
-# #' Uses the coda plot functions that are applied across chain
-# #'
-# #' @param emc An emc object
-# #' @param selection A Character string. Indicates which parameter type to plot (e.g., `alpha`, `mu`, `sigma2`, `correlation`).
-# #' @param fun A coda plot function choice from
-# #' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.
-# #' @param ... Optional arguments that can be passed to `get_pars`,
-# #' the chosen coda plot function, or `plot.default` (see `par()`)
-# #'
-# #' @return A coda plot
-plot_mcmc_list <- function(emc, selection = "mu", fun = 'traceplot', layout=NA, ...)
-{
-  oldpar <- par(no.readonly = TRUE) # code line i
-  on.exit(par(oldpar)) # code line i + 1
-  dots <- list(...)
-  if(length(dots$subject) == 1 || emc[[1]]$n_subjects == 1) dots$by_subject <- TRUE
-  MCMC_samples <- do.call(get_pars, c(list(emc, selection = selection), fix_dots(dots, get_pars)))
-
-  for(i in 1:length(MCMC_samples)){
-    if(any(is.na(layout))){
-      par(mfrow = coda_setmfrow(Nchains = length(MCMC_samples[[1]]), Nparms = max(ncol(MCMC_samples[[1]][[1]]), length(MCMC_samples)),
-                                nplots = 1))
-    } else{par(mfrow=layout)}
-    cur_dots <- dots
-    x_name <- ifelse(length(MCMC_samples) == 1, names(MCMC_samples)[i], paste0(selection, ": ", names(MCMC_samples)[i]))
-    cur_dots <- add_defaults(cur_dots, xlab = x_name)
-    do.call(fun, c(list(MCMC_samples[[i]]), fix_dots_plot(cur_dots),
-                        fix_dots(cur_dots, get(fun), consider_dots = F, exclude =
-                                   c(names(par()), names(formals(arrows)), names(formals(plot.default))))))
-  }
-}
-
-
-
-
-
-
 coda_setmfrow <- function (Nchains = 1, Nparms = 1, nplots = 1, sepplot = FALSE)
 {
   mfrow <- if (sepplot && Nchains > 1 && nplots == 1) {
@@ -598,7 +260,10 @@ plot_trend <- function(input_data, emc, par_name,
                        layout            = NULL,
                        ...) {
 
-  all_subjects <- names(emc[[1]]$data)
+  if (length(emc$design) != 1L) stop("plot_trend() requires a single-model EMC2 object")
+  emc$prepared <- dm_list(design_model(emc$data[[1L]], emc$design[[1L]],
+    compress = FALSE, verbose = FALSE, rt_resolution = NULL))
+  all_subjects <- names(emc$prepared)
   dots <- list(...)
 
   # --- Subject validation ---
@@ -625,7 +290,7 @@ plot_trend <- function(input_data, emc, par_name,
       input_data_pp <- lapply(input_data, data.frame)
     }
 
-    dadm_all       <- do.call(rbind, emc[[1]]$data)
+    dadm_all       <- do.call(rbind, emc$prepared)
 
     # add postn number and dadm columns for aggregation
     for (post_n in seq_along(input_data_pp)) {
@@ -682,13 +347,13 @@ plot_trend <- function(input_data, emc, par_name,
     } else {
       # input_data is a p_vector, should be a p_matrix in this case
       # check if p_vector has the same number of rows as there's subjects in the dadm
-      n_subj <- length(emc[[1]]$data)
+      n_subj <- length(emc$prepared)
       if(!isTRUE(nrow(input_data)==n_subj)) stop("For group aggregates, provide either posterior predictives or a parameter matrix with the same number of rows as subjects")
 
-      updated <- do.call(rbind, lapply(1:nrow(input_data), function(i) get_pars_matrix_oo(input_data[i,,drop=FALSE], emc[[1]]$data[[i]], model = emc[[1]]$model())))
+      updated <- do.call(rbind, lapply(1:nrow(input_data), function(i) get_pars_matrix_oo(input_data[i,,drop=FALSE], emc$prepared[[i]], model = emc$design[[1L]]$model())))
 
       # get dadm
-      dadm_all <- do.call(rbind, emc[[1]]$data)
+      dadm_all <- do.call(rbind, emc$prepared)
       if (!is.null(filter)) {
         idx <- filter(dadm_all)
         dadm_all <- dadm_all[idx, ]
@@ -797,7 +462,7 @@ plot_trend <- function(input_data, emc, par_name,
                                pp_shaded = TRUE,
                                ...) {
 
-  dadm <- emc[[1]]$data[[subject]]
+  dadm <- emc$prepared[[subject]]
 
   row_filter <- rep(TRUE, nrow(dadm))
   if (!is.null(filter)) {
@@ -812,7 +477,7 @@ plot_trend <- function(input_data, emc, par_name,
     # --- p_vector path ---
     updated <- get_pars_matrix_oo(p_vector = input_data,
                                   dadm     = dadm,
-                                  model    = emc[[1]]$model())
+                                  model    = emc$design[[1L]]$model())
     trend  <- updated[row_filter, par_name]
     x      <- dadm[row_filter, on_x_axis]
     ord    <- order(x)

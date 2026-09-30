@@ -126,9 +126,10 @@ make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
     assign(name, optionals[[name]])
   }
   if(is(parameters, "emc")){
-    if(is.null(design)) design <- get_design(parameters)[[1]] # Currently not supported for multiple designs
-    if(is.null(data)) data <- get_data(parameters)
-    parameters <- do.call(rbind, credint(parameters, probs = 0.5, selection = "alpha", by_subject = TRUE))
+    if (length(parameters$design) != 1L) stop("Use predict() for a joint EMC2 model")
+    if(is.null(design)) design <- parameters$design[[1L]]
+    if(is.null(data)) data <- parameters$data[[1L]]
+    parameters <- .sampling_median(parameters)
   }
 
   # Make sure parameters are in the right format, either matrix or vector
@@ -226,10 +227,8 @@ make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
   }
 
   ## For both conditional and unconditional simulations...
-  pars <- t(apply(parameters, 1, do_pre_transform, model()$pre_transform))
-  pars <- add_constants(pars,design$constants)
   if(simulate_unconditional_on_data) {
-    res <- make_data_unconditional(data=data, pars=pars, design=design, model=model,
+    res <- make_data_unconditional(data=data, pars=parameters, design=design, model=model,
                                    return_trialwise_parameters, kernel_output_codes, optionals=optionals)
 
     data <- res$data

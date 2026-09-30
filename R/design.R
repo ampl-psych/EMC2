@@ -1003,129 +1003,29 @@ expand_parameter_design <- function(parameter_design, da, compress_dms = TRUE) {
 
 
 
-fast_mm <- function(form, Clist = NULL, da) {
-  # 1. Get Clist from form if needed
-  if (is.null(Clist)) Clist <- attr(form, "Clist")
-
-  # 2. Compute terms(form) only once
-  trms <- stats::terms(form)
-  pnam <- as.character(trms[[2]])  # LHS variable name
-
-  # adding a column of 1's can be expensive for very big da;
-  # if you call this many times on the same data, consider doing it once outside.
-  da[[pnam]] <- 1
-
-  # 3. Handle nested Clist entries: Clist[[pnam]] is a list of replacements
-  if (!is.null(Clist[[pnam]])) {
-    replac <- Clist[[pnam]]
-    Clist[names(replac)] <- replac
-    Clist[[pnam]] <- NULL
-  }
-
-  # 4. Prepare contrasts.list for model.matrix (no contrasts<- side effects)
-  cn <- intersect(names(Clist), names(da))
-  if (length(cn)) {
-    for (nm in cn) {
-      x <- da[[nm]]
-      if (!is.factor(x)) {
-        stop(nm, " must be a factor (design factors has a parameter name?)")
-      }
-
-      levs <- levels(x)
-      nl   <- length(levs)
-      ci   <- Clist[[nm]]
-
-      if (is.function(ci)) {
-        # leave as is; model.matrix will call it
-        next
-      }
-
-      # ci should be a matrix with rows matching the factor levels
-      if (!is.matrix(ci) || nrow(ci) != nl) {
-        rn <- rownames(ci)
-        if (!is.null(rn) && all(levs %in% rn)) {
-          ci <- ci[levs, , drop = FALSE]
-        } else {
-          stop("Clist for ", nm, " not a ", nl, " row matrix")
-        }
-      } else {
-        rownames(ci) <- levs
-      }
-
-      Clist[[nm]] <- ci
-    }
-  }
-
-  # 5. Build model matrix with precomputed terms and contrasts
-  out <- stats::model.matrix(trms, da, contrasts.arg = Clist)
-
-  # 6. Rename columns as in your original function
-  if (ncol(out) == 1L) {
-    colnames(out) <- pnam
-  } else {
-    if (attr(trms, "intercept") != 0L) {
-      cnams <- paste(pnam, colnames(out)[-1L], sep = "_")
-      colnames(out) <- c(pnam, cnams)
-    } else {
-      colnames(out) <- paste(pnam, colnames(out), sep = "_")
-    }
-  }
-
-  out
-}
-
 make_full_dm <- function(form, Clist, da) {
   if (is.null(Clist)) Clist <- attr(form, "Clist")
-  pnam <- stats::terms(form)[[2]]
-  da[[pnam]] <- 1
-  # Check if there are any nested CList entries to only contrast for this parameter
-  if(any(names(Clist) == pnam)){
-    replac <- Clist[[pnam]]
-    for(i in 1:length(replac)){
-      Clist[[names(replac)[i]]] <- replac[[i]]
-    }
-    Clist[[pnam]] <- NULL
+  parameter <- as.character(form[[2L]])
+  if (!is.null(Clist[[parameter]])) {
+    Clist <- utils::modifyList(Clist[names(Clist) != parameter], Clist[[parameter]])
   }
-  for (i in names(Clist)) {
-    if (i %in% names(da)) {
-      if (!is.factor(da[[i]])) {
-        stop(i, " must be a factor (design factors has a parameter name?)")
-      }
-
-      levs <- levels(da[[i]])
-      nl <- length(levs)
-
-      if (class(Clist[[i]])[1] == "function") {
-        stats::contrasts(da[[i]]) <- do.call(Clist[[i]], list(n = levs))
-      } else {
-        if (!is.matrix(Clist[[i]]) || nrow(Clist[[i]]) != nl) {
-          if (all(levs %in% row.names(Clist[[i]]))) {
-            Clist[[i]] <- Clist[[i]][levs, ]
-          } else {
-            stop("Clist for ", i, " not a ", nl, " row matrix")
-          }
-        } else {
-          dimnames(Clist[[i]])[[1]] <- levs
-        }
-        stats::contrasts(da[[i]], how.many = ncol(Clist[[i]])) <- Clist[[i]]
-      }
-    }
+  variables <- all.vars(form[[3L]])
+  contrasts <- list()
+  for (name in intersect(variables, names(da))) {
+    if (!is.factor(da[[name]])) next
+    contrast <- Clist[[name]]
+    if (is.null(contrast) && length(Clist) && is.null(names(Clist))) contrast <- Clist[[1L]]
+    if (is.null(contrast)) next
+    if (is.function(contrast)) contrast <- contrast(levels(da[[name]]))
+    if (!is.null(rownames(contrast))) contrast <- contrast[levels(da[[name]]), , drop = FALSE]
+    contrasts[[name]] <- contrast
   }
-
-  out <- stats::model.matrix(form, da)
-
-  if (dim(out)[2] == 1) {
-    dimnames(out)[[2]] <- as.character(pnam)
-  } else {
-    if (attr(stats::terms(form), "intercept") != 0) {
-      cnams <- paste(pnam, dimnames(out)[[2]][-1], sep = "_")
-      dimnames(out)[[2]] <- c(pnam, cnams)
-    } else {
-      dimnames(out)[[2]] <- paste(pnam, dimnames(out)[[2]], sep = "_")
-    }
-  }
-
-  return(out)
+  out <- BYOM::design_matrix(form, da[, variables, drop = FALSE], contrasts)$matrix
+  columns <- gsub("\\[(T\\.)?([^]]+)\\]", "\\2", colnames(out))
+  colnames(out) <- if (ncol(out) == 1L) parameter else ifelse(
+    columns == "(Intercept)", parameter, paste(parameter, columns, sep = "_"))
+  attr(out, "assign") <- seq_len(ncol(out))
+  out
 }
 
 make_dm <- function(form,da,Clist=NULL,Fcovariates=NULL, add_da = FALSE, all_cells_dm = FALSE, compress_dms=TRUE)
@@ -1325,166 +1225,7 @@ dm_list <- function(dadm)
   return(dl)
 }
 
-#' Update EMC Objects to the Current Version
-#'
-#' This function updates EMC objects created with older versions of the package to be compatible with the current version.
-#'
-#' @param emc An EMC object to update
-#' @return An updated EMC object compatible with the current version
-#' @examples
-#' # Update the model to current version
-#' updated_model <- update2version(samples_LNR)
-#'
-#' @export
-update2version <- function(emc){
-  # For older versions, ensure that the class is emc:
-  class(emc) <- "emc"
-  get_new_model <- function(old_model, pars){
-    if(old_model()$c_name == "LBA"){
-      model <- LBA
-    } else if(old_model()$c_name == "DDM"){
-      model <- DDM
-    } else if(old_model()$c_name == "RDM"){
-      model <- RDM
-    } else if(old_model()$c_name == "LNR"){
-      model <- LNR
-    } else{
-      stop("current model not supported for updating, sorry!!")
-    }
-    model_list <- model()
-    model_list$transform <- fill_transform(transform = old_model()$transform,model)
-    model_list$pre_transform <- fill_transform(transform = old_model()$pre_transform, model = model, p_vector = pars, is_pre = TRUE)
-    model_list$bound <- fill_bound(bound = NULL,model)
-    model <- function(){return(model_list)}
-    return(model)
-  }
-
-  new_expand <- function(x){
-    if(!is.null(x$winner)){
-      old_exp <- attr(x, "expand")
-      if(length(unique(old_exp) != length(unique(x$winner)))){
-        # In older versions we were working with a different expand version
-        new_x <- x[old_exp,]
-        new_x <- new_x[new_x$winner,]
-
-        reduced <- unique(new_x)       # keeps the first appearance of every row
-
-        ## ——— 2. create the “expand” index ———
-        key_full    <- do.call(paste, c(new_x,      sep = "\r"))   # one string per row
-        key_reduced <- do.call(paste, c(reduced, sep = "\r"))   # the same for reduced
-        attr(x, "expand") <- match(key_full, key_reduced)
-      }
-    }
-    return(x)
-  }
-  update_expand <- function(emc){
-    first_data <- emc[[1]]$data[[1]]
-    if(is.data.frame(first_data)){
-      emc[[1]]$data <- lapply(emc[[1]]$data, new_expand)
-    } else{
-      emc[[1]]$data <- lapply(emc[[1]]$data, function(y){
-        y <- lapply(y, new_expand)})
-    }
-    return(emc)
-  }
-
-  emc <- update_expand(emc)
-  design_list <- get_design(emc)
-  design_list <- lapply(design_list, function(x){
-    if(!is.null(x$Fcovariates)){
-      x$Fcovariates <- names(x$Fcovariates)
-    }
-    return(x)
-  })
-
-  if(is.null(emc[[1]]$type)){
-    type <- attr(emc[[1]], "variant_funs")$type
-    emc <- lapply(emc, FUN = function(x){
-      x$type <- type
-      return(x)
-    })
-  } else{
-    type <- emc[[1]]$type
-  }
-  # Model used to be stored in data
-  first_data <- emc[[1]]$data[[1]]
-  if(is.null(emc[[1]]$model)){
-    if(is.data.frame(first_data)){
-      old_model <- attr(first_data, "model")
-      new_model <- get_new_model(old_model, sampled_pars(design_list[[1]]))
-      design_list[[1]]$model <- new_model
-      emc[[1]]$model <- new_model
-    } else{
-      old_model <- lapply(first_data, function(x) attr(x, "model"))
-      new_model <- mapply(get_new_model, old_model, lapply(design_list, sampled_pars))
-      design_list <- mapply(function(x, y){
-        x$model <- y
-        return(list(x))
-      }, design_list, new_model)
-      emc[[1]]$model <- new_model
-    }
-
-  } else{
-    if(is.data.frame(first_data)){
-      emc[[1]]$model <- get_new_model(emc[[1]]$model, sampled_pars(design_list[[1]]))
-      design_list[[1]]$model <- emc[[1]]$model
-    } else{
-      old_model <- emc[[1]]$model
-      new_model <- mapply(get_new_model, old_model, lapply(design_list, sampled_pars))
-      design_list <- mapply(function(x, y){
-        x$model <- y
-        return(list(x))
-      }, design_list, new_model)
-      emc[[1]]$model <- new_model
-    }
-  }
-
-  group_design <- attr(emc[[1]]$prior, "group_design")
-
-  prior_new <- emc[[1]]$prior
-  attr(prior_new, "type") <- type
-  prior_new <- prior(design_list, type, update = prior_new, group_design = group_design)
-  class(prior_new) <- "emc.prior"
-  emc <- lapply(emc, function(x){
-    x$prior <- prior_new
-    return(x)
-  })
-  class(emc) <- "emc"
-  attr(emc, "design_list") <- NULL
-  return(emc)
-}
-
-
-# Some s3 classes for design objects ---------------------------------------------------------
-#' Parameter Mapping Back to the Design Factors
-#'
-#' Maps parameters of the cognitive model back to the experimental design. If p_vector
-#' is left unspecified will print a textual description of the mapping.
-#' Otherwise the p_vector can be created using ``sampled_pars()``.
-#' The returned matrix shows whether/how parameters
-#' differ across the experimental factors.
-#'
-#' @param x an `emc`, `emc.prior` or `emc.design` object
-#' @param p_vector Optional. Specify parameter vector to get numeric mappings.
-#' Must be in the form of ``sampled_pars(design)``
-#' @param model Optional model type (if not already specified in ``design``)
-#' @param digits Integer. Will round the output parameter values to this many decimals
-#' @param ... optional arguments
-#' @param remove_subjects Boolean. Whether to include subjects as a factor in the design
-#' @param covariates Covariates specified in the design can be included here.
-#' @return Matrix with a column for each factor in the design and for   each model parameter type (``p_type``).
-#' @examples
-#' # First define a design:
-#' design_DDMaE <- design(data = forstmann,model=DDM,
-#'                            formula =list(v~0+S,a~E, t0~1, s~1, Z~1, sv~1, SZ~1),
-#'                            constants=c(s=log(1)))
-#' mapped_pars(design_DDMaE)
-#' # Then create a p_vector:
-#' p_vector=c(v_Sleft=-2,v_Sright=2,a=log(1),a_Eneutral=log(1.5),a_Eaccuracy=log(2),
-#'           t0=log(.2),Z=qnorm(.5),sv=log(.5),SZ=qnorm(.5))
-#' # This will map the parameters of the p_vector back to the design
-#' mapped_pars(design_DDMaE, p_vector)
-#'
+#' Inspect a cognitive model's mapped parameter specification
 #' @export
 mapped_pars <- function(x, p_vector = NULL, model=NULL,
                         digits=3,remove_subjects=TRUE,

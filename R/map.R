@@ -1,24 +1,3 @@
-# do_transform <- function(pars, transform)
-# {
-#   isexp    <- transform$func[colnames(pars)] == "exp"
-#   isprobit <- transform$func[colnames(pars)] == "pnorm"
-#
-#   ## exp link:  lower + exp(real)
-#   pars[, isexp] <- sweep(
-#     exp(pars[, isexp, drop = FALSE]), 2,
-#     transform$lower[colnames(pars)[isexp]], "+")
-#
-#   ## probit link: lower + (upper‑lower) * pnorm(real)
-#   pars[, isprobit] <- sweep(
-#     sweep(pnorm(pars[, isprobit, drop = FALSE]), 2,
-#           transform$upper[colnames(pars)[isprobit]] -
-#             transform$lower[colnames(pars)[isprobit]], "*"),
-#     2, transform$lower[colnames(pars)[isprobit]], "+")
-#   pars
-# }
-
-
-
 do_pre_transform <- function(p_vector, transform)
 {
   isexp    <- transform$func[names(p_vector)] == "exp"
@@ -90,17 +69,6 @@ fix_bound <- function(pars,bound, lR = NULL,fix=FALSE, used=NULL) {
   return(pars)
 }
 
-# This form used in get_pars
-add_bound <- function(pars,bound, lR = NULL) {
-  attr(pars, "ok") <- do_bound(pars,bound, lR = lR)
-  pars
-}
-
-
-#### Functions to look at parameters ----
-
-#### Functions to look at parameters ----
-
 make_pmat <- function(p_vector,design)
   # puts vector form of p_vector into matrix form
 {
@@ -125,56 +93,6 @@ add_constants <- function(p,constants)
     return(c(p,constants))
   }
 
-}
-
-add_recalculated_pars <- function(pmat, model, cnams){
-  modifiers <- unlist(lapply(strsplit(cnams,"_"),function(x){paste0(x[-1], collapse = "_")}))
-  par_names <- colnames(pmat)
-  unq_pars <- unique(par_names)
-  par_table <- table(par_names)
-  counts <- lapply(par_table, function(x) return(1:x))
-  combn <- do.call(expand.grid, counts)
-  colnames(combn) <- names(par_table)
-
-  out <- list()
-  modfs <- list()
-  for(r in 1:nrow(combn)){
-    pmat_in <- matrix(NA, nrow = nrow(pmat), ncol = length(unq_pars))
-    colnames(pmat_in) <- unq_pars
-    cur_modifiers <- setNames(numeric(length(unq_pars)), unq_pars)
-    for(par in unq_pars){
-      pmat_in[,par] <- pmat[,which(colnames(pmat) == par)[combn[r,par]]]
-      cur_modifiers[par] <- modifiers[which(colnames(pmat) == par)[combn[r,par]]]
-    }
-    added <- model()$Ttransform(pmat_in)
-    added <- added[, !(colnames(added) %in% colnames(pmat_in)), drop = F]
-    attr(added, "ok") <- NULL
-    out[[r]] <- added
-    modfs[[r]] <- cur_modifiers
-  }
-  m_out <- matrix(0, nrow = nrow(pmat), ncol = 0)
-  if(ncol(out[[1]]) == 0) return(NULL)
-  for(i in 1:ncol(out[[1]])){
-    cur_par <- lapply(out, function(x) x[,i, drop = F])
-    not_dups <- !duplicated(cur_par)
-    cur_combn <- combn[not_dups,]
-    pars_vary <- colnames(cur_combn)[colMeans(cur_combn) != 1]
-    to_add <- do.call(cbind, cur_par[not_dups])
-    cur_modfs <- modfs[not_dups]
-    fnams <- sapply(cur_modfs, function(x) paste0(unique(unlist(strsplit(x[pars_vary], split = "_"))), collapse = "_"))
-    if(!all(fnams == "")) colnames(to_add) <- paste0(colnames(to_add)[1], "_", fnams)
-    m_out <- cbind(m_out, to_add)
-  }
-  return(m_out)
-}
-
-get_p_types <- function(nams, reverse = FALSE){
-  if(reverse){
-    out <- unlist(lapply(strsplit(nams,"_"),function(x){x[[-1]]}))
-  } else{
-    out <- unlist(lapply(strsplit(nams,"_"),function(x){x[[1]]}))
-  }
-  return(out)
 }
 
 fill_transform <- function(transform, model, p_vector,
@@ -438,34 +356,6 @@ add_transforms_to_trend_pnames <- function(trend, transforms, pre_transforms) {
   trend
 }
 
-
-# # add_transforms_to_trend_pnames <- function(trend, transforms, pre_transforms) {
-#   ## bit hacky, but change trend par names by adding pre_transforms and transforms here
-#   for(base_n in seq_along(trend$bases)) {
-#     idx <- trend$bases[[base_n]]$pnames %in% names(pre_transforms)
-#
-#   }
-#   for(trend_n in 1:length(trend)) {
-#     idx <- trend[[trend_n]]$trend_pnames %in% names(pre_transforms)
-#     for(i in which(idx)) {
-#       pname <- trend[[trend_n]]$trend_pnames[i]
-#       this_transform <- pre_transforms[pname]
-#       if(this_transform != 'identity') {
-#         ## also update name of transform
-#         if(pname %in% names(transforms)) names(transforms)[names(transforms)==pname] <- paste0(this_transform, '(', pname, ')')
-#         trend[[trend_n]]$trend_pnames[i] <- paste0(this_transform, '(', pname, ')')
-#       }
-#     }
-#     # same trick
-#     idx <- trend[[trend_n]]$trend_pnames %in% names(transforms)
-#     for(i in which(idx)) {
-#       this_transform <- (transforms)[trend[[trend_n]]$trend_pnames[i]]
-#       if(this_transform != 'identity') trend[[trend_n]]$trend_pnames[i] <- paste0(this_transform, '(', trend[[trend_n]]$trend_pnames[i], ')')
-#     }
-#   }
-#
-#   return(trend)
-# }
 
 verbal_dm <- function(design){
   map <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")

@@ -2,9 +2,9 @@ RNGkind("L'Ecuyer-CMRG")
 set.seed(123)
 
 calc_lls <- function(emc, n_particles=1e3) {
-  model <- emc[[1]]$model()
+  model <- attr(emc, "model")()
   p_types <- names(model$p_types)
-  dadm <- emc[[1]]$data[[1]]
+  dadm <- EMC2:::dm_list(emc)[[1L]]
 
   designs <- list()
   for(p in p_types){
@@ -41,13 +41,13 @@ dat$subjects <- droplevels(dat$subjects)
 design_LNR <- design(data = dat,model=LNR,matchfun=matchfun,
                      formula=list(m~lM,s~1,t0~1),
                      contrasts=list(m=list(lM=ADmat)), report_p_vector=FALSE)
-LNR_s1 <- make_emc(dat, design_LNR, rt_resolution = 0.05, n_chains = 2, compress=FALSE)
+LNR_s1 <- EMC2:::design_model(dat, design_LNR, rt_resolution = 0.05, compress=FALSE)
 
 test_that("LNR", {
   expect_snapshot(calc_lls(LNR_s1))
 })
 
-LNR_s2 <- make_emc(dat, design_LNR, rt_resolution = 0.05, n_chains = 2, compress=TRUE)
+LNR_s2 <- EMC2:::design_model(dat, design_LNR, rt_resolution = 0.05, compress=TRUE)
 test_that("LNR compressed", {
   expect_snapshot(calc_lls(LNR_s2))
 })
@@ -58,11 +58,11 @@ test_that("LNR compressed", {
 design_RDM <- design(data = dat,model=RDM,matchfun=matchfun,
                      formula=list(v~lM,s~1,t0~1,A~1,B~1),
                      contrasts=list(v=list(lM=ADmat)), report_p_vector=FALSE)
-RDM_s <- make_emc(dat, design_RDM, rt_resolution = 0.05, n_chains = 2, compress=FALSE)
+RDM_s <- EMC2:::design_model(dat, design_RDM, rt_resolution = 0.05, compress=FALSE)
 test_that("RDM", {
   expect_snapshot(calc_lls(RDM_s))
 })
-RDM_s2 <- make_emc(dat, design_RDM, rt_resolution = 0.05, n_chains = 2, compress=TRUE)
+RDM_s2 <- EMC2:::design_model(dat, design_RDM, rt_resolution = 0.05, compress=TRUE)
 test_that("RDM compressed", {
   expect_snapshot(calc_lls(RDM_s2))
 })
@@ -72,11 +72,11 @@ test_that("RDM compressed", {
 design_LBA <- design(data = dat,model=LBA,matchfun=matchfun,
                      formula=list(v~lM,sv~1,t0~1,A~1,B~1),
                      contrasts=list(v=list(lM=ADmat)), report_p_vector=FALSE)
-LBA_s <- make_emc(dat, design_LBA, rt_resolution = 0.05, n_chains = 2, compress=FALSE)
+LBA_s <- EMC2:::design_model(dat, design_LBA, rt_resolution = 0.05, compress=FALSE)
 test_that("LBA", {
   expect_snapshot(calc_lls(LBA_s))
 })
-LBA_s2 <- make_emc(dat, design_LBA, rt_resolution = 0.05, n_chains = 2, compress=TRUE)
+LBA_s2 <- EMC2:::design_model(dat, design_LBA, rt_resolution = 0.05, compress=TRUE)
 test_that("LBA compressed", {
   expect_snapshot(calc_lls(LBA_s2))
 })
@@ -86,11 +86,11 @@ test_that("LBA compressed", {
 design_WDM <- design(data = dat, model=DDM,
                      formula =list(v~1,a~1, t0~1, s~1, Z~1, sv~1, SZ~1),
                      constants=c(s=1, sv=log(0), SZ=qnorm(0)), report_p_vector=FALSE)
-WDM_s <- make_emc(dat, design_WDM, rt_resolution = 0.05, n_chains = 2)
+WDM_s <- EMC2:::design_model(dat, design_WDM, rt_resolution = 0.05)
 test_that("WDM", {
   expect_snapshot(calc_lls(WDM_s))
 })
-WDM_s2 <- make_emc(dat, design_WDM, rt_resolution = 0.05, n_chains = 2, compress=TRUE)
+WDM_s2 <- EMC2:::design_model(dat, design_WDM, rt_resolution = 0.05, compress=TRUE)
 test_that("WDM compressed", {
   expect_snapshot(calc_lls(WDM_s2))
 })
@@ -100,7 +100,7 @@ test_that("WDM compressed", {
 design_DDM <- design(data = dat,model=DDM,
                      formula =list(v~1,a~1, t0~1, s~1, Z~1, sv~1, SZ~1, st0~1),
                      constants=c(s=1), report_p_vector=FALSE)
-DDM_s <- make_emc(dat, design_DDM, rt_resolution = 0.05, n_chains = 2)
+DDM_s <- EMC2:::design_model(dat, design_DDM, rt_resolution = 0.05)
 test_that("DDM", {
   expect_snapshot(calc_lls(DDM_s))
 })

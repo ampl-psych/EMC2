@@ -2,82 +2,40 @@
 % Please edit documentation in R/fitting.R
 \name{make_emc}
 \alias{make_emc}
-\title{Make an emc Object}
+\title{Prepare a cognitive model for BYOM estimation}
 \usage{
 make_emc(
   data,
   design,
-  model = NULL,
-  type = "standard",
-  n_chains = 3,
-  compress = TRUE,
-  rt_resolution = 1/60,
-  prior_list = NULL,
+  prior = NULL,
   group_design = NULL,
-  par_groups = NULL,
-  memory_saver = FALSE,
-  ...
+  blocks = NULL,
+  chains = 4L,
+  compress = TRUE,
+  rt_resolution = NULL,
+  min_ll = log(1e-10)
 )
 }
 \arguments{
-\item{data}{A data frame, or a list of data frames. Needs to have the variable \code{subjects} as participant identifier.}
+\item{data}{Trial data containing \code{subjects}.}
 
-\item{design}{A list with a pre-specified design, the output of \code{design()}.}
+\item{design}{An EMC2 design.}
 
-\item{model}{A model list. If none is supplied, the model specified in \code{design()} is used.}
+\item{prior}{Gaussian/Huang--Wand prior returned by \code{prior()}.}
 
-\item{type}{A string indicating whether to run a \code{standard} group-level, \code{blocked}, \code{diagonal}, \code{factor}, or \code{single} (i.e., non-hierarchical) model.}
+\item{group_design}{Optional population regressions from \code{group_design()}.}
 
-\item{n_chains}{An integer. Specifies the number of mcmc chains to be run (has to be more than 1 to compute \code{rhat}).}
+\item{blocks}{Optional named list partitioning participant coefficient names.}
 
-\item{compress}{A Boolean, if \code{TRUE} (i.e., the default), the data is compressed to speed up likelihood calculations.}
+\item{chains}{Number of MCMC chains.}
 
-\item{rt_resolution}{A double. Used for compression, response times will be binned based on this resolution.}
+\item{compress}{Compress duplicate likelihood rows.}
 
-\item{prior_list}{A named list containing the prior. Default prior created if \code{NULL}. For the default priors, see \verb{?get_prior_\{type\}}.}
+\item{rt_resolution}{Optional RT bin width; NULL keeps recorded precision.}
 
-\item{group_design}{A design for group-level mappings, made using \code{group_design()}.}
-
-\item{par_groups}{A vector. Indicates which parameters are allowed to correlate. Could either be a list of character vectors of covariance blocks. Or
-a numeric vector, e.g., \code{c(1,1,1,2,2)} means the covariances
-of the first three and of the last two parameters are estimated as two separate blocks.}
-
-\item{memory_saver}{A Boolean. If \code{TRUE}, store a pooled design representation and drop per-parameter designs from data to reduce memory usage.}
-
-\item{...}{Additional, optional arguments.}
-}
-\value{
-An uninitialized emc object
+\item{min_ll}{Per-observation numerical log-likelihood floor.}
 }
 \description{
-Creates an emc object by combining the data, prior,
-and model specification into a \code{emc} object that is needed in \code{fit()}.
-}
-\examples{
-dat <- forstmann
-
-# function that takes the lR factor (named diff in the following function) and
-# returns a logical defining the correct response for each stimulus. In this
-# case the match is simply such that the S factor equals the latent response factor.
-matchfun <- function(d)d$S==d$lR
-
-# design an "average and difference" contrast matrix
-ADmat <- matrix(c(-1/2,1/2),ncol=1,dimnames=list(NULL,"diff"))
-
-# specify design
-design_LBABE <- design(data = dat,model=LBA,matchfun=matchfun,
-formula=list(v~lM,sv~lM,B~E+lR,A~1,t0~1),
-contrasts=list(v=list(lM=ADmat)),constants=c(sv=log(1)))
-
-# specify priors
-pmean <- c(v=1,v_lMdiff=1,sv_lMTRUE=log(.5), B=log(.5),B_Eneutral=log(1.5),
-           B_Eaccuracy=log(2),B_lRright=0, A=log(0.25),t0=log(.2))
-psd <- c(v=1,v_lMdiff=0.5,sv_lMTRUE=.5,
-         B=0.3,B_Eneutral=0.3,B_Eaccuracy=0.3,B_lRright=0.3,A=0.4,t0=.5)
-prior_LBABE <- prior(design_LBABE, type = 'standard',pmean=pmean,psd=psd)
-
-# create emc object
-LBABE <- make_emc(dat,design_LBABE,type="standard",  prior=prior_LBABE,
-                  compress = FALSE)
-
+EMC2 prepares model-specific observations and likelihoods; BYOM constructs the
+hierarchy and retains observation designs for prior and posterior reporting.
 }

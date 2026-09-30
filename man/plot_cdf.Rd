@@ -88,7 +88,6 @@ Optionally, posterior and/or prior predictive CDFs can be overlaid.
 # plot_cdf(forstmann, to_plot = "data")
 #
 # Plot with posterior predictions
-# plot_cdf(samples_LNR, to_plot = c("data","posterior"), n_post=10)
 #
 # Or a list of multiple emc objects ...
 }

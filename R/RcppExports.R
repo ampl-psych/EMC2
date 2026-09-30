@@ -5,20 +5,12 @@
     invisible(.Call(`_EMC2_emc2_build_info`))
 }
 
+emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll) {
+    .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll)
+}
+
 EMC2_call_custom_trend <- function(trend_pars, input, funptrSEXP) {
     .Call(`_EMC2_EMC2_call_custom_trend`, trend_pars, input, funptrSEXP)
-}
-
-sp_new <- function(iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm) {
-    .Call(`_EMC2_sp_new`, iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm)
-}
-
-calculate_subject_means <- function(group_designs, params) {
-    .Call(`_EMC2_calculate_subject_means`, group_designs, params)
-}
-
-draw_alpha_from_design <- function(group_designs, mu, var) {
-    .Call(`_EMC2_draw_alpha_from_design`, group_designs, mu, var)
 }
 
 dlba <- function(t, A, b, v, sv, posdrift = TRUE) {

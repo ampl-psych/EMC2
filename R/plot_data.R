@@ -178,10 +178,10 @@ prep_data_plot <- function(input, post_predict, prior_predict, to_plot, limits,
     if (is.null(prior_predict[[k]]) & ('prior' %in% to_plot) & inherits(input[[k]], "emc")) {
       # Same logic as for posterior
       if(length(all_data) > 1 && !('posterior' %in% to_plot)){
-        datasets[[paste0(names(input)[k], ' - prior')]] <- predict(input[[k]], n_post = n_post, n_cores = n_cores)
+        datasets[[paste0(names(input)[k], ' - prior')]] <- predict(input[[k]], prior = TRUE, n_post = n_post, n_cores = n_cores)
         sources[paste0(names(input)[k], ' - prior')] <- 'prior'
       } else{
-        datasets[['prior']] <- predict(get_prior(input[[k]]), data = get_data(input[[k]]), n_post = n_post, n_cores = n_cores)
+        datasets[['prior']] <- predict(input[[k]], prior = TRUE, n_post = n_post, n_cores = n_cores)
         sources['prior'] <- 'prior'
       }
     }
@@ -228,13 +228,8 @@ prep_data_plot <- function(input, post_predict, prior_predict, to_plot, limits,
 #' @export
 #'
 #' @examples
-#' # For example plot the observed and predicted response accuracy
-# correct_fun <- function(data) mean(data$S == data$R)
-# plot_stat(samples_LNR, stat_fun = correct_fun, n_post = 10)
-#' # Can also apply more sophisticated statistics
-#' drt <- function(data) diff(tapply(data$rt,data[,c("E")],mean))
-#' plot_stat(samples_LNR, stat_fun = drt, n_post = 10, stat_name = "RT diff Speed - A/N")
-#'
+#' drt <- function(data) diff(tapply(data$rt, data$S, mean))
+#' plot_stat(forstmann, stat_fun = drt, stat_name = "RT difference by stimulus")
 plot_stat <- function(input, post_predict = NULL, prior_predict = NULL, stat_fun, stat_name = NULL,
                       subject = NULL, factors = NULL, n_cores = 1, n_post = 50,
                       quants = c(0.025, 0.5, 0.975), functions = NULL,
@@ -769,8 +764,6 @@ compute_def_dens <- function(dat, defective_factor, dargs, density_over = "rt",
 #' plot_density(forstmann, subject = 1)
 #' # Now collapsing across subjects and using a different defective factor:
 #' plot_density(forstmann, factors = "S", defective_factor = "E")
-#' # Or plot posterior predictives
-#' plot_density(samples_LNR, n_post = 10)
 #' @export
 plot_density <- function(input, post_predict = NULL, prior_predict = NULL,
                          subject = NULL, quants = c(0.025, 0.975), functions = NULL,
@@ -1099,7 +1092,6 @@ panel_main <- function(main, group_key, gi) {
 #' # plot_cdf(forstmann, to_plot = "data")
 #' #
 #' # Plot with posterior predictions
-#' # plot_cdf(samples_LNR, to_plot = c("data","posterior"), n_post=10)
 #' #
 #' # Or a list of multiple emc objects ...
 #' @export
@@ -1472,7 +1464,6 @@ plot_cdf <- function(input,
 #' # plot_delta(fortsmann_speed_accuracy, to_plot = "data")
 #' #
 #' # Plot with posterior predictions
-#' # plot_delta(samples_LNR, to_plot = c("data","posterior"), n_post=10)
 #' #
 #' # Or a list of multiple emc objects ...
 #' @export

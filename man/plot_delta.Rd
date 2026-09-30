@@ -40,8 +40,8 @@ plot_delta(
 
 \item{functions}{A function (or list of functions) that create new columns in the datasets or predictives}
 
-\item{factors}{Character vector of factor names to aggregate over;
-defaults to plotting full data set ungrouped by factors if \code{NULL}.}
+\item{factors}{Character vector of factor names to aggregate over. Numeric
+variables are split into quartiles, unless they have fewer than four values.}
 
 \item{delta_factor}{The name of the factor to delta}
 
@@ -89,7 +89,6 @@ Optionally, posterior and/or prior predictive delta functions can be overlaid.
 # plot_delta(fortsmann_speed_accuracy, to_plot = "data")
 #
 # Plot with posterior predictions
-# plot_delta(samples_LNR, to_plot = c("data","posterior"), n_post=10)
 #
 # Or a list of multiple emc objects ...
 }

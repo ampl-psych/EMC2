@@ -78,6 +78,4 @@ plot_density(forstmann)
 plot_density(forstmann, subject = 1)
 # Now collapsing across subjects and using a different defective factor:
 plot_density(forstmann, factors = "S", defective_factor = "E")
-# Or plot posterior predictives
-plot_density(samples_LNR, n_post = 10)
 }

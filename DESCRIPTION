@@ -1,6 +1,6 @@
 Package: EMC2
 Title: Bayesian Hierarchical Analysis of Cognitive Models of Choice
-Version: 3.4.1
+Version: 4.0.0
 Authors@R: 
     c(person("Niek", "Stevenson", email = "niek.stevenson@gmail.com", 
            role = c("aut", "cre"), comment = c(ORCID = "0000-0003-3206-7544")),
@@ -18,24 +18,17 @@ Authors@R:
       person("Rudolf", "Schuerer", role=c("ctb")),
       person("Przemyslaw", "Sliwa", role=c("ctb")),
       person("Jason H.", "Stover", role=c("ctb")))
-Description: Fit Bayesian (hierarchical) cognitive models
-    using a linear modeling language interface using particle Metropolis Markov
-    chain Monte Carlo sampling with Gibbs steps. The diffusion decision model (DDM), 
-    linear ballistic accumulator model (LBA), racing diffusion model (RDM), and the lognormal
-    race model (LNR) are supported. Additionally, users can specify their own likelihood
-    function and/or choose for non-hierarchical
-    estimation, as well as for a diagonal, blocked or full multivariate normal
-    group-level distribution to test individual differences. Prior specification 
-    is facilitated through methods that visualize the (implied) prior. 
-    A wide range of plotting functions assist in assessing model convergence and
-    posterior inference. Models can be easily evaluated using functions
-    that plot posterior predictions or using relative model comparison metrics 
-    such as information criteria or Bayes factors.
-    References: Stevenson et al. (2024) <doi:10.31234/osf.io/2e4dq>.
+Description: Specify, estimate and inspect hierarchical cognitive models of
+    response times and choices. BYOM supplies native design construction,
+    Huang--Wand mixed-model sampling and prior/posterior parameter summaries.
+    AccumulatR supplies race-model likelihoods and simulation. EMC2 supplies
+    cognitive model declarations, observation preparation, diffusion likelihoods,
+    predictive simulation and domain-specific graphics.
 License: GPL (>= 3)
 URL: https://ampl-psych.github.io/EMC2/, https://github.com/ampl-psych/EMC2
 BugReports: https://github.com/ampl-psych/EMC2/issues 
 Encoding: UTF-8
+SystemRequirements: C++17
 Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr
 Suggests: 
@@ -46,30 +39,22 @@ Suggests:
     DiagrammeR
 Config/testthat/edition: 3
 Imports: 
-    abind,
-    coda,
+    BYOM,
+    posterior,
+    digest,
     graphics,
     grDevices,
-    magic,
-    MASS,
-    matrixcalc,
     methods,
     msm,
     mvtnorm,
     parallel,
     stats,
-    Matrix,
     Rcpp,
-    Brobdingnag,
-    corrplot,
-    colorspace,
-    psych,
     utils,
-    lpSolve,
     WienR (>= 0.3-17),
     AccumulatR,
 LinkingTo: 
-    Rcpp, RcppArmadillo, AccumulatR
+    Rcpp, RcppArmadillo, RcppEigen, BH, BYOM, AccumulatR
 Depends: 
     R (>= 3.5.0)
 LazyData: true

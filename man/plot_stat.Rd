@@ -38,8 +38,8 @@ plot_stat(
 
 \item{subject}{Subset the data to a single subject (by index or name).}
 
-\item{factors}{Character vector of factor names to aggregate over;
-defaults to plotting full data set ungrouped by factors if \code{NULL}.}
+\item{factors}{Character vector of factor names to aggregate over. Numeric
+variables are split into quartiles, unless they have fewer than four values.}
 
 \item{n_cores}{Number of CPU cores to use if generating predictives from an \code{emc} object.}
 
@@ -71,9 +71,6 @@ Plots panels that contain a set of densities for each level of the specified \co
 The densities represent the predicted data across the posterior, the vertical lines represent the real data.
 }
 \examples{
-# For example plot the observed and predicted response accuracy
-# Can also apply more sophisticated statistics
-drt <- function(data) diff(tapply(data$rt,data[,c("E")],mean))
-plot_stat(samples_LNR, stat_fun = drt, n_post = 10, stat_name = "RT diff Speed - A/N")
-
+drt <- function(data) diff(tapply(data$rt, data$S, mean))
+plot_stat(forstmann, stat_fun = drt, stat_name = "RT difference by stimulus")
 }

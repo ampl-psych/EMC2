@@ -1,67 +1,120 @@
-# EMC2: Extended Models of Choice 2:
+# EMC2 with BYOM
 
+This branch replaces EMC2's PMwG estimation and posterior representation with
+BYOM. It starts from the `AccumulatR` branch.
 
-<!-- badges: start -->
+EMC2 declares cognitive models, prepares observations, supplies native diffusion
+and other model likelihoods, and simulates and plots predictive data. BYOM builds
+both population and observation designs, maps coefficients to row-wise parameters
+in C++, samples the hierarchy, and computes prior/posterior parameter moments.
+AccumulatR supplies its own race likelihoods and simulations through its installed
+C++ interface. No R likelihood callback runs inside MCMC.
 
-[![R-CMD-check](https://github.com/ampl-psych/EMC2/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/ampl-psych/EMC2/actions/workflows/R-CMD-check.yaml)
-[![CRAN status](https://www.r-pkg.org/badges/version/EMC2)](https://CRAN.R-project.org/package=EMC2)
+## Install locally
 
-<!-- badges: end -->
+Install AccumulatR, then BYOM from the `LMM` directory, then this package:
 
-The `R` package `EMC2` provides tools to perform Bayesian hierarchical analyses of the following cognitive models: Diffusion Decision Model (DDM), Linear Ballistic Accumulator Model (LBA), Racing Diffusion Model (RDM), and Lognormal Racing Model (LNR). Specifically, the package provides functionality for specifying individual model designs, estimating the models, examining convergence as well as model fit through posterior prediction methods. It also includes various plotting functions and relative model comparison methods such as Bayes factors. In addition, users can specify their own likelihood function and perform non-hierarchical estimation. The package uses particle metropolis Markov chain Monte Carlo sampling. For hierarchical models, it uses efficient Gibbs sampling at the population level and supports a variety of covariance structures, extending the work of Gunawan and colleagues (2020).
-
-## Installation
-
-To install the R package, and its dependencies you can use
-
-`install.packages("EMC2")`
-
-Or for the development version:
-
-`remotes::install_github("ampl-psych/EMC2",dependencies=TRUE)`
-
-## Workflow Overview
-
-Pictured below are the four phases of an `EMC2`cognitive model analysis with associated functions:.
-<img width="721" height="490" alt="image" src="https://github.com/user-attachments/assets/a8f41c33-8ae4-4bec-9fa4-f7fb5b31489f" />
-
-## Simple DDM Example
-
-``` r
-library(EMC2)
-
-# Keep only 2 subjects for illustrative purposes
-dat <- subset(forstmann, subjects %in% unique(forstmann$subjects)[1:5])
-dat$subjects <- droplevels(dat$subjects)
-
-# Drift varies by stimulus (S), boundary by emphasis (E), and t0, Z and sv are consistent.
-# SZ, st0, sv and s (for scaling constraints) are assumed constant, since they are not specified here.
-# EMC2 will assume that the levels of the `R` factor construct the lower and
-# upper boundary in order. By varying the drift rate by `S` we allow the drift 
-# rate to be informed by stimulus information.
-ddm_design <- design(
-  data = dat,
-  model = DDM,
-  formula = list(v ~ S, a ~ E, t0 ~ 1, Z~1),
-)
-
-emc <- make_emc(dat, ddm_design)
-
-# Tiny run for demonstration
-fit_ddm <- fit(emc, cores_per_chain = 2, fileName = "DDM.RData", iter = 500)
-
-# See parameter estimates
-summary(fit_ddm)
+```sh
+R CMD INSTALL ~/Documents/2025/AccumulatR
+R CMD INSTALL ~/Documents/2026/AmortizedHierarchical/LMM
+R CMD INSTALL .
 ```
 
-For more details please see the vignettes on the [website](https://ampl-psych.github.io/EMC2/articles). Or the original paper: Stevenson, N., Donzallaz, M. C., Innes, R. J., Forstmann, B., Matzke, D., & Heathcote, A. EMC2: An R Package for cognitive models of choice. <https://doi.org/10.3758/s13428-025-02869-y>
+BYOM installs its headers and registers its native mapping interface. Provider
+packages use `LinkingTo: BYOM, RcppEigen, BH` and include
+`<byom/mapping_api.hpp>`; they do not copy BYOM implementation files.
 
-## Bug Reports, Contributing, and Feature Requests
+## Fit and inspect
 
-If you come across any bugs, or have ideas for extensions of `EMC2`, you can add them as an issue [here](https://github.com/ampl-psych/EMC2/issues). If you would like to contribute to the package's code, please submit a pull request.
+```r
+library(EMC2)
+d <- design(data = forstmann, model = DDM,
+            formula = list(v ~ S, a ~ E, t0 ~ 1), report_p_vector = FALSE)
+p <- prior(d, mean = c(t0 = log(.2)), covariance = .5, scale = .3)
+x <- make_emc(forstmann, d, prior = p, chains = 4)
+x <- fit(x, iterations = 2000, warmup = 1000, seed = 729)
 
-## References
+# Structured BYOM arrays: chain, iteration, then parameter dimensions.
+draws(x, "individual", "natural")
+draws(x, "mean", "natural", ~ S)
+draws(x, "covariance", "natural", ~ S)
 
-Stevenson, N., Donzallaz, M. C., Innes, R. J., Forstmann, B., Matzke, D., & Heathcote, A. (2024, January 30). EMC2: An R Package for cognitive models of choice. <https://doi.org/10.3758/s13428-025-02869-y>
+# Standard posterior::draws_array: iteration, chain, variable.
+parameters(x, "mean", "coefficient")
+summary(x, selection = "mean", scale = "natural", formula = ~ S)
+diagnostics(x, selection = "individual", scale = "coefficient")
+plot(x, selection = "mean", scale = "coefficient", type = "trace")
 
-Gunawan, D., Hawkins, G. E., Tran, M. N., Kohn, R., & Brown, S. D. (2020). New estimation approaches for the hierarchical Linear Ballistic Accumulator model. *Journal of Mathematical Psychology, 96,* 102368. <https://doi.org/10.1016/j.jmp.2020.102368>
+pdraws <- BYOM::sample_prior(x$model, iterations = 1000, seed = 730)
+draws(pdraws, "mean", "natural", ~ S)
+
+pp <- predict(x, n_post = 20, seed = 731)
+pp_new <- predict(x, n_post = 20, new_individuals = TRUE, seed = 732)
+```
+
+`individual` on the coefficient scale means Gaussian random deviations. On the
+linear or natural scale it means complete fitted parameters. Population means
+and covariances integrate over new individuals conditional on each joint
+population draw. They do not summarize the finite fitted participants. An
+averaging formula retains the named conditions and averages omitted conditions;
+it is unavailable on the coefficient scale. Constant parameters have zero
+variance and undefined correlations.
+
+Population regressions use `group_design(list(v ~ age), data, d)` and the
+`group_design` argument of both `prior()` and `make_emc()`. Covariates must be
+constant within participant. Full Huang--Wand covariance is the default;
+`blocks` partitions coefficient names into independent covariance blocks.
+`prior()` uses Gaussian `mean` and `covariance`, and Huang--Wand `df` and `scale`.
+Defaults preserve EMC2's previous standard prior: zero, identity, 2 and 0.3.
+
+The original RT precision is retained unless `rt_resolution` is supplied.
+Likelihood compression preserves trial multiplicities. BYOM records candidate
+likelihood rows and compact observation trials, including construction, warm-up
+and rejected proposals. `x$fit$cost` contains the counters. Observation counts
+exclude multiplicity-only repetitions; they do not count internal density/CDF
+or numerical solver iterations.
+
+## AccumulatR models
+
+```r
+spec <- AccumulatR::race_spec() |>
+  AccumulatR::add_accumulator("left", "lognormal") |>
+  AccumulatR::add_accumulator("right", "lognormal") |>
+  AccumulatR::add_outcome("left", "left") |>
+  AccumulatR::add_outcome("right", "right") |>
+  AccumulatR::finalize_model()
+model <- AccumulatR_model(spec)
+d <- design(data = forstmann, model = model,
+            formula = list(m ~ lM, s ~ 1, t0 ~ 1),
+            matchfun = function(data) data$S == data$lR,
+            report_p_vector = FALSE)
+x <- make_emc(forstmann, d)
+```
+
+Existing native model constructors remain available. AccumulatR mixtures also
+check joint weight support before calling the trusted native kernel.
+
+## Persistence and boundaries
+
+Use `saveRDS()`/`readRDS()` for model objects. Native likelihood pointers are
+reconstructed from their retained declarations when fitting. Use
+`fit(x, checkpoint = "run.byom", ...)` and subsequently
+`fit(x, checkpoint = "run.byom", resume = TRUE, ...)` to resume the native sampler.
+The retained horizon may increase; chain count, warm-up, seed, model and adaptation
+settings must match. The checkpoint identity includes observations and mappings.
+
+This front end currently supports one dataset with participant-level Gaussian
+coefficients, population regressions and Huang--Wand covariance blocks. BYOM's
+crossed designs remain available directly. Joint-dataset declarations, the old
+factor/SEM/diagonal-gamma priors, R likelihood callbacks, PMwG stages, automatic
+thinning, bridge evidence and old `emc[[chain]]$samples` objects are not retained.
+
+Trend fitting and nonidentity coefficient pretransforms are explicitly rejected
+until their reporting semantics are connected. The native mapping plan retains
+premap, pretransform and posttransform stages for that work. Affine
+`parameter_design` compositions already use BYOM's shared design compiler.
+Standalone trend declarations and simulations remain in EMC2.
+
+Fixed BYOM transitions retain their likelihood corrections. Continued online
+adaptation has no general convergence guarantee; `adaptation = "warmup"` freezes
+adaptation after warm-up. This integration does not change the sampler algorithm.
