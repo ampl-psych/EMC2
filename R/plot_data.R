@@ -82,7 +82,7 @@ check_data_plot <- function(data, defective_factor, subject, factors,
 
 get_emc_functions <- function(emc){
   out <- list()
-  design <- get_design(emc)[[1]]
+  design <- get_design(emc)
   out$lM <- design$matchfun
   out[names(design$Ffunctions)] <- design$Ffunctions
   return(out)
@@ -329,7 +329,7 @@ plot_stat <- function(input, post_predict = NULL, prior_predict = NULL, stat_fun
     on.exit(par(oldpar))
   }
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains = 1, Nparms = length(unique_group_keys), nplots = 1))
+    par(mfrow = grDevices::n2mfrow(min(9L, length(unique_group_keys))))
   } else {
     par(mfrow = layout)
   }
@@ -456,11 +456,11 @@ plot_stat <- function(input, post_predict = NULL, prior_predict = NULL, stat_fun
 }
 
 .choice_input_models <- function(input) {
-  if (inherits(input, "emc")) return(list(get_design(input)[[1]]$model()))
+  if (inherits(input, "emc")) return(list(get_design(input)$model()))
   if (is.list(input)) {
     emc_inputs <- Filter(function(x) inherits(x, "emc"), input)
     if (length(emc_inputs) == 0) return(list())
-    return(lapply(emc_inputs, function(x) get_design(x)[[1]]$model()))
+    return(lapply(emc_inputs, function(x) get_design(x)$model()))
   }
   list()
 }
@@ -569,7 +569,7 @@ plot_fit_choice <- function(input,
       on.exit(par(oldpar))
     }
     if (any(is.na(layout))) {
-      par(mfrow = coda_setmfrow(Nchains = 1, Nparms = length(group_keys), nplots = 1))
+      par(mfrow = grDevices::n2mfrow(min(9L, length(group_keys))))
     } else {
       par(mfrow = layout)
     }
@@ -641,7 +641,7 @@ plot_fit_choice <- function(input,
     on.exit(par(oldpar))
   }
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains = 1, Nparms = length(group_keys), nplots = 1))
+    par(mfrow = grDevices::n2mfrow(min(9L, length(group_keys))))
   } else {
     par(mfrow = layout)
   }
@@ -889,7 +889,7 @@ plot_density <- function(input, post_predict = NULL, prior_predict = NULL,
   # unique_group_keys <- unique(first_data$group_key)
   unique_group_keys <- names(splitted)
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains = 1, Nparms = length(unique_group_keys), nplots = 1))
+    par(mfrow = grDevices::n2mfrow(min(9L, length(unique_group_keys))))
   } else {
     par(mfrow = layout)
   }
@@ -1299,7 +1299,7 @@ plot_cdf <- function(input,
   # layout
   if(set.par) {
     if (any(is.na(layout))) {
-      par(mfrow = coda_setmfrow(Nchains=1, Nparms=length(unique_group_keys), nplots=1))
+      par(mfrow = grDevices::n2mfrow(min(9L, length(unique_group_keys))))
     } else {
       par(mfrow = layout)
     }
@@ -1577,8 +1577,7 @@ plot_delta <- function(input,
   }
   # layout
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains=1, Nparms=length(unique_group_keys),
-                              nplots=1))
+    par(mfrow = grDevices::n2mfrow(min(9L, length(unique_group_keys))))
   } else {
     par(mfrow = layout)
   }
@@ -1916,7 +1915,7 @@ plot_caf <- function(input,
   }
   # layout
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains=1, Nparms=length(unique_group_keys), nplots=1))
+    par(mfrow = grDevices::n2mfrow(min(9L, length(unique_group_keys))))
   } else {
     par(mfrow = layout)
   }

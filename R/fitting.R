@@ -18,7 +18,6 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
   if (!inherits(design, "emc.design") || !is.data.frame(data))
     stop("Supply one emc.design and its trial data frame.")
   model <- design$model()
-  if (!is.null(model$trend)) stop("Trend mapping is not yet connected to BYOM.")
   if (any(model$pre_transform$func != "identity"))
     stop("Nonidentity coefficient pre_transform is not yet supported by population reporting.")
   if (is.null(model$c_name)) stop("Use a native BYOM likelihood provider for a custom model.")
@@ -32,7 +31,7 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
     reporting <- .mri_reporting_rows(reporting, design, model)
   likelihood_data <- .likelihood_rows(reporting, design, model, compress, rt_resolution)
   prepared <- dm_list(likelihood_data)
-  designs <- BYOM::parameter_designs(get_designs_expanded(reporting, model, order = "stored"),
+  designs <- BYOM::parameter_designs(get_designs_expanded(reporting),
                                       outputs = names(model$p_types))
   coefficients <- unique(unlist(lapply(designs, colnames), use.names = FALSE))
   coefficients <- setdiff(coefficients, names(design$constants))
@@ -64,9 +63,9 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
     constants = design$constants, links = links, offset = offset, multiplier = multiplier,
     target_id = target_id,
     observation_count = vapply(prepared, .compact_trial_count, integer(1)))
-  out <- structure(list(model = byom, fit = NULL, design = list(design),
-    data = list(data), prepared = prepared, models = list(design$model), prior = prior,
-    group_design = group_design, parameter_columns = list(match(names(sampled_pars(design)), coefficients)),
+  out <- structure(list(model = byom, fit = NULL, design = design,
+    data = data, prepared = prepared, prior = prior,
+    group_design = group_design, parameter_columns = match(names(sampled_pars(design)), coefficients),
     settings = list(chains = chains, min_ll = min_ll)), class = "emc")
   out$model$likelihoods <- list(.emc_likelihood(out))
   out
@@ -93,15 +92,15 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
 
 # Rebuild native contexts after serialization; setup is outside MCMC evaluation.
 .emc_likelihood <- function(x) {
-  model <- x$models[[1L]]()
+  model <- x$design$model()
   specifications <- lapply(x$prepared, function(data) {
     context <- NULL
     if (identical(model$c_name, "AccumulatR")) {
       context <- attr(data, "AccumulatR_bridge")
       context$native <- model$native_context()
     }
-    list(designs = BYOM::parameter_designs(get_designs_expanded(data, model, order = "stored"),
-                                          outputs = names(model$p_types)), constants = x$design[[1L]]$constants,
+    list(designs = BYOM::parameter_designs(get_designs_expanded(data),
+                                          outputs = names(model$p_types)), constants = x$design$constants,
          c_name = model$c_name, bound = model$bound, transform = model$transform,
          pre_transform = model$pre_transform, p_types = names(model$p_types),
          accumulatr_context = context)

@@ -10,7 +10,7 @@ get_design(x)
 \item{x}{An EMC2 model.}
 }
 \value{
-A list of EMC2 designs.
+The EMC2 design.
 }
 \description{
 Designs associated with a compiled EMC2 model

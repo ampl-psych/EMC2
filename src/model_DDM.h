@@ -3,7 +3,6 @@
 
 #include <Rcpp.h>
 using namespace Rcpp;
-#include "utility_functions.h"
 #include "pdf_fncs.h"
 #include "fncs_seven.h"
 #include "tools.h"

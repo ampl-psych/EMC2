@@ -37,9 +37,7 @@
 #' the factors argument. These new factors can then be used in `formula`.
 #' @param report_p_vector Boolean. If TRUE (default), it returns the vector of
 #' parameters to be estimated.
-#' @param custom_p_vector A character vector. If specified, a custom likelihood
-#' function can be supplied.
-#' @param trend A trend list, as made by \code{\link{make_trend}}
+#' @param pre_transform Optional coefficient link declarations before design mapping.
 #' @param transform A list with custom transformations to be applied to the parameters of the model,
 #' if the conventional transformations aren't desired.
 #' See `DDM()` for an example of such transformations
@@ -99,17 +97,9 @@
 #'
 design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                    contrasts=NULL,matchfun=NULL,constants=NULL,covariates=NULL,
-                   functions=NULL,report_p_vector=TRUE, custom_p_vector = NULL,
-                   trend=NULL,
+                   functions=NULL,report_p_vector=TRUE,
                    transform = NULL, bound = NULL, parameter_design=NULL,
-                   ...){
-
-  optionals <- list(...)
-  if(!is.null(optionals$pre_transform)){
-    pre_transform <- optionals$pre_transform
-  } else {
-    pre_transform <- NULL
-  }
+                   pre_transform=NULL){
 
   if(any(names(factors) %in% c("trial", "R", "rt", "lR", "lM"))){
     stop("Please do not use any of the following names within factors argument: trial, R, rt, lR, lM")
@@ -119,19 +109,6 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     stop("_ in variable names detected. Please refrain from using any underscores.")
   }
 
-  if(!is.null(custom_p_vector)){
-
-    model_list <- function(){list(log_likelihood = model)}
-    if(!is.null(list(...)$rfun)){
-      model_list$rfun <- list(...)$rfun
-    }
-    design <- list(Flist = formula, model = model_list, Ffactors = factors)
-
-    attr(design, "sampled_p_names") <-custom_p_vector
-    attr(design, "custom_ll") <- TRUE
-    class(design) <- "emc.design"
-    return(design)
-  }
   if (!is.null(data)) {
     if(!"subjects" %in% colnames(data)) stop("make sure subjects identifier is present in data")
     data$subjects <- factor(data$subjects)
@@ -144,23 +121,17 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     all_preds <- unlist(lapply(lapply(formula, `[[`, 3L), all.vars))
     if (length(nfacs)>0){
       covariates <- names(nfacs)
-      # covariates <- covariates[covariates %in% all_preds]
       if(length(covariates) == 0) covariates <- NULL
     }
-    # factors <- factors[names(factors) %in% c(all_preds, "subjects")]
   }
 
   if(!is.null(parameter_design)) {
     parameter_design <- parse_parameter_design(parameter_design)  # translate once here
     formula <- check_parameter_design(parameter_design, formula, constants)
   }
-  if(!is.null(trend)) {
-    formula <- check_trend(trend,c(names(functions), covariates), model, formula, parameter_design)
-  }
-
   # Check if all parameters in the model are specified in the formula
   nams <- unlist(lapply(formula,function(x) as.character(stats::terms(x)[[2]])))
-  if (!all(sort(names(model()$p_types)) %in% sort(nams)) & is.null(custom_p_vector)){
+  if (!all(sort(names(model()$p_types)) %in% sort(nams))){
     p_types <- model()$p_types
     not_specified <- sort(names(p_types))[!sort(names(p_types)) %in% sort(nams)]
 
@@ -203,17 +174,6 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                  parameter_design=parameter_design)
   class(design) <- "emc.design"
 
-  # Check for 'at' factor, and throw warning if at is specified for a non-accumulator model
-  if (!is.null(trend)) {
-    # check for at = 'lR'
-    if(any(vapply(trend$kernels, function(k) identical(k$at, "lR"), logical(1))) &&
-       !is_choice_accumulator_type(model())) {
-      warning('A trend has `at="lR"`, but this model does not use accumulator rows. Setting `at` to NULL')
-      for(kernel_id in names(trend$kernels)) if(identical(trend$kernels[[kernel_id]]$at, "lR")) trend$kernels[[kernel_id]]$at <- NULL
-    }
-    model <- update_model_trend(trend, model)
-    design$model <- model
-  }
   p_vector <- sampled_pars(design)
   lhs_terms <- unlist(lapply(formula, function(x) as.character(stats::terms(x)[[2]])))
 
@@ -387,16 +347,6 @@ add_accumulators <- function(data,matchfun=NULL,simulate=FALSE, type = "RACE", F
       datar$lSmagnitude <- as.numeric(lSmagnitude)
     }
   }
-  if (type %in% c("MT","TC")) {
-    datar <- cbind(do.call(rbind,lapply(1:2,function(x){data})),
-      lR=factor(rep(1:2,each=dim(data)[1]),levels=1:2))
-    if (!is.null(matchfun)) {
-      lM <- matchfun(datar)
-      if (any(is.na(lM)) || !(is.logical(lM)))
-        stop("matchfun not scoring properly")
-      datar$lM <- factor(lM)
-    }
-  }
   row.names(datar) <- NULL
   if (is_choice_only_model_type(type) && !"rt" %in% names(datar)) {
     datar$rt <- NA_real_
@@ -409,39 +359,17 @@ add_accumulators <- function(data,matchfun=NULL,simulate=FALSE, type = "RACE", F
     R <- datar$R
     R[is.na(R)] <- levels(datar$lR)[1]
 
-    if (type %in% c("MT","TC")) datar$winner <- NA else
-      datar$winner <- datar$lR==R
+    datar$winner <- datar$lR==R
   }
   datar
 }
 
-design_model_custom_ll <- function(data, design, model){
-  if (!is.factor(data$subjects)) {
-    data$subjects <- factor(data$subjects)
-    warning("subjects column was converted to a factor")
-  }
-  dadm <- data
-  model_input <- model
-  attr(dadm, "model") <- function(){
-    return(list(log_likelihood = model_input))
-  }
-  attr(dadm,"sampled_p_names") <- attr(design, "sampled_p_names")
-  attr(dadm, "custom_ll") <- TRUE
-  return(dadm)
-
-}
-
-
 compress_dadm <- function(da,designs,Fcov,Ffun)
-    # out keeps only unique rows in terms of all parameters design matrices
-    # R, lR and rt (at given resolution) from full data set
   {
     nacc <- length(unique(da$lR))
-    # contract output
     design_expands <- lapply(designs, function(x) attr(x, "expand"))
     cells_design <- do.call(paste, c(design_expands, list(sep = "+")))
     cells <- paste(cells_design, da$subjects, da$R, da$lR, da$rt, sep = "+")
-    # Make sure that if row is included for a trial so are other rows
     if (!is.null(Fcov)) {
       if (is.null(names(Fcov))) nFcov <- Fcov else nFcov <- names(Fcov)
       cov_cells <- do.call(paste, c(da[, nFcov, drop = FALSE], list(sep = "+")))
@@ -463,52 +391,6 @@ compress_dadm <- function(da,designs,Fcov,Ffun)
     attr(out,"designs") <- lapply(designs,function(x){
       attr(x,"expand") <- attr(x,"expand")[contract]; x})
 
-    # indices to use to contract further ignoring rt then expand back
-    cells_nort <- paste(cells_design, da$subjects, da$R, da$lR, sep = "+")[contract]
-    attr(out,"unique_nort") <- !duplicated(cells_nort)
-    attr(out,"expand_nort") <- as.integer(factor(cells_nort,levels=unique(cells_nort)))
-
-    # cells_nort <- paste(
-    #   apply(do.call(cbind,lapply(designs,function(x){
-    #     apply(x[attr(x,"expand"),,drop=FALSE],1,paste,collapse="_")})
-    #   ),1,paste,collapse="+"),da$subjects,da$R,da$lR,sep="+")[contract]
-    # attr(out,"unique_nort") <- !duplicated(cells_nort)
-    # # Only first level WHY????
-    # cells <- cells[da$lR==levels(da$lR)[1]]
-    # cells_nort <- cells_nort[out$lR==levels(out$lR)[1]]
-    # attr(out,"expand_nort") <- as.numeric(factor(cells_nort,
-    #    levels=unique(cells_nort)))[as.numeric(factor(cells,levels=unique(cells)))]
-
-    # indices to use to contract ignoring rt and response (R), then expand back
-    cells_nortR <- paste(cells_design, da$subjects, da$lR, sep = "+")[contract]
-    attr(out,"unique_nortR") <- !duplicated(cells_nortR)
-    attr(out,"expand_nortR") <- as.integer(factor(cells_nortR,levels=unique(cells_nortR)))
-
-    # # indices to use to contract ignoring rt and response (R), then expand back
-    # cells_nortR <- paste(apply(do.call(cbind,lapply(designs,function(x){
-    #   apply(x[attr(x,"expand"),,drop=FALSE],1,paste,collapse="_")})),1,paste,collapse="+"),
-    #   da$subjects,da$lR,sep="+")[contract]
-    # attr(out,"unique_nortR") <- !duplicated(cells_nortR)
-    # # Only first level WHY????
-    # cells_nortR <- cells_nortR[out$lR==levels(out$lR)[1]]
-    # attr(out,"expand_nortR") <- as.numeric(factor(cells_nortR,
-    #    levels=unique(cells_nortR)))[as.numeric(factor(cells,levels=unique(cells)))]
-
-    # Lower censor
-    # if (!any(is.na(out$rt))) { # Not a choice only model
-    #   winner <- out$lR==levels(out$lR)[[1]]
-    #   ok <- out$rt[winner]==-Inf
-    #   if (any(ok)) {
-    #     ok[ok] <- 1:sum(ok)
-    #     attr(out,"expand_lc") <- ok[attr(out,"expand_winner")] + 1
-    #   }
-    #   # Upper censor
-    #   ok <- out$rt[winner]==Inf
-    #   if (any(ok)) {
-    #     ok[ok] <- 1:sum(ok)
-    #     attr(out,"expand_uc") <- ok[attr(out,"expand_winner")] + 1
-    #   }
-    # }
     out
 }
 
@@ -583,115 +465,10 @@ uses_accumulator <- function(f) {
 }
 
 
-# Assess identifiability of a design from its mapped design matrices (the list
-# stored in attr(dadm, "designs")). Returns:
-#   $zero_effect_pars : sampled parameters whose design column is all zero (no
-#                       effect on the likelihood; a parameter counts as
-#                       identified if it is non-zero in any block).
-#   $collinear_pars   : exact linear dependencies among the remaining sampled
-#                       columns, each as a readable string like
-#                       "+1*B_Ea +1*B_Eb -1*B_Eab" (which maps to zero).
-# Both make a parameter (or combination) structurally unidentified, which lets
-# the group-level covariance diverge and crash the sampler; make_emc aggregates
-# these across (joint) data sets and warns before fitting.
-design_identifiability <- function(designs, sampled_p_names, constants = NULL) {
-  # All-zero columns
-  nonzero_p <- character(0); all_p <- character(0)
-  for (x in designs) {
-    pcol <- !is.na(attr(x, "assign"))
-    if (!any(pcol)) next
-    xp <- x[, pcol, drop = FALSE]
-    all_p <- c(all_p, colnames(xp))
-    nonzero_p <- c(nonzero_p, colnames(xp)[colSums(abs(xp)) != 0])
-  }
-  zero_effect_pars <- intersect(setdiff(unique(all_p), unique(nonzero_p)), sampled_p_names)
-
-  # Exact linear dependencies among the remaining sampled columns. Skip the
-  # all-zero columns (reported above) to avoid double-reporting.
-  collinear_deps <- character(0)
-  for (x in designs) {
-    pcol <- !is.na(attr(x, "assign"))
-    if (!any(pcol)) next
-    keep <- setdiff(colnames(x)[pcol], c(names(constants), zero_effect_pars))
-    if (length(keep) < 2) next
-    xp <- unique(x[, keep, drop = FALSE])          # unique rows preserve column rank
-    # nv = ncol so the full right-singular basis (including the null space) is
-    # returned even when there are fewer unique rows than columns. Singular values
-    # past min(dim) are implicitly zero, so pad before thresholding.
-    sv <- svd(xp, nu = 0, nv = ncol(xp))
-    d <- c(sv$d, rep(0, ncol(xp) - length(sv$d)))
-    tol <- max(1e-8 * max(d), max(dim(xp)) * .Machine$double.eps * max(d))
-    for (j in which(d <= tol)) {
-      v <- sv$v[, j]
-      v <- v / v[which.max(abs(v))]                # scale so the largest coef is 1
-      inv <- abs(v) > 1e-6
-      collinear_deps <- c(collinear_deps,
-                          paste(sprintf("%+.2g*%s", v[inv], keep[inv]), collapse = " "))
-    }
-  }
-  list(zero_effect_pars = zero_effect_pars, collinear_pars = unique(collinear_deps))
-}
-
-# Aggregate the per-data-set identifiability info stored on each dadm and warn
-# about parameters/combinations that are unidentified across the whole (joint)
-# model. Joint-model parameters are component-qualified, so their local names
-# must be qualified here too before aggregating.
-warn_identifiability <- function(dadm_list, component_names = NULL) {
-  joint <- length(dadm_list) > 1L
-  if (joint) {
-    if (is.null(component_names)) component_names <- as.character(seq_along(dadm_list))
-  }
-  qualify <- function(x, i) {
-    if (!joint || length(x) == 0L) x else paste(component_names[i], x, sep = "|")
-  }
-
-  sp_list <- Map(function(d, i) qualify(attr(d, "sampled_p_names"), i),
-                 dadm_list, seq_along(dadm_list))
-  if (!all(lengths(sp_list) > 0)) return(invisible(NULL))  # e.g. custom likelihoods
-
-  present   <- table(unlist(sp_list))
-  zero_list <- Map(function(d, i) qualify(attr(d, "zero_effect_pars"), i),
-                   dadm_list, seq_along(dadm_list))
-  zero_hits <- table(unlist(zero_list))
-  if (length(zero_hits) > 0) {
-    unident <- names(zero_hits)[as.integer(zero_hits) == as.integer(present[names(zero_hits)])]
-    if (length(unident) > 0) {
-      warning("The following parameter(s) have no effect on the likelihood ",
-              "(their mapped design column is all zero) and are unidentified:\n  ",
-              paste(unident, collapse = ", "),
-              "\nCheck the contrast/design matrices for these parameters, or add ",
-              "them to `constants`. Leaving an unidentified parameter free lets the ",
-              "group-level variance diverge, which typically crashes the sampler ",
-              "mid-run.", call. = FALSE)
-    }
-  }
-
-  deps <- unique(unlist(Map(function(d, i) {
-    x <- attr(d, "collinear_pars")
-    if (joint && length(x) > 0L) {
-      x <- gsub("*", paste0("*", component_names[i], "|"), x, fixed = TRUE)
-    }
-    x
-  }, dadm_list, seq_along(dadm_list))))
-  if (length(deps) > 0) {
-    warning("The following linear combination(s) of sampled parameters have no ",
-            "effect on the likelihood, so those parameters are jointly ",
-            "unidentified (collinear design columns):\n  ",
-            paste0(deps, " = 0", collapse = "\n  "),
-            "\nDrop or constrain one parameter from each dependency, or revise the ",
-            "contrast/design matrices. Leaving a collinear set free lets the ",
-            "group-level covariance become singular and crash the sampler mid-run.",
-            call. = FALSE)
-  }
-  invisible(NULL)
-}
-
-
 design_model <- function(data,design,model=NULL,
                          add_acc=TRUE,rt_resolution=1/60,verbose=TRUE,
                          compress=TRUE,rt_check=TRUE, add_da = FALSE, all_cells_dm = FALSE,
-                         compress_dms=TRUE, memory_saver = FALSE,
-                         check_identifiability = FALSE)
+                         compress_dms=TRUE)
 {
   if (is.null(model)) {
     if (is.null(design$model))
@@ -703,7 +480,6 @@ design_model <- function(data,design,model=NULL,
   if(grepl("MRI", model_type(model_info))){
     dadm <- data
     attr(dadm, "design_matrix") <- attr(design, "design_matrix")
-    # attr(design, "design_matrix") <- NULL
     p_names <- names(model_info$p_types)
     attr(dadm,"p_names") <- p_names
     sampled_p_names <- p_names[!(p_names %in% names(design$constants))]
@@ -735,36 +511,7 @@ design_model <- function(data,design,model=NULL,
     da[,i] <- newF
   }
 
-  # Trend checks to apply now that we have the data
-  if(!is.null(model_info$trend)) {
-    trend <- model_info$trend
-
-    # loop over bases to find covariate maps
-    for(base in trend$bases) {
-      if(!is.null(base$coding)) {
-        ## look up covariate names
-        if(!'covariate_coding' %in% names(attributes(da))) attr(da, 'covariate_coding') <- list()
-        covs <- trend$kernels[[base$kernel_id]]$cov_names
-        for(scheme_name in names(base$coding)) {
-          attr(da, 'covariate_coding')[[scheme_name]] <- attr(da, 'covariate_coding')[[scheme_name]] <- base$coding[[scheme_name]](dadm = da, covs)
-        }
-      }
-    }
-
-    # loop over kernels to check for NAs in data
-    all_kernels <- get_kernels()
-    for(kernel in trend$kernels) {
-      if(!isTRUE(all_kernels[[kernel$type]]$NA_allowed)) {
-        # check if any NAs exist in the covariate
-        for(covariate in kernel$cov_names) {
-          if(any(is.na(da[,covariate]))) stop(paste0('NA value found in covariate ', covariate, '. Cannot apply ', kernel$type, ' kernel type.'))
-        }
-      }
-    }
-  }
-
-  if (is.null(model_info$p_types) | is.null(model_info$Ttransform))
-    stop("p_types and Ttransform must be supplied")
+  if (is.null(model_info$p_types)) stop("p_types must be supplied")
   if (!all(unlist(lapply(design$Flist,class))=="formula"))
     stop("Flist must contain formulas")
   nams <- unlist(lapply(design$Flist,function(x)as.character(stats::terms(x)[[2]])))
@@ -819,7 +566,6 @@ design_model <- function(data,design,model=NULL,
     dadm <- compress_dadm(da, designs = out, Fcov = design$Fcovariates,
                           Ffun = compression_columns)
     # Change expansion names
-    # attr(dadm,"expand_all") <- attr(dadm,"expand")
     if(!is.null(dadm$lR)){
       attr(dadm,"expand") <- attr(dadm,"expand_winner")
       attr(dadm,"expand_winner") <- NULL
@@ -827,9 +573,7 @@ design_model <- function(data,design,model=NULL,
   }  else {
     dadm <- da
     attr(dadm,"designs") <- out
-    # attr(dadm,"reparam_designs") <- reparam_dms   # SM TO DO: RECREATE FUNCTIONALITY OF LINEAR MAPPING
     attr(dadm,"s_expand") <- da$subjects
-    # attr(dadm,"expand_all") <- 1:nrow(dadm)
     if(is.null(dadm$lR)){
       attr(dadm,"expand") <- seq_len(nrow(dadm))
     } else{
@@ -859,11 +603,6 @@ design_model <- function(data,design,model=NULL,
   attr(dadm,"p_names") <- p_names
   attr(dadm,"sampled_p_names") <- sampled_p_names
 
-  if (check_identifiability) {
-    ident <- design_identifiability(out, sampled_p_names, design$constants)
-    attr(dadm,"zero_effect_pars") <- ident$zero_effect_pars
-    attr(dadm,"collinear_pars") <- ident$collinear_pars
-  }
   if(is.null(dadm$lR)){
     nunique <- dim(dadm)[1]
   } else{
@@ -876,29 +615,6 @@ design_model <- function(data,design,model=NULL,
   attr(dadm,"constants") <- design$constants
   attr(dadm,"ok_trials") <- if (!is.null(data$rt)) is.finite(data$rt) else rep(TRUE, nrow(data))
   attr(dadm,"s_data") <- data$subjects
-  if (memory_saver) {
-    if (!is.null(attr(dadm, "custom_ll"))) {
-      warning("memory_saver not supported for custom likelihoods; ignored")
-      return(dadm)
-    }
-    designs <- attr(dadm, "designs")
-    pool <- build_design_pool(dadm, designs)
-    if (!is.null(pool)) {
-      attr(dadm, "design_pool") <- pool$pool
-      attr(dadm, "design_pool_map") <- pool$map
-      attr(dadm, "designs") <- NULL
-    }
-    model_list <- model()
-    if (!has_trend_coding(model_list)) attr(dadm, "covariate_coding") <- NULL
-    keep <- resolve_memory_columns(dadm, model_list)
-    if (length(keep) > 0) {
-      attrs <- attributes(dadm)
-      dadm <- dadm[, keep, drop = FALSE]
-      for (nm in setdiff(names(attrs), c("names", "row.names", "class"))) {
-        attr(dadm, nm) <- attrs[[nm]]
-      }
-    }
-  }
   dadm
 }
 
@@ -1032,28 +748,6 @@ make_dm <- function(form,da,Clist=NULL,Fcovariates=NULL, add_da = FALSE, all_cel
   # Makes a design matrix based on formula form from augmented data frame da
 {
 
-  # compress_dm <- function(dm, da = NULL, all_cells_dm = FALSE)
-  #   # out keeps only unique rows, out[attr(out,"expand"),] gets back original.
-  # {
-  #   cells <- apply(dm,1,paste,collapse="_")
-  #   ass <- attr(dm,"assign")
-  #   contr <- attr(dm,"contrasts")
-  #   if(!is.null(da)){
-  #     dups <- duplicated(paste0(cells, apply(da, 1, paste0, collapse = "_")))
-  #   } else{
-  #     dups <- duplicated(cells)
-  #   }
-  #   out <- dm[!dups,,drop=FALSE]
-  #   if(!is.null(da) & !all_cells_dm){
-  #     if(nrow(da) != 0){
-  #       out <- cbind(da[!dups,colnames(da) != "subjects",drop=FALSE], out)
-  #     }
-  #   }
-  #   attr(out,"expand") <- as.numeric(factor(cells,levels=unique(cells)))
-  #   attr(out,"assign") <- ass
-  #   attr(out,"contrasts") <- contr
-  #   out
-  # }
   compress_dm <- function(dm, da = NULL, all_cells_dm = FALSE) {
     # vectorized row key for dm
     dm_df  <- as.data.frame(dm, stringsAsFactors = FALSE)
@@ -1111,177 +805,78 @@ add_trials <- function(dat)
   dat
 }
 
-dm_list <- function(dadm)
-  # Makes data model into subjects list for use by likelihood
-  # Assumes each subject has the same design.
-{
-
-  sub_design <- function(designs,isin)
-    lapply(designs,function(x) {
-      attr(x,"expand") <- attr(x,"expand")[isin]
+dm_list <- function(dadm) {
+  model <- attr(dadm, "model")()
+  designs <- attr(dadm, "designs")
+  subjects <- levels(droplevels(dadm$subjects))
+  out <- setNames(vector("list", length(subjects)), subjects)
+  for (subject in subjects) {
+    rows <- dadm$subjects == subject
+    data <- dadm[rows, , drop = FALSE]
+    data$subjects <- droplevels(data$subjects)
+    if (identical(model_type(model), "AccumulatR"))
+      data <- .accumulatr_prepare_subject(data, model$spec, model$accumulatr_bridge)
+    for (name in c("p_names", "sampled_p_names", "constants"))
+      attr(data, name) <- attr(dadm, name)
+    expansion <- attr(dadm, "expand")[attr(dadm, "s_data") == subject]
+    attr(data, "expand") <- as.integer(expansion - min(expansion) + 1L)
+    attr(data, "designs") <- lapply(designs, function(x) {
+      expansion <- attr(x, "expand")
+      if (is.null(expansion)) x <- x[rows, , drop = FALSE]
+      else attr(x, "expand") <- expansion[rows]
       x
     })
-
-
-  model <- attr(dadm,"model")
-  p_names <- attr(dadm,"p_names")
-  sampled_p_names <- attr(dadm,"sampled_p_names")
-  designs <- attr(dadm,"designs")
-  reparam_designs <- attr(dadm, "reparam_designs")
-  expand <- attr(dadm,"expand")
-  s_expand <- attr(dadm,"s_expand")
-  unique_nort <- attr(dadm,"unique_nort")
-  expand_nort <- attr(dadm,"expand_nort")
-  unique_nortR <- attr(dadm,"unique_nortR")
-  expand_nortR <- attr(dadm,"expand_nortR")
-  # ok_trials <- attr(dadm,"ok_trials")
-  # expand_uc <- attr(dadm,"expand_uc")
-  # expand_lc <- attr(dadm,"expand_lc")
-  dms_mri <- attr(dadm, "design_matrix")
-
-  # winner on expanded dadm
-  expand_winner <- attr(dadm,"expand")
-  model_info <- if (is.function(model)) model() else NULL
-  is_accumulatr <- identical(model_type(model_info), "AccumulatR")
-
-  dl <- stats::setNames(vector(mode="list",length=length(levels(dadm$subjects))),
-                        levels(dadm$subjects))
-  for (i in levels(dadm$subjects)) {
-    isin <- dadm$subjects==i         # dadm
-    dl[[i]] <- dadm[isin,]
-    dl[[i]]$subjects <- factor(as.character(dl[[i]]$subjects))
-    if (is_accumulatr) {
-      dl[[i]] <- .accumulatr_prepare_subject(
-        dl[[i]], model_info$spec, model_info$accumulatr_bridge
-      )
+    if (identical(model_type(model), "AccumulatR")) {
+      context <- attr(data, "AccumulatR_bridge")
+      context$trial_counts <- tabulate(attr(data, "expand"),
+        nbins = nrow(data) / length(model$spec$prep$accumulators))
+      attr(data, "AccumulatR_bridge") <- context
     }
-
-    if(!is.null(attr(dadm, 'covariate_coding'))) {
-      covariate_coding <- attr(dadm, 'covariate_coding')
-      for(ii in 1:length(covariate_coding)) covariate_coding[[ii]] <- covariate_coding[[ii]][isin,]
-      attr(dl[[i]], 'covariate_coding') <- covariate_coding
+    for (name in c("model", "contract", "expand_winner", "ok_trials", "s_data", "s_expand"))
+      attr(data, name) <- NULL
+    for (name in c("LT", "UT", "LC", "UC")) {
+      bound <- attr(dadm, name)
+      if (!is.null(bound)) attr(data, name) <- if (is.null(names(bound))) bound else bound[subject]
     }
-
-    if(is.null(attr(dadm, "custom_ll"))){
-
-      isin1 <- s_expand==i             # da
-      isin2 <- attr(dadm,"s_data")==i  # data
-      if(length(isin2) > 0){
-        attr(dl[[i]],"expand") <- as.integer(expand_winner[isin2]-min(expand_winner[isin2]) + 1)
-      }
-      if (is_accumulatr) {
-        context <- attr(dl[[i]], "AccumulatR_bridge")
-        context$trial_counts <- tabulate(
-          attr(dl[[i]], "expand"),
-          nbins = nrow(dl[[i]]) / length(model_info$spec$prep$accumulators)
-        )
-        attr(dl[[i]], "AccumulatR_bridge") <- context
-      }
-      attr(dl[[i]],"model") <- NULL
-      attr(dl[[i]],"p_names") <- p_names
-      attr(dl[[i]],"sampled_p_names") <- sampled_p_names
-      if (!is.null(attr(dadm, "design_pool"))) {
-        pool <- attr(dadm, "design_pool")
-        attr(dl[[i]], "design_pool") <- pool[isin, , drop = FALSE]
-        attr(dl[[i]], "design_pool_map") <- attr(dadm, "design_pool_map")
-        attr(dl[[i]], "designs") <- NULL
-      } else {
-        attr(dl[[i]],"designs") <- sub_design(designs,isin)
-        attr(dl[[i]],"reparam_designs") <- sub_design(reparam_designs, isin)
-      }
-      # if(!is.null(expand)) attr(dl[[i]],"expand_all") <- expand[isin1]-min(expand[isin1]) + 1
-      attr(dl[[i]],"contract") <- NULL
-      attr(dl[[i]],"expand_winner") <- NULL
-      attr(dl[[i]],"ok_trials") <- NULL
-      attr(dl[[i]],"s_data") <- NULL
-      attr(dl[[i]],"s_expand") <- NULL
-      attr(dl[[i]],"prior") <- NULL
-      if(!is.null(dms_mri)){
-        attr(dl[[i]], "designs") <- make_mri_sampling_design(dms_mri[[i]], sampled_p_names)
-        attr(dl[[i]], "design_matrix") <- NULL
-      }
-
-      attr(dl[[i]], "unique_nort") <- NULL
-      attr(dl[[i]], "unique_nortR") <- NULL
-      attr(dl[[i]], "expand_nort") <- NULL
-      attr(dl[[i]], "expand_nortR") <- NULL
-
-      if (!is.null(attr(dadm,"LT"))){
-        attr(dl[[i]],"LT") <- attr(dadm,"LT")[names(attr(dadm,"LT"))==i]
-      }
-      if (!is.null(attr(dadm,"UT"))){
-        attr(dl[[i]],"UT") <- attr(dadm,"UT")[names(attr(dadm,"UT"))==i]
-      }
-      if (!is.null(attr(dadm,"LC"))){
-        attr(dl[[i]],"LC") <- attr(dadm,"LC")[names(attr(dadm,"LC"))==i]
-      }
-      if (!is.null(attr(dadm,"UC"))){
-        attr(dl[[i]],"UC") <- attr(dadm,"UC")[names(attr(dadm,"UC"))==i]
-      }
-    }
+    out[[subject]] <- data
   }
-
-
-  return(dl)
+  out
 }
 
 #' Inspect a cognitive model's mapped parameter specification
+#' @param x An emc.design object.
+#' @param p_vector Named coefficients, or NULL to print design equations.
+#' @param digits Decimal places for displayed mapped values.
+#' @param remove_subjects Use the first participant in the design grid.
+#' @param covariates Optional numerical covariate values for the grid.
 #' @export
-mapped_pars <- function(x, p_vector = NULL, model=NULL,
-                        digits=3,remove_subjects=TRUE,
-                        covariates=NULL,...)
-  # Show augmented data and corresponding mapped parameter
-{
+mapped_pars <- function(x, p_vector = NULL, digits = 3L,
+                        remove_subjects = TRUE, covariates = NULL) {
   UseMethod("mapped_pars")
 }
 
 #' @rdname mapped_pars
 #' @export
-mapped_pars.emc.design <- function(x, p_vector = NULL, model=NULL,
-                                   digits=3,remove_subjects=TRUE,
-                                   covariates=NULL,...){
-  if(is.null(x)) return(NULL)
-  if(is.null(x$Ffactors)){
-    x <- x[[1]]
-  }
-  if(!is.null(attr(x, "custom_ll"))){
-    stop("Mapped_pars not available for this design type")
-  }
-  design <- x
-  if(is.null(p_vector)){
-    return(verbal_dm(design))
-  }
-  remove_RACE <- TRUE
-  optionals <- list(...)
-  for (name in names(optionals) ) {
-    assign(name, optionals[[name]])
-  }
-  if (is.null(covariates))
-    Fcovariates <- design$Fcovariates else
-      Fcovariates <- covariates
-  if (is.null(model)) if (is.null(design$model))
-    stop("Must specify model as not in design") else model <- design$model
-  if (remove_subjects) design$Ffactors$subjects <- design$Ffactors$subjects[1]
-  if(is.null(names(p_vector))) names(p_vector) <- names(sampled_pars(design))
-
-  design_in <- design
-  acc_funs <- vapply(design_in$Ffunctions, uses_accumulator, logical(1))
-  design_in$Ffunctions <- design_in$Ffunctions[!acc_funs]
-  md <- minimal_design(design_in, covariates = Fcovariates, verbose = F,
-                       drop_R = F, add_acc = F, drop_subjects = F)
-  dadm <- design_model(md,design,model,rt_check=FALSE,compress=FALSE, verbose = FALSE)
-  ok <- !(names(dadm) %in% c("subjects","trials","R","rt","winner"))
-  out <- cbind(dadm[,ok, drop = F],round(get_pars_matrix_oo(p_vector,dadm, design$model()),digits))
-  if (is_ordered_response_type(model()))
-    out <- out[dadm$lR!=levels(dadm$lR)[length(levels(dadm$lR))],]
-  if (model()$type=="DDM")  out <- out[,!(names(out) %in% c("lR","lM"))]
-  if (any(names(out)=="RACE") && remove_RACE)
-    out <- out[as.numeric(out$lR) <= as.numeric(as.character(out$RACE)),,drop=FALSE]
-
-  return(out)
+mapped_pars.emc.design <- function(x, p_vector = NULL, digits = 3L,
+                                   remove_subjects = TRUE, covariates = NULL) {
+  if (is.null(p_vector)) return(verbal_dm(x))
+  if (remove_subjects) x$Ffactors$subjects <- x$Ffactors$subjects[1L]
+  grid_design <- x
+  grid_design$Ffunctions <- Filter(function(f) !uses_accumulator(f), grid_design$Ffunctions)
+  grid <- minimal_design(grid_design, covariates, verbose = FALSE,
+                         drop_R = FALSE, add_acc = FALSE, drop_subjects = FALSE)
+  data <- design_model(grid, x, rt_check = FALSE, compress = FALSE, verbose = FALSE)
+  metadata <- !names(data) %in% c("subjects", "trials", "R", "rt", "winner")
+  model <- x$model()
+  out <- cbind(data[, metadata, drop = FALSE],
+               round(mapped_parameters(p_vector, data, model)[[1L]], digits))
+  if (is_ordered_response_type(model))
+    out <- out[data$lR != tail(levels(data$lR), 1L), , drop = FALSE]
+  if (model$type == "DDM") out <- out[, !names(out) %in% c("lR", "lM"), drop = FALSE]
+  if ("RACE" %in% names(out))
+    out <- out[as.numeric(out$lR) <= as.numeric(as.character(out$RACE)), , drop = FALSE]
+  out
 }
-
-
 
 #' Get Model Parameters from a Design
 #'
@@ -1315,71 +910,28 @@ sampled_pars <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_ce
 
 #' @rdname sampled_pars
 #' @export
-sampled_pars.emc.design <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL){
-  design <- x
-  if(is.null(design)) return(NULL)
-  if("Flist" %in% names(design)){
-    design <- list(design)
+sampled_pars.emc.design <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL) {
+  if (grepl("MRI", x$model()$type)) {
+    names <- setdiff(names(x$model()$p_types), names(x$constants))
+    out <- setNames(numeric(length(names)), names)
+  } else {
+    x$Ffactors$subjects <- 1
+    grid <- minimal_design(x, drop_subjects = FALSE, drop_R = FALSE,
+                           verbose = FALSE, data = data, do_functions = FALSE)
+    dadm <- design_model(grid, x, add_acc = FALSE, verbose = FALSE,
+                        rt_check = FALSE, compress = FALSE, add_da = add_da,
+                        all_cells_dm = all_cells_dm)
+    names <- attr(dadm, "sampled_p_names")
+    out <- setNames(numeric(length(names)), names)
+    if (doMap) attr(out, "map") <- lapply(attr(dadm, "designs"), function(x) x[, , drop = FALSE])
   }
-  out <- c()
-  map_list <- list()
-  if(is.null(names(design))){
-    names(design) <- as.character(1:length(design))
-  }
-  for(j in 1:length(design)){
-    cur_name <- names(design)[j]
-    cur_design <- design[[j]]
-    if(!is.null(attr(cur_design, "custom_ll"))){
-      pars <- numeric(length(attr(cur_design,"sampled_p_names")))
-      if(length(design) != 1){
-        map_list[[cur_name]] <- NA
-        names(pars) <- paste(cur_name,  attr(cur_design,"sampled_p_names"), sep = "|")
-      } else{
-        names(pars) <- attr(cur_design,"sampled_p_names")
-      }
-      out <- c(out, pars)
-      next
-    }
-    model <- cur_design$model
-    if (is.null(model)) stop("Must supply model as not in design")
-
-    if(grepl("MRI", model()$type)){
-      pars <- model()$p_types
-      if(length(design) != 1){
-        names(pars) <- paste(cur_name,  names(pars), sep = "|")
-        map_list[[cur_name]] <- NA
-      }
-      pars[1:length(pars)] <- 0
-      out <- c(out, pars)
-      next
-    }
-    cur_design$Ffactors$subjects <- 1
-    min_design <- minimal_design(cur_design, drop_subjects = F, drop_R = F, verbose = F, emc = data,
-                                 do_functions = F, add_acc = T)
-    dadm <- design_model(
-      min_design,
-      cur_design,model,add_acc=FALSE,verbose=FALSE,rt_check=FALSE,compress=FALSE, add_da = add_da,
-      all_cells_dm = all_cells_dm)
-    sampled_p_names <- attr(dadm,"sampled_p_names")
-    if(length(design) != 1){
-      map_list[[cur_name]] <- lapply(attributes(dadm)$designs,function(x){x[,,drop=FALSE]})
-      sampled_p_names <- paste(cur_name, sampled_p_names, sep = "|")
-    }
-    out <- c(out, stats::setNames(numeric(length(sampled_p_names)),sampled_p_names))
-    if(length(design) == 1){
-      if (doMap) attr(out,"map") <- lapply(attributes(dadm)$designs,function(x){x[,,drop=FALSE]})
-    }
-  }
-  if(length(design) != 1) attr(out, "map") <- map_list
-  if(!add_da & any(duplicated(names(out)))) stop("duplicate parameter names found! Usually this happens when joint designs share indicator names")
-  if(!is.null(group_design)){
+  if (!is.null(group_design)) {
     map <- attr(out, "map")
-    par_names <- names(out)
-    par_names <- add_group_par_names(par_names, group_design)
-    out <- setNames(numeric(length(par_names)), par_names)
+    names <- add_group_par_names(names(out), group_design)
+    out <- setNames(numeric(length(names)), names)
     attr(out, "map") <- map
   }
-  return(out)
+  out
 }
 
 unique_rows_by_index <- function(df, columns) {
@@ -1420,26 +972,10 @@ summary.emc.design <- function(object, ...){
 }
 
 #' @export
-print.emc.design <- function(x, ...){
-  if("Ffactors" %in% names(x)){
-    x <- list(x)
-  }
-  for(i in 1:length(x)){
-    for(j in 1:length(x[[i]]$Flist)){
-      cat(deparse(x[[i]]$Flist[j][[1]]), "\n")
-    }
-  }
+print.emc.design <- function(x, ...) {
+  for (formula in x$Flist) cat(deparse(formula), "\n")
+  invisible(x)
 }
-
-#' @rdname plot_design
-#' @export
-plot_design.emc.design <- function(x, data = NULL, factors = NULL, plot_factor = NULL, n_data_sim = 10,
-                            p_vector = NULL, functions = NULL, ...){
-  if(is.null(p_vector)) stop("p_vector must be supplied if only the design is given")
-  plot(x, p_vector, data = data, factors = factors, plot_factor = plot_factor, n_data_sim = n_data_sim,
-       functions = functions, ...)
-}
-
 
 #' Plot method for emc.design objects
 #'
@@ -1457,16 +993,15 @@ plot_design.emc.design <- function(x, data = NULL, factors = NULL, plot_factor =
 #' @export
 plot.emc.design <- function(x, p_vector, data = NULL, factors = NULL, plot_factor = NULL, n_data_sim = 10,
                             functions = NULL, ...){
-  if(!"Ffactors" %in% names(x)){
-    if(length(x) != 1){
-      stop("Current design type not supported for plotting")
-    } else{
-      x <- x[[1]]
-    }
-  }
   x$Ffunctions <- c(x$Ffunctions, functions)
   # Get a mapped parameter for each cell of the design
   pars <- mapped_pars(x, p_vector)
+  model <- x$model()
+  if (!is.null(model$Ttransform)) {
+    columns <- intersect(names(model$p_types), names(pars))
+    native <- model$Ttransform(as.matrix(pars[, columns, drop = FALSE]), pars)
+    pars <- cbind(pars[, !names(pars) %in% columns, drop = FALSE], native)
+  }
   if(is.null(data)){
     data <- vector("list", n_data_sim)
     # If no data is supplied generate some data sets
@@ -1494,18 +1029,12 @@ plot.emc.design <- function(x, p_vector, data = NULL, factors = NULL, plot_facto
 }
 
 
-#' @exportS3Method
-sampled_pars.default <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL){
-  if(is.null(x)) return(NULL)
-  if(!is.null(attr(x, "custom_ll"))){
-    pars <- numeric(length(attr(x,"sampled_p_names")))
-    names(pars) <- attr(x,"sampled_p_names")
-    return(pars)
-  }
-  if(!is.null(x$Ffactors)){
-    x <- list(x)
-    class(x) <- "emc.design"
-  }
-  out <- sampled_pars.emc.design(x, group_design = group_design, doMap = doMap, add_da = add_da, all_cells_dm = all_cells_dm, data = data)
-  return(out)
+get_designs_expanded <- function(dadm) {
+  lapply(attr(dadm, "designs"), function(x) {
+    expansion <- attr(x, "expand")
+    if (is.null(expansion)) return(x)
+    out <- x[expansion, , drop = FALSE]
+    attr(out, "parameter_design") <- attr(x, "parameter_design")
+    out
+  })
 }

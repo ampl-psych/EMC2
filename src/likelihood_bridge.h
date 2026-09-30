@@ -1,21 +1,17 @@
 #pragma once
 #include <Rcpp.h>
 #include <functional>
-#include "transform_utils.h"
+#include "bounds.h"
 
 struct AccumulatRBridgePlan {
   struct Binding { int destination, source, length; };
-  SEXP parameter_names, defaults, sources, bounds;
   std::vector<Binding> bindings;
   std::vector<BoundSpec> active_bounds;
-
-  bool matches(const Rcpp::List& bridge, const ParamTable& table,
-               const Rcpp::List& bound_definition) const;
 };
 
-const AccumulatRBridgePlan& accumulatr_bridge_plan(
+AccumulatRBridgePlan prepare_accumulatr_bridge(
     const Rcpp::List& bridge, const ParamTable& parameter_table,
-    const Rcpp::List& bound_definition, const std::vector<BoundSpec>& bounds);
+    const std::vector<BoundSpec>& bounds);
 void fill_accumulatr_runtime_parameters(const ParamTable& parameter_table,
     const AccumulatRBridgePlan& plan, Rcpp::NumericMatrix& runtime);
 void prepare_accumulatr_trial_ok(const std::vector<int>& row_ok,
@@ -39,9 +35,6 @@ double c_log_likelihood_MRI(Rcpp::NumericMatrix, Rcpp::NumericVector,
 double c_log_likelihood_MRI_white(Rcpp::NumericMatrix, Rcpp::NumericVector,
     std::vector<int>, int, int, double);
 Rcpp::NumericVector extract_y(Rcpp::DataFrame);
-void lr_all(std::vector<int>&, int);
 using NativeRaceEvaluator = std::function<double(ParamTable&, std::vector<int>&)>;
 NativeRaceEvaluator prepare_native_race(const std::string&, const Rcpp::DataFrame&,
     const ParamTable&, double);
-Rcpp::List map_parameters_byom(const Rcpp::NumericMatrix&, const Rcpp::List&,
-    int rows, int responses, bool all_parameters);

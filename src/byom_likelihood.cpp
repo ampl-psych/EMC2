@@ -11,26 +11,26 @@ namespace {
 
 std::vector<byom::LinkTransform> mapping_links(const CharacterVector& names,
                                               const List& definition) {
-  if (!definition.containsElementNamed("func"))
-    return std::vector<byom::LinkTransform>(names.size());
+  std::vector<byom::LinkTransform> result(names.size());
+  if (!definition.containsElementNamed("func")) return result;
   CharacterVector functions = definition["func"];
-  for (const auto& function : as<std::vector<std::string>>(functions))
+  CharacterVector function_names = functions.names();
+  if (function_names.size() != functions.size()) stop("Parameter transforms must be named");
+  NumericVector lower = definition["lower"], upper = definition["upper"];
+  for (int i = 0; i < functions.size(); ++i) {
+    std::string name = as<std::string>(function_names[i]);
+    std::string function = as<std::string>(functions[i]);
     if (function != "identity" && function != "exp" && function != "pnorm")
       stop("Unsupported EMC2 parameter transform '%s'", function.c_str());
-  NumericMatrix named(1, names.size());
-  colnames(named) = names;
-  std::vector<byom::LinkTransform> result;
-  for (const auto& spec : make_transform_specs_matrix(named, definition)) {
-    byom::LinkTransform link;
-    if (spec.code == EXP) {
-      link.link = byom::Link::Exp;
-      link.offset = spec.lower;
-    } else if (spec.code == PNORM) {
-      link.link = byom::Link::Probit;
-      link.offset = spec.lower;
-      link.scale = spec.upper - spec.lower;
+    for (int j = 0; j < names.size(); ++j) {
+      if (as<std::string>(names[j]) != name) continue;
+      if (function == "identity") continue;
+      auto& link = result[j];
+      link.link = function == "exp" ? byom::Link::Exp : byom::Link::Probit;
+      link.offset = lower.containsElementNamed(name.c_str()) ? as<double>(lower[name]) : 0.0;
+      if (function == "pnorm")
+        link.scale = (upper.containsElementNamed(name.c_str()) ? as<double>(upper[name]) : 1.0) - link.offset;
     }
-    result.push_back(link);
   }
   return result;
 }
@@ -48,10 +48,10 @@ public:
   std::vector<BoundSpec> bounds;
 
   PreparedMapping(int rows, const List& specification,
-                  const CharacterVector& coefficient_names, bool all_parameters = false)
+                  const CharacterVector& coefficient_names)
     : sampled_(coefficient_names.size()), rows_(rows), mapping_api_(byom::mapping_api()),
       mapping_(nullptr, mapping_api_.destroy) {
-    List designs = clone(List(specification["designs"]));
+    List designs = specification["designs"];
     CharacterVector parameter_names = specification["p_types"];
     if (parameter_names.size() != designs.size())
       stop("Every native parameter must have an observation design");
@@ -63,8 +63,6 @@ public:
     SEXP constant_definition = specification["constants"];
     if (!Rf_isNull(constant_definition)) {
       constants = as<NumericVector>(constant_definition);
-      if (constants.size() == 1 && NumericVector::is_na(constants[0]))
-        constants = NumericVector();
     }
     CharacterVector constant_names;
     if (constants.size()) {
@@ -78,26 +76,6 @@ public:
       coefficient_links.push_back({}); // Constants bypass coefficient pretransforms.
     }
 
-    if (all_parameters) {
-      std::vector<std::string> all_names = input_names;
-      auto add = [&](const std::string& name) {
-        if (std::find(all_names.begin(), all_names.end(), name) == all_names.end())
-          all_names.push_back(name);
-      };
-      for (const auto& name : as<std::vector<std::string>>(parameter_names)) add(name);
-      for (SEXP value : designs) {
-        NumericMatrix matrix(value);
-        for (const auto& name : as<std::vector<std::string>>(colnames(matrix))) add(name);
-      }
-      for (const auto& name : all_names) {
-        if (designs.containsElementNamed(name.c_str())) continue;
-        NumericMatrix identity(rows_, 1);
-        std::fill(identity.begin(), identity.end(), 1.0);
-        colnames(identity) = CharacterVector::create(name);
-        designs.push_back(identity, name);
-      }
-      parameter_names = wrap(all_names);
-    }
     parameters = ParamTable(NumericMatrix(rows_, parameter_names.size()), parameter_names);
     std::vector<byom::ParameterDesign> observation_designs;
     for (const auto& name : as<std::vector<std::string>>(parameter_names)) {
@@ -116,9 +94,7 @@ public:
     }
     mapping_.reset(mapping_api_.create(input_names, observation_designs,
       mapping_links(parameter_names, List(specification["transform"])), coefficient_links));
-    List bound = specification["bound"];
-    NumericMatrix minmax = bound["minmax"];
-    bounds = make_bound_specs_pt(minmax, colnames(minmax), parameters, bound);
+    bounds = prepare_bounds(parameters, List(specification["bound"]));
   }
 
   void evaluate(const Eigen::Ref<const byom::Vec>& candidate) {
@@ -142,7 +118,7 @@ class PreparedLikelihood {
   NativeRaceEvaluator native_race_;
 
   List context_;
-  std::unique_ptr<AccumulatRBridgePlan> bridge_;
+  AccumulatRBridgePlan bridge_;
   NumericMatrix runtime_;
   IntegerVector trial_counts_;
   LogicalVector trial_ok_;
@@ -158,17 +134,13 @@ public:
       min_ll_(min_ll), rows_(data_.nrows()), mapping_(rows_, specification, coefficient_names),
       row_ok_(rows_, 1) {
     if (rows_ < 1) stop("A likelihood component must contain observation rows");
-    if (specification.containsElementNamed("trend") &&
-        !Rf_isNull(specification["trend"]))
-      stop("BYOM estimation does not yet support EMC2 trends");
     if (type_ == "AccumulatR") {
       context_ = specification["accumulatr_context"];
       SEXP native = context_["native"];
       if (TYPEOF(native) != EXTPTRSXP || !R_ExternalPtrAddr(native))
         stop("AccumulatR likelihood context is missing");
-      List recipe = context_["bridge"], bound = specification["bound"];
-      bridge_.reset(new AccumulatRBridgePlan(
-        accumulatr_bridge_plan(recipe, mapping_.parameters, bound, mapping_.bounds)));
+      List recipe = context_["bridge"];
+      bridge_ = prepare_accumulatr_bridge(recipe, mapping_.parameters, mapping_.bounds);
       runtime_ = clone(NumericMatrix(recipe["defaults"]));
       trial_counts_ = clone(IntegerVector(context_["trial_counts"]));
       if (!trial_counts_.size() || runtime_.nrow() % trial_counts_.size())
@@ -215,8 +187,8 @@ public:
   double evaluate(const Eigen::Ref<const byom::Vec>& candidate) {
     mapping_.evaluate(candidate);
     if (accumulatr_) {
-      bool all_valid = c_do_bound_pt(mapping_.parameters, bridge_->active_bounds, row_ok_);
-      fill_accumulatr_runtime_parameters(mapping_.parameters, *bridge_, runtime_);
+      bool all_valid = check_bounds(mapping_.parameters, bridge_.active_bounds, row_ok_);
+      fill_accumulatr_runtime_parameters(mapping_.parameters, bridge_, runtime_);
       for (int row = 0; row < rows_ && !weight_columns_.empty(); row += rows_per_trial_) {
         double sum = 0;
         bool valid = true;
@@ -236,7 +208,7 @@ public:
       return result;
     }
 
-    c_do_bound_pt(mapping_.parameters, mapping_.bounds, row_ok_);
+    check_bounds(mapping_.parameters, mapping_.bounds, row_ok_);
     if (native_race_) return native_race_(mapping_.parameters, row_ok_);
     NumericMatrix& pars = mapping_.parameters.base;
     if (type_ == "DDM")
@@ -251,7 +223,7 @@ public:
       return type_ == "MRI_AR1"
         ? c_log_likelihood_MRI_white(pars, outcomes_, row_ok_, rows_, pars.ncol(), min_ll_)
         : c_log_likelihood_MRI(pars, outcomes_, row_ok_, rows_, pars.ncol(), min_ll_);
-    lr_all(row_ok_, responses_);
+    trial_bounds(row_ok_, responses_);
     if (type_ == "MULTINOMIAL_LOGIT")
       return c_log_likelihood_multinomial_logit(pars, data_, responses_, expand_, min_ll_, row_ok_);
     return c_log_likelihood_ordered(pars, data_, responses_, expand_, min_ll_, row_ok_,
@@ -259,21 +231,31 @@ public:
   }
 };
 
-using PreparedFactor = std::vector<std::unique_ptr<PreparedLikelihood>>;
 } // namespace
 
-List map_parameters_byom(const NumericMatrix& candidates, const List& specification,
-                         int rows, int responses, bool all_parameters) {
-  PreparedMapping mapping(rows, specification, colnames(candidates), all_parameters);
+// [[Rcpp::export]]
+List map_parameters(NumericMatrix candidates, List designs, SEXP constants,
+                    List bounds, List transforms, List pretransforms, int responses = 1) {
+  if (!designs.size()) stop("At least one parameter design is required");
+  const int rows = NumericMatrix(designs[0]).nrow();
+  if (rows < 1 || responses < 1 || rows % responses)
+    stop("Parameter rows must form complete response blocks");
+  CharacterVector coefficient_names;
+  if (candidates.ncol()) coefficient_names = colnames(candidates);
+  if (coefficient_names.size() != candidates.ncol()) stop("Coefficient columns must be named");
+  List specification = List::create(_["designs"] = designs, _["p_types"] = designs.names(),
+    _["constants"] = constants, _["bound"] = bounds, _["transform"] = transforms,
+    _["pre_transform"] = pretransforms);
+  PreparedMapping mapping(rows, specification, coefficient_names);
   List result(candidates.nrow());
   std::vector<int> valid(rows);
+  byom::Vec candidate(candidates.ncol());
   for (int row = 0; row < candidates.nrow(); ++row) {
-    byom::Vec candidate(candidates.ncol());
     for (int column = 0; column < candidates.ncol(); ++column)
       candidate[column] = candidates(row, column);
     mapping.evaluate(candidate);
-    c_do_bound_pt(mapping.parameters, mapping.bounds, valid);
-    if (responses > 1) lr_all(valid, responses);
+    check_bounds(mapping.parameters, mapping.bounds, valid);
+    trial_bounds(valid, responses);
     NumericMatrix parameters = clone(mapping.parameters.base);
     parameters.attr("ok") = LogicalVector(valid.begin(), valid.end());
     result[row] = parameters;
@@ -281,38 +263,25 @@ List map_parameters_byom(const NumericMatrix& candidates, const List& specificat
   return result;
 }
 
-// Each factor is one participant. An entry may be a data frame, or a list of
-// data frames for jointly fitted observation components sharing that participant.
-// Specifications have the same nesting; p_types gives the native parameter order.
+// Each factor is one participant; p_types gives its native parameter order.
 // [[Rcpp::export]]
 SEXP emc_likelihood(List dadm_list, List specifications,
                     CharacterVector coefficient_names, double min_ll) {
   if (dadm_list.size() != specifications.size() || !dadm_list.size() ||
       !coefficient_names.size() || !std::isfinite(min_ll))
     stop("Invalid native likelihood preparation dimensions or likelihood floor");
-  auto factors = std::make_shared<std::vector<PreparedFactor>>(dadm_list.size());
-  for (int factor = 0; factor < dadm_list.size(); ++factor) {
-    SEXP observations = dadm_list[factor];
-    if (Rf_inherits(observations, "data.frame")) {
-      (*factors)[factor].emplace_back(new PreparedLikelihood(
-        DataFrame(observations), List(specifications[factor]), coefficient_names, min_ll));
-    } else {
-      List components(observations), specs = specifications[factor];
-      if (!components.size() || components.size() != specs.size())
-        stop("Joint likelihood components and specifications must align");
-      for (int component = 0; component < components.size(); ++component)
-        (*factors)[factor].emplace_back(new PreparedLikelihood(
-          DataFrame(components[component]), List(specs[component]), coefficient_names, min_ll));
-    }
-  }
+  auto factors = std::make_shared<std::vector<std::unique_ptr<PreparedLikelihood>>>();
+  for (int factor = 0; factor < dadm_list.size(); ++factor)
+    factors->emplace_back(new PreparedLikelihood(DataFrame(dadm_list[factor]),
+      List(specifications[factor]), coefficient_names, min_ll));
   const int columns = coefficient_names.size();
   auto callback = new byom::Likelihood([factors, columns](int factor, const byom::Mat& candidates) {
     if (factor < 0 || factor >= static_cast<int>(factors->size()) || candidates.cols() != columns)
       throw std::invalid_argument("Native likelihood factor or coefficient dimensions are invalid");
-    byom::Vec result = byom::Vec::Zero(candidates.rows());
+    byom::Vec result(candidates.rows());
     for (int row = 0; row < candidates.rows(); ++row) {
       byom::Vec candidate = candidates.row(row).transpose();
-      for (const auto& component : (*factors)[factor]) result[row] += component->evaluate(candidate);
+      result[row] = (*factors)[factor]->evaluate(candidate);
     }
     return result;
   });

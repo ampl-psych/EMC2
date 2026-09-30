@@ -5,55 +5,8 @@
   exp_u / denom
 }
 
-.multinomial_probit_trial_probs <- function(utility) {
-  n_alt <- length(utility)
-
-  if (n_alt == 1L) return(1)
-  if (n_alt == 2L) {
-    p_first <- pnorm((utility[1] - utility[2]) / sqrt(2))
-    return(c(p_first, 1 - p_first))
-  }
-  if (n_alt > 21L) {
-    stop("multinomial_probit currently supports at most 21 response levels")
-  }
-
-  sigma <- matrix(1, nrow = n_alt - 1L, ncol = n_alt - 1L)
-  diag(sigma) <- 2
-  probs <- numeric(n_alt)
-  algorithm <- mvtnorm::Miwa()
-
-  for (i in seq_len(n_alt)) {
-    delta <- utility[i] - utility[-i]
-    probs[i] <- mvtnorm::pmvnorm(
-      lower = -delta,
-      upper = rep(Inf, n_alt - 1L),
-      sigma = sigma,
-      algorithm = algorithm
-    )[1]
-  }
-
-  probs[!is.finite(probs) | probs < 0] <- 0
-  total <- sum(probs)
-  if (total <= 0) {
-    rep(1 / n_alt, n_alt)
-  } else {
-    probs / total
-  }
-}
-
 pMULTINOMIAL_LOGIT <- function(trials, pars) {
   .multinomial_softmax_probs(trials, pars[, "utility"])
-}
-
-pMULTINOMIAL_PROBIT <- function(trials, pars) {
-  probs <- numeric(nrow(pars))
-  trial_groups <- .by_trial_index(trials)
-
-  for (idx in trial_groups) {
-    probs[idx] <- .multinomial_probit_trial_probs(pars[idx, "utility"])
-  }
-
-  probs
 }
 
 rMULTINOMIAL_LOGIT <- function(lR, pars, p_types = "utility") {
@@ -75,31 +28,12 @@ rMULTINOMIAL_LOGIT <- function(lR, pars, p_types = "utility") {
   data.frame(R = factor(levels(lR)[chosen], levels = levels(lR)))
 }
 
-rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
-  if (!all(p_types %in% colnames(pars))) {
-    stop("pars must have columns ", paste(p_types, collapse = " "))
-  }
-
-  nr <- length(levels(lR))
-  n <- nrow(pars) / nr
-  utility_mat <- matrix(pars[, "utility"], nrow = nr, ncol = n)
-  latent <- utility_mat + matrix(rnorm(length(utility_mat)), nrow = nr)
-  chosen <- max.col(t(latent), ties.method = "first")
-
-  data.frame(R = factor(levels(lR)[chosen], levels = levels(lR)))
-}
-
-.multinomial_model <- function(link = c("logit", "probit")) {
-  link <- match.arg(link)
-
-  pfun <- switch(link, logit = pMULTINOMIAL_LOGIT, probit = pMULTINOMIAL_PROBIT)
-  rfun <- switch(link, logit = rMULTINOMIAL_LOGIT, probit = rMULTINOMIAL_PROBIT)
-
+.multinomial_model <- function() {
   list(
     type = "MULTINOMIAL",
-    c_name = switch(link, logit = "MULTINOMIAL_LOGIT"),
+    c_name = "MULTINOMIAL_LOGIT",
     geometry = "multinomial",
-    link = link,
+    link = "logit",
     p_types = c("utility" = 0),
     transform = list(func = c(utility = "identity")),
     bound = list(minmax = cbind(utility = c(-Inf, Inf))),
@@ -107,13 +41,10 @@ rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
       pars
     },
     rfun = function(data = NULL, pars) {
-      rfun(data$lR, pars)
+      rMULTINOMIAL_LOGIT(data$lR, pars)
     },
     pfun = function(trials, pars) {
-      pfun(trials, pars)
-    },
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_multinomial(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
+      pMULTINOMIAL_LOGIT(trials, pars)
     }
   )
 }
@@ -137,29 +68,5 @@ rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
 #' )
 #' @export
 multinomial_logit <- function() {
-  .multinomial_model("logit")
-}
-
-#' Multinomial Probit Response Model
-#'
-#' Unordered choice among response alternatives using latent Gaussian utility
-#' noise. Assumes independent Gaussian shocks across alternatives,
-#' which implies correlated pairwise differences in the implied comparison
-#' space.
-#'
-#' Model parameters are:
-#'    utility (unbounded).
-#'
-#' @return A model list with all the necessary functions to sample
-#' @examples
-#' dmnp <- design(
-#'   Rlevels = c("left", "right"),
-#'   factors = list(subjects = 1, S = c("left", "right")),
-#'   formula = list(utility ~ 0 + S),
-#'   matchfun = function(d) d$S == d$lR,
-#'   model = multinomial_probit
-#' )
-#' @export
-multinomial_probit <- function() {
-  .multinomial_model("probit")
+  .multinomial_model()
 }

@@ -1,6 +1,6 @@
 #' @export
 print.emc <- function(x, ...) {
-  cat("EMC2:", length(x$design), "data set(s),", length(x$prepared), "participants\n")
+  cat("EMC2:", length(x$prepared), "participants\n")
   if (is.null(x$fit)) cat("Model compiled; no posterior draws\n") else print(x$fit)
   invisible(x)
 }
@@ -40,19 +40,19 @@ plot.emc <- function(x, ...) plot_pars(x, ...)
     .iteration = (indices - 1L) %/% shape[1L] + 1L))
 }
 
-.sampling_median <- function(x, dataset = 1L) {
+.sampling_median <- function(x) {
   a <- BYOM::coefficient_draws(.emc_fit(x))
   values <- apply(a, c(3L, 4L), stats::median)
   values <- matrix(values, nrow = dim(a)[3L], ncol = dim(a)[4L],
                    dimnames = dimnames(a)[3:4])
-  values <- values[, x$parameter_columns[[dataset]], drop = FALSE]
-  colnames(values) <- names(sampled_pars(x$design[[dataset]]))
+  values <- values[, x$parameter_columns, drop = FALSE]
+  colnames(values) <- names(sampled_pars(x$design))
   values
 }
 
 #' Simulate joint posterior or prior predictive data
 #'
-#' Each replicated data set uses one joint draw for every participant and model.
+#' Each replicated data set uses one joint draw for every participant.
 #' New individuals regenerate Gaussian effects conditional on that population
 #' draw at the model's existing grouping identities and covariates.
 #' @param object An EMC2 model, fitted unless prior is TRUE.
@@ -63,8 +63,7 @@ plot.emc <- function(x, ...) plot_pars(x, ...)
 #' @param seed Optional random seed.
 #' @param data Optional simulation data, with the model's participant identities.
 #' @param ... Arguments passed to make_data.
-#' @return Simulated data with postn and attributes pars and draw_indices;
-#' one data frame per model for joint models.
+#' @return Simulated data with postn and attributes pars and draw_indices.
 #' @export
 predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
                         new_individuals = FALSE, seed = NULL, data = NULL, ...) {
@@ -79,57 +78,43 @@ predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
     selected$fit <- BYOM::new_individuals(selected$fit, seed = sample.int(.Machine$integer.max, 1L))
   alpha <- BYOM::coefficient_draws(selected$fit)
   if (is.null(data)) data <- object$data
-  if (is.data.frame(data)) data <- list(data)
-  if (length(data) != length(object$design)) stop("Supply one simulation data frame per model")
   subjects <- dimnames(alpha)[[3L]]
   dots <- list(...)
-  results <- lapply(seq_along(object$design), function(dataset) {
-    design <- object$design[[dataset]]
-    current <- data[[dataset]]
-    if (!is.data.frame(current) || !"subjects" %in% names(current))
-      stop("Simulation data must contain a subjects column")
-    if (any(!as.character(current$subjects) %in% subjects))
-      stop("Simulation data contain participant identities absent from the compiled model")
-    columns <- object$parameter_columns[[dataset]]
-    pars <- lapply(seq_len(n_post), function(i) {
-      out <- matrix(alpha[1L, i, , columns, drop = FALSE], length(subjects), length(columns),
-                    dimnames = list(subjects, names(sampled_pars(design))))
-      out[unique(as.character(current$subjects)), , drop = FALSE]
-    })
-    simulate <- function(i) {
-      value <- do.call(make_data, c(list(parameters = pars[[i]], design = design, data = current), dots))
-      if (!is.data.frame(value))
-        stop("Predictive draw ", i, " was rejected by the model's simulation bounds")
-      value
-    }
-    simulated <- if (n_cores == 1L) lapply(seq_len(n_post), simulate) else
-      parallel::mclapply(seq_len(n_post), simulate, mc.cores = n_cores)
-    failed <- vapply(simulated, inherits, logical(1L), "try-error")
-    if (any(failed)) stop("Predictive simulation failed: ", simulated[[which(failed)[1L]]])
-    result <- do.call(rbind, lapply(seq_along(simulated), function(i)
-      cbind(postn = i, simulated[[i]])))
-    rownames(result) <- NULL
-    attr(result, "pars") <- pars
-    attr(result, "draw_indices") <- selected$indices
-    if (isTRUE(dots$return_trialwise_parameters))
-      attr(result, "trialwise_parameters") <- lapply(simulated, attr, "trialwise_parameters")
-    result
+  if (!is.data.frame(data) || !"subjects" %in% names(data))
+    stop("Simulation data must contain a subjects column")
+  if (any(!as.character(data$subjects) %in% subjects))
+    stop("Simulation data contain participant identities absent from the compiled model")
+  columns <- object$parameter_columns
+  pars <- lapply(seq_len(n_post), function(i) {
+    out <- matrix(alpha[1L, i, , columns, drop = FALSE], length(subjects), length(columns),
+                  dimnames = list(subjects, names(sampled_pars(object$design))))
+    out[unique(as.character(data$subjects)), , drop = FALSE]
   })
-  names(results) <- names(object$design)
-  if (length(results) == 1L) results[[1L]] else results
+  simulate <- function(i) {
+    do.call(make_data, c(list(parameters = pars[[i]], design = object$design, data = data), dots))
+  }
+  simulated <- auto_mclapply(seq_len(n_post), simulate, mc.cores = n_cores)
+  failed <- vapply(simulated, inherits, logical(1L), "try-error")
+  if (any(failed)) stop("Predictive simulation failed: ", simulated[[which(failed)[1L]]])
+  result <- do.call(rbind, lapply(seq_along(simulated), function(i)
+    cbind(postn = i, simulated[[i]])))
+  rownames(result) <- NULL
+  attr(result, "pars") <- pars
+  attr(result, "draw_indices") <- selected$indices
+  if (isTRUE(dots$return_trialwise_parameters))
+    attr(result, "trialwise_parameters") <- lapply(simulated, attr, "trialwise_parameters")
+  result
 }
 
 #' Original data associated with a compiled EMC2 model
 #' @param x An EMC2 model.
-#' @return The original data frame, or a named list for a joint model.
+#' @return The original data frame.
 #' @export
-get_data <- function(x) {
-  if (length(x$data) == 1L) x$data[[1L]] else x$data
-}
+get_data <- function(x) x$data
 
 #' Designs associated with a compiled EMC2 model
 #' @param x An EMC2 model.
-#' @return A list of EMC2 designs.
+#' @return The EMC2 design.
 #' @export
 get_design <- function(x) x$design
 

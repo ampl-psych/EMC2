@@ -10,7 +10,7 @@ get_data(x)
 \item{x}{An EMC2 model.}
 }
 \value{
-The original data frame, or a named list for a joint model.
+The original data frame.
 }
 \description{
 Original data associated with a compiled EMC2 model

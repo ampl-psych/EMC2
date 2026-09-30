@@ -1,384 +1,116 @@
-make_missing <- function(data,LT=0,UT=Inf,LC=0,UC=Inf,
-                         LCresponse=TRUE,UCresponse=TRUE,LCdirection=TRUE,UCdirection=TRUE)
-{
-
-  censor <- function(data,L=0,U=Inf,Ld=TRUE,Ud=TRUE,Lr=TRUE,Ur=TRUE)
-  {
-    if (Ld) Ld <- -Inf else Ld <- NA
-    if (Ud) Ud <- Inf else Ud <- NA
-    snams <- levels(data$subjects)
-    if (length(L)==1) L <- setNames(rep(L,length(snams)),snams)
-    if (length(U)==1) U <- setNames(rep(U,length(snams)),snams)
-    for (i in snams) {
-      pick <- data$subjects==i & data$rt < L[i]
-      pick[is.na(pick)] <- FALSE
-      data$rt[pick] <- Ld
-      if (!Lr) data$R[pick] <- NA
-      pick <- data$subjects==i & data$rt > U[i]
-      pick[is.na(pick)] <- FALSE
-      data$rt[pick] <- Ud
-      if (!Ur) data$R[pick] <- NA
-    }
-    data
+#' Simulate data from a cognitive model
+#'
+#' Uses the observation design in data, or a balanced grid with n_trials per
+#' cell. Coefficient mapping and links are evaluated by BYOM; the cognitive
+#' model supplies the random generator.
+#' @param parameters Named coefficient vector, matrix with participant row names,
+#'   or a fitted EMC2 object whose posterior medians are used.
+#' @param design An emc.design object.
+#' @param n_trials Trials per design cell when data is absent.
+#' @param data Optional observation data to reproduce.
+#' @param expand Number of repetitions of supplied observation rows.
+#' @param functions Named functions creating observation covariates.
+#' @param covariates Covariate values for a balanced simulation grid.
+#' @param return_trialwise_parameters Attach mapped observation parameters.
+#' @return A data frame of simulated observations.
+#' @export
+make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
+                      expand = 1L, functions = NULL, covariates = NULL,
+                      return_trialwise_parameters = FALSE) {
+  if (inherits(parameters, "emc")) {
+    if (is.null(design)) design <- parameters$design
+    if (is.null(data)) data <- parameters$data
+    parameters <- .sampling_median(parameters)
   }
-
-  pick <- is.infinite(data$rt) | (data$rt>LT & data$rt<UT)
-  pick[is.na(pick)] <- TRUE
-  out <- censor(data[pick,],L=LC,U=UC,Lr=LCresponse,Ur=UCresponse,Ld=LCdirection,Ud=UCdirection)
-  if (LC != 0) attr(out,"LC") <- LC
-  if (UC != Inf) attr(out,"UC") <- UC
-  if (LT != 0) attr(out,"LT") <- LT
-  if (UT != Inf) attr(out,"UT") <- UT
+  if (!inherits(design, "emc.design")) stop("design must be an emc.design")
+  model <- design$model()
+  coefficient_names <- names(sampled_pars(design))
+  if (is.null(dim(parameters))) {
+    if (is.null(names(parameters))) names(parameters) <- coefficient_names
+    subjects <- if (is.null(data)) design$Ffactors$subjects else unique(as.character(data$subjects))
+    if (is.null(subjects)) subjects <- "1"
+    parameters <- matrix(rep(parameters, each = length(subjects)), length(subjects),
+                         dimnames = list(subjects, names(parameters)))
+  } else {
+    parameters <- as.matrix(parameters)
+    if (is.null(colnames(parameters)) && ncol(parameters) == length(coefficient_names))
+      colnames(parameters) <- coefficient_names
+    if (is.null(rownames(parameters))) stop("Parameter matrix rows must name participants")
+  }
+  if (is.null(data)) {
+    if (is.null(n_trials)) stop("Supply data or n_trials")
+    design$Ffactors$subjects <- rownames(parameters)
+    grid_design <- design
+    grid_design$Fcovariates <- setdiff(grid_design$Fcovariates, names(functions))
+    grid_design$Ffunctions <- Filter(function(f) !uses_accumulator(f), grid_design$Ffunctions)
+    data <- minimal_design(grid_design, covariates, drop_subjects = FALSE,
+                           n_trials = n_trials, add_acc = FALSE, drop_R = FALSE)
+  }
+  if (!is.data.frame(data) || !"subjects" %in% names(data))
+    stop("Simulation data must contain subjects")
+  if (any(!as.character(data$subjects) %in% rownames(parameters)))
+    stop("Parameter matrix must have a row for each participant in data")
+  if (length(expand) != 1L || !is.finite(expand) || expand < 1L || expand != floor(expand))
+    stop("expand must be a positive integer")
+  is_mri <- grepl("MRI", model$type)
+  if (is_mri && expand != 1L) stop("MRI simulation requires the original design rows")
+  if (expand > 1L) data <- data[rep(seq_len(nrow(data)), expand), , drop = FALSE]
+  data$subjects <- factor(data$subjects)
+  data <- add_trials(data[order(data$subjects), , drop = FALSE])
+  for (name in names(functions)) data[[name]] <- functions[[name]](data)
+  prepared <- if (is_mri) .mri_reporting_rows(data, design, model) else {
+    expanded <- model_expand_rows(data, model, design$matchfun, simulate = TRUE,
+                                  covariates = design$Fcovariates)
+    design_model(expanded, design, add_acc = FALSE, compress = FALSE,
+                 verbose = FALSE, rt_check = FALSE, rt_resolution = NULL)
+  }
+  subjects <- dm_list(prepared)
+  trialwise <- vector("list", length(subjects))
+  names(trialwise) <- names(subjects)
+  simulated <- lapply(names(subjects), function(subject) {
+    rows <- subjects[[subject]]
+    pars <- mapped_parameters(parameters[subject, , drop = FALSE], rows, model)[[1L]]
+    if (any(!attr(pars, "ok")))
+      stop("Mapped parameters fall outside model bounds for participant ", subject)
+    trialwise[[subject]] <<- pars
+    if (!is.null(model$Ttransform)) pars <- model$Ttransform(pars, rows)
+    attr(pars, "ok") <- rep(TRUE, nrow(pars))
+    if (is_mri) {
+      response <- setdiff(names(rows), c("subjects", "run", "time", "trials"))
+      if (length(response) != 1L) stop("MRI simulation requires exactly one response column")
+      outcome <- setNames(data.frame(model$rfun(pars)), response)
+    } else {
+      outcome <- if ("RACE" %in% names(rows)) RACE_rfun(rows, pars, design$model) else
+        model$rfun(rows, pars)
+      if (!is.null(rows$lR)) rows <- rows[rows$lR == levels(rows$lR)[1L], , drop = FALSE]
+    }
+    rows <- as.data.frame(as.list(rows[, !names(rows) %in% c("lR", "lM", "winner", "racer"), drop = FALSE]))
+    for (name in names(outcome)) rows[[name]] <- outcome[[name]]
+    if (is_choice_only_model_type(model) && all(is.na(rows$rt))) rows$rt <- NULL
+    rows
+  })
+  out <- do.call(rbind, simulated)
+  rownames(out) <- NULL
+  attr(out, "p_vector") <- parameters
+  if (return_trialwise_parameters) attr(out, "trialwise_parameters") <- do.call(rbind, trialwise)
   out
 }
 
-#' Simulate Data
-#'
-#' Simulates data based on a model design and a parameter vector (`p_vector`) by one of two methods:
-#' 1) Creating a fully crossed and balanced design specified by the design,
-#' with number of trials per cell specified by the `n_trials` argument
-#' 2) Using the design of a data frame supplied, which allows creation
-#' of unbalanced and other irregular designs, and replacing previous data with
-#' simulated data
-#'
-#' To create data for multiple subjects see ``?make_random_effects()``.
-#'
-#' @param parameters parameter vector used to simulate data.
-#' Can also be a matrix with one row per subject (with corresponding row names)
-#' or an emc object with sampled parameters
-#' (in which case posterior medians of `alpha` are used to simulate data)
-#' @param design Design list created by ``design()``
-#' @param n_trials Integer. If ``data`` is not supplied, number of trials to create per design cell
-#' @param data Data frame. If supplied, the factors are taken from the data. Determines the number of trials per level of the design factors and can thus allow for unbalanced designs
-#' @param expand Integer. Replicates the ``data`` (if supplied) expand times to increase number of trials per cell.
-#' @param staircase Default NULL, used with stop-signal paradigm simulation to specify a staircase
-#' algorithm. If non-null and a list then passed through as is, if not it is assigned the
-#' default list structure: list(p=.25,SSD0=.25,stairstep=.05,stairmin=0,stairmax=Inf)
-#' @param functions List of functions you want to apply to the data generation.
-#' @param ... Additional optional arguments
-#' @return A data frame with simulated data
-#' @examples
-#' # First create a design
-#' design_DDMaE <- design(factors = list(S = c("left", "right"),
-#'                                            E = c("SPD", "ACC"),
-#'                                            subjects = 1:30),
-#'                             Rlevels = c("left", "right"), model = DDM,
-#'                             formula =list(v~0+S,a~E, t0~1, s~1, Z~1, sv~1, SZ~1),
-#'                             constants=c(s=log(1)))
-#' # Then create a p_vector:
-#' parameters <- c(v_Sleft=-2,v_Sright=2,a=log(1),a_EACC=log(2), t0=log(.2),
-#'               Z=qnorm(.5),sv=log(.5),SZ=qnorm(.5))
-#'
-#' # Now we can simulate data
-#' data <- make_data(parameters, design_DDMaE, n_trials = 30)
-#'
-#' # We can also simulate data based on a specific dataset
-#' design_DDMaE <- design(data = forstmann,model=DDM,
-#'                             formula =list(v~0+S,a~E, t0~1, s~1, Z~1, sv~1, SZ~1),
-#'                             constants=c(s=log(1)))
-#' parameters <- c(v_Sleft=-2,v_Sright=2,a=log(1),a_Eneutral=log(1.5),a_Eaccuracy=log(2),
-#'               t0=log(.2),Z=qnorm(.5),sv=log(.5),SZ=qnorm(.5))
-#'
-#' data <- make_data(parameters, design_DDMaE, data = forstmann)
-#' @export
-
-make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1, staircase = NULL,
-                      functions = NULL, ...)
-{
-  # #' @param LT lower truncation bound below which data are removed (scalar or subject named vector)
-  # #' @param UT upper truncation bound above which data are removed (scalar or subject named vector)
-  # #' @param LC lower censoring bound (scalar or subject named vector)
-  # #' @param UC upper censoring bound (scalar or subject named vector)
-  # #' @param LCresponse Boolean, default TRUE, if false set LC response to NA
-  # #' @param UCresponse Boolean, default TRUE, if false set UC response to NA
-  # #' @param LCdirection Boolean, default TRUE, set LC rt to 0, else to NA
-  # #' @param UCdirection Boolean, default TRUE, set LC rt to Inf, else to NA
-  # #' @param force_direction Boolean, take direction from argument not data (default FALSE)
-  # #' @param force_response Boolean, take response from argument not data (default FALSE)
-  # #' @param rtContaminantNA Boolean, TRUE sets contaminant trial rt to NA, if FALSE
-  # #' (the default) direction is taken from data or LCdirection or UCdirection (NB
-  # #' if both of these are false an error occurs as then contamination is not identifiable).
-  # #' @param return_Ffunctions if false covariates are not returned
-
-  if (!is.null(staircase)){
-    staircase <- check_staircase(staircase)
+RACE_rfun <- function(data, pars, model) {
+  race <- data[data$lR == levels(data$lR)[1L], "RACE"]
+  out <- matrix(NA_real_, length(race), 2L, dimnames = list(NULL, c("R", "rt")))
+  active <- as.numeric(data$lR) <= as.numeric(as.character(data$RACE))
+  for (count in levels(race)) {
+    rows <- data$RACE == count & active
+    current <- data[rows, , drop = FALSE]
+    current$lR <- droplevels(current$lR)
+    parameters <- pars[rows, , drop = FALSE]
+    attr(parameters, "ok") <- rep(TRUE, nrow(parameters))
+    simulated <- model()$rfun(current, parameters)
+    simulated$R <- as.numeric(simulated$R)
+    out[race == count, ] <- as.matrix(simulated)
   }
-  # #' @param Fcovariates either a data frame of covariate values with the same
-  # #' number of rows as the data or a list of functions specifying covariates for
-  # #' each trial. Must have names specified in the design Fcovariates argument.
-  check_bounds <- FALSE
-
-  LT<-0
-  UT<-Inf
-  LC<-0
-  UC<-Inf
-  LCresponse<-TRUE
-  UCresponse<-TRUE
-  LCdirection<-TRUE
-  UCdirection<-TRUE
-  force_direction<-FALSE
-  force_response<-FALSE
-  rtContaminantNA<-FALSE
-  return_Ffunctions <- FALSE
-  post_functions <- NULL
-  optionals <- list(...)
-  for (name in names(optionals) ) {
-    assign(name, optionals[[name]])
-  }
-  if(is(parameters, "emc")){
-    if (length(parameters$design) != 1L) stop("Use predict() for a joint EMC2 model")
-    if(is.null(design)) design <- parameters$design[[1L]]
-    if(is.null(data)) data <- parameters$data[[1L]]
-    parameters <- .sampling_median(parameters)
-  }
-
-  # Make sure parameters are in the right format, either matrix or vector
-  sampled_p_names <- names(sampled_pars(design))
-  if(is.null(dim(parameters))){
-    if(is.null(names(parameters))) names(parameters) <- sampled_p_names
-  } else{
-    if(!is.null(data)){
-      if(nrow(parameters) == length(unique(data$subjects))){
-        design$Ffactors$subjects <- unique(data$subjects)
-      }
-    }
-    if(length(rownames(parameters)) != length(design$Ffactors$subjects)){
-      stop("input parameter matrix must have number of rows equal to number of subjects specified in design")
-    }
-    if(is.null(colnames(parameters))) colnames(parameters) <- sampled_p_names
-    rownames(parameters) <- design$Ffactors$subjects
-  }
-
-  if(!is.null(attr(design, "custom_ll"))){
-    data <- list()
-    for(i in 1:nrow(parameters)){
-      data[[i]] <- design$model()$rfun(parameters[i,], n_trials = n_trials, subject = i)
-    }
-    return(do.call(rbind, data))
-  }
-
-  model <- design$model
-
-  if(grepl("MRI", model()$type)){
-    return(make_data_wrapper_MRI(parameters, data, design))
-  }
-  if(is.data.frame(parameters)) parameters <- as.matrix(parameters)
-  if (!is.matrix(parameters)) parameters <- make_pmat(parameters,design)
-  if ( is.null(data) ) {
-    design$Ffactors$subjects <- rownames(parameters)
-    if ( is.null(n_trials) )
-      stop("If data is not provided need to specify number of trials")
-    design_in <- design
-    design_in$Fcovariates <- design_in$Fcovariates[!design$Fcovariates %in% names(functions)]
-    acc_funs <- vapply(design_in$Ffunctions, uses_accumulator, logical(1))
-    design_in$Ffunctions <- design_in$Ffunctions[!acc_funs]
-    data <- minimal_design(design_in, covariates = list(...)$covariates,
-                           drop_subjects = F, n_trials = n_trials, add_acc=F,
-                           drop_R = F)
-  } else {
-    LT <- attr(data,"LT"); if (is.null(LT)) LT <- 0
-    UT <- attr(data,"UT"); if (is.null(UT)) UT <- Inf
-    LC <- attr(data,"LC"); if (is.null(LC)) LC <- 0
-    UC <- attr(data,"UC"); if (is.null(UC)) UC <- Inf
-    if (!force_direction) {
-      ok <- data$rt==-Inf; ok[is.na(ok)] <- FALSE
-      LCdirection <- any(ok)
-      ok <- data$rt==Inf; ok[is.na(ok)] <- FALSE
-      UCdirection=any(ok)
-    }
-    if (!force_response) {
-      if (!any(is.infinite(data$rt)) & any(is.na(data$R))) {
-        LCresponse <- UCresponse <- FALSE
-      } else {
-        ok <- data$rt==-Inf
-        bad <- is.na(ok)
-        LCresponse <- !any(ok[!bad] & is.na(data$R[!bad]))
-        ok <- data$rt==Inf
-        bad <- is.na(ok)
-        UCresponse <- !any(ok[!bad] & is.na(data$R[!bad]))
-      }
-    }
-    data <- add_trials(data[order(data$subjects),])
-  }
-  if(!is.null(functions)){
-    for(i in 1:length(functions)){
-      data[[names(functions)[i]]] <- functions[[i]](data)
-    }
-  }
-  if (!is.factor(data$subjects)) data$subjects <- factor(data$subjects)
-  if (!is.null(model)) {
-    if (!is.function(model)) stop("model argument must  be a function")
-    if ( is.null(model()$p_types) ) stop("model()$p_types must be specified")
-    if ( is.null(model()$Ttransform) ) stop("model()$Ttransform must be specified")
-  }
-
-  simulate_unconditional_on_data <- return_trialwise_parameters <- FALSE
-  dots_local <- list(...)
-  if (isFALSE(dots_local$conditional_on_data)) {
-    simulate_unconditional_on_data <- TRUE
-  } else if (!is.null(dots_local$conditional_on_data)) {
-    simulate_unconditional_on_data <- !isTRUE(dots_local$conditional_on_data)
-  }
-  return_trialwise_parameters <- isTRUE(dots_local$return_trialwise_parameters)
-  if('kernel_output_codes' %in% names(dots_local)) {
-    kernel_output_codes <- dots_local$kernel_output_codes
-  } else {
-    kernel_output_codes <- c(1L)
-  }
-
-  ## For both conditional and unconditional simulations...
-  if(simulate_unconditional_on_data) {
-    res <- make_data_unconditional(data=data, pars=parameters, design=design, model=model,
-                                   return_trialwise_parameters, kernel_output_codes, optionals=optionals)
-
-    data <- res$data
-    trialwise_parameters <- res$trialwise_parameters
-  } else {
-    expanded_data <- model_expand_rows(
-      data, model, design$matchfun, simulate = TRUE,
-      covariates = design$Fcovariates
-    )
-    data <- design_model(
-      expanded_data, design, model, add_acc = FALSE, compress = FALSE,
-      verbose = FALSE, rt_check = FALSE)
-    pars <- get_pars_oo(parameters, data, model())
-    if(return_trialwise_parameters) {
-      if(!is.null(model()$trend)) {
-        trialwise_parameters <- cbind(subjects=data$subjects, trials=data$trials,
-          pars,
-          get_pars_oo(parameters, data, model(),
-                      return_kernel_matrix = TRUE,
-                      kernel_output_codes = kernel_output_codes)
-        )
-      } else {
-        trialwise_parameters <- pars
-      }
-    }
-
-    pars <- model()$Ttransform(pars, data)
-    used <- NULL
-    if (identical(model_type(model), "AccumulatR")) {
-      recipe <- .accumulatr_runtime_recipe(model()$spec, data, model()$accumulatr_bridge)
-      sources <- recipe$source_names
-      cells <- which(!is.na(sources), arr.ind = TRUE)
-      used <- matrix(FALSE, nrow(pars), ncol(pars), dimnames = dimnames(pars))
-      used[cbind(cells[, 1], match(sources[cells], colnames(pars)))] <- TRUE
-    }
-    if (!is.null(optionals$nobound)) {
-      attr(pars,"ok") <- rep(TRUE,nrow(pars))
-    } else {
-      pars <- fix_bound(pars, model()$bound, data$lR,
-                        fix=!is.null(optionals$shrink2bound), used=used)
-    }
-    pars_ok <- attr(pars, 'ok')
-    if(mean(!pars_ok) > .1){
-      warning("More than 10% of parameter values fall out of model bounds, see <model_name>$bounds()")
-      return(FALSE)
-    }
-    if (expand>1) {
-      data <- cbind(rep=rep(1:expand,each=dim(data)[1]),
-                    data.frame(lapply(data,rep,times=expand)))
-      pars <- apply(pars,2,rep,times=expand)
-    }
-    if (!is.null(staircase)) {
-      attr(data, "staircase") <- staircase
-    }
-    if (any(names(data)=="RACE")) {
-      Rrt <- RACE_rfun(data, pars, model)
-    } else Rrt <- model()$rfun(data,pars)
-    dropNames <- c("lR","lM")
-    if (identical(model_type(model), "AccumulatR")) dropNames <- c(dropNames, "racer")
-    if (!return_Ffunctions && !is.null(design$Ffunctions))
-      dropNames <- c(dropNames,names(design$Ffunctions))
-    if(!is.null(data$lR)) data <- data[data$lR == levels(data$lR)[1],]
-    data <- data[,!(names(data) %in% dropNames)]
-    for (i in dimnames(Rrt)[[2]]) data[[i]] <- Rrt[,i]
-    if (is_choice_only_model_type(model()) &&
-        "rt" %in% names(data) &&
-        all(is.na(data$rt))) {
-      data$rt <- NULL
-    }
-  }
-  attr(data,"p_vector") <- parameters;
-  if(!is.null(post_functions)){
-    for(i in 1:length(post_functions)){
-      data[[names(post_functions)[i]]] <- post_functions[[i]](data)
-    }
-  }
-  if(return_trialwise_parameters) attr(data, 'trialwise_parameters') <- trialwise_parameters
-  data
-}
-
-RACE_rfun <- function(data, pars, model){
-  Rrt <- matrix(ncol=2,nrow=dim(data)[1]/length(levels(data$lR)),
-         dimnames=list(NULL,c("R","rt")))
-  RACE <- data[data$lR==levels(data$lR)[1],"RACE"]
-  ok <- as.numeric(data$lR) <= as.numeric(as.character(data$RACE))
-  for (i in levels(RACE)) {
-    pick <- data$RACE==i
-    data_in <- data[pick & ok,]
-    data_in$lR <- factor(data$lR[pick & ok])
-    tmp <- pars[pick & ok,]
-    attr(tmp, "ok") <- rep(T, nrow(tmp))
-    Rrti <- model()$rfun(data_in,tmp)
-    Rrti$R <- as.numeric(Rrti$R)
-    Rrt[RACE==i,] <- as.matrix(Rrti)
-  }
-  Rrt <- data.frame(Rrt)
-  Rrt$R <- factor(Rrt$R, labels = levels(data$lR), levels = 1:length(levels(data$lR)))
-  return(Rrt)
-}
-
-add_Ffunctions <- function(data,design)
-  # Adds columns created by Ffunctions (if not already there)
-{
-  Fdf <- data.frame(lapply(design$Ffunctions,function(f){f(data)}))
-  ok <- !(names(Fdf) %in% names(data))
-  if (!any(ok)) data else
-    data <-  cbind.data.frame(data,Fdf[,ok,drop=FALSE])
-}
-
-#' Generate Subject-Level Parameters
-#'
-#' Simulates subject-level parameters in the format required by ``make_data()``.
-#'
-#' @param design A design list. The design as specified by `design()`
-#' @param group_means A numeric vector. The group level means for each parameter, in the same order as `sampled_pars(design)`
-#' @param n_subj An integer. The number of subjects to generate parameters for. If `NULL` will be inferred from design
-#' @param variance_proportion A double. Optional. If ``covariances`` are not specified, the variances will be created by multiplying the means by this number. The covariances will be 0.
-#' @param covariances A covariance matrix. Optional. Specify the intended covariance matrix.
-#'
-#' @return A matrix of subject-level parameters.
-#' @examples
-#' # First create a design
-#' design_DDMaE <- design(data = forstmann,model=DDM,
-#'                             formula =list(v~0+S,a~E, t0~1, s~1, Z~1, sv~1, SZ~1),
-#'                             constants=c(s=log(1)))
-#' # Then create a group-level means vector:
-#' group_means =c(v_Sleft=-2,v_Sright=2,a=log(1),a_Eneutral=log(1.5),a_Eaccuracy=log(2),
-#'                t0=log(.2),Z=qnorm(.5),sv=log(.5),SZ=qnorm(.5))
-#' # Now we can create subject-level parameters
-#' subj_pars <- make_random_effects(design_DDMaE, group_means, n_subj = 19)
-#'
-#' # We can also define a covariance matrix to simulate from
-#' subj_pars <- make_random_effects(design_DDMaE, group_means, n_subj = 19,
-#'              covariances = diag(.1, length(group_means)))
-#'
-#' # The subject level parameters can be used to generate data
-#' make_data(subj_pars, design_DDMaE, n_trials = 10)
-#' @export
-
-make_random_effects <- function(design, group_means, n_subj = NULL, variance_proportion = .2, covariances = NULL){
-  if(is.null(n_subj)){
-    n_subj <- length(design$Ffactors$subjects)
-    subnames <- design$Ffactors$subjects
-  } else{
-    subnames <- as.character(1:n_subj)
-  }
-  if(length(group_means) != length(sampled_pars(design))) stop("You must specify as many means as parameters in your design")
-  if(is.null(covariances)) covariances <- diag(abs(group_means)*variance_proportion)
-  random_effects <- mvtnorm::rmvnorm(n_subj,mean=group_means,sigma=covariances)
-  colnames(random_effects) <- names(sampled_pars(design))
-  rownames(random_effects) <- subnames
-  return(random_effects)
+  out <- as.data.frame(out)
+  out$R <- factor(out$R, levels = seq_along(levels(data$lR)), labels = levels(data$lR))
+  out
 }

@@ -5,12 +5,16 @@
     invisible(.Call(`_EMC2_emc2_build_info`))
 }
 
+map_parameters <- function(candidates, designs, constants, bounds, transforms, pretransforms, responses = 1L) {
+    .Call(`_EMC2_map_parameters`, candidates, designs, constants, bounds, transforms, pretransforms, responses)
+}
+
 emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll) {
     .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll)
 }
 
-EMC2_call_custom_trend <- function(trend_pars, input, funptrSEXP) {
-    .Call(`_EMC2_EMC2_call_custom_trend`, trend_pars, input, funptrSEXP)
+accumulatr_context_valid <- function(context) {
+    .Call(`_EMC2_accumulatr_context_valid`, context)
 }
 
 dlba <- function(t, A, b, v, sv, posdrift = TRUE) {
@@ -27,62 +31,6 @@ dWald <- function(t, v, B, A, t0) {
 
 pWald <- function(t, v, B, A, t0) {
     .Call(`_EMC2_pWald`, t, v, B, A, t0)
-}
-
-pEXG <- function(q, mu = 5., sigma = 1., tau = 1., lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pEXG`, q, mu, sigma, tau, lower_tail, log_p)
-}
-
-dEXG <- function(x, mu = 5., sigma = 1., tau = 1., log_d = FALSE) {
-    .Call(`_EMC2_dEXG`, x, mu, sigma, tau, log_d)
-}
-
-dEXGrace <- function(dt, mu, sigma, tau) {
-    .Call(`_EMC2_dEXGrace`, dt, mu, sigma, tau)
-}
-
-stopfn_exg <- function(t, mu, sigma, tau, SSD) {
-    .Call(`_EMC2_stopfn_exg`, t, mu, sigma, tau, SSD)
-}
-
-pEXG_RDEX <- function(q, mu = 5., sigma = 1., tau = 1., lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pEXG_RDEX`, q, mu, sigma, tau, lower_tail, log_p)
-}
-
-dEXG_RDEX <- function(x, mu = 5., sigma = 1., tau = 1., log_d = FALSE) {
-    .Call(`_EMC2_dEXG_RDEX`, x, mu, sigma, tau, log_d)
-}
-
-pigt0_RDEX <- function(t, k = 1., l = 1.) {
-    .Call(`_EMC2_pigt0_RDEX`, t, k, l)
-}
-
-digt0_RDEX <- function(t, k = 1., l = 1.) {
-    .Call(`_EMC2_digt0_RDEX`, t, k, l)
-}
-
-pigt_RDEX <- function(t, k = 1, l = 1, a = .1, threshold = 1e-10) {
-    .Call(`_EMC2_pigt_RDEX`, t, k, l, a, threshold)
-}
-
-digt_RDEX <- function(t, k = 1., l = 1., a = .1, threshold = 1e-10) {
-    .Call(`_EMC2_digt_RDEX`, t, k, l, a, threshold)
-}
-
-dWald_RDEX <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_dWald_RDEX`, t, v, B, A, t0)
-}
-
-pWald_RDEX <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_pWald_RDEX`, t, v, B, A, t0)
-}
-
-dRDEXrace <- function(dt, mu, sigma, tau, v, B, A, t0, exgWinner = TRUE) {
-    .Call(`_EMC2_dRDEXrace`, dt, mu, sigma, tau, v, B, A, t0, exgWinner)
-}
-
-stopfn_rdex <- function(t, n_acc, mu, sigma, tau, v, B, A, t0, SSD) {
-    .Call(`_EMC2_stopfn_rdex`, t, n_acc, mu, sigma, tau, v, B, A, t0, SSD)
 }
 
 fft_convolve_equiv_cpp <- function(x, y, conj_flag = TRUE) {
@@ -109,22 +57,6 @@ construct_design_matrix <- function(frame_times, events, has_derivative, min_ons
     .Call(`_EMC2_construct_design_matrix`, frame_times, events, has_derivative, min_onset, oversampling, time_length, onset, delay, undershoot, dispersion, u_dispersion, ratio, add_intercept)
 }
 
-accumulatr_context_valid <- function(context) {
-    .Call(`_EMC2_accumulatr_context_valid`, context)
-}
-
-do_transform <- function(pars, transform) {
-    .Call(`_EMC2_do_transform`, pars, transform)
-}
-
-calc_ll <- function(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend = NULL, accumulatr_context = NULL) {
-    .Call(`_EMC2_calc_ll`, particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, accumulatr_context)
-}
-
-get_pars_c_wrapper <- function(particle_matrix, data, constants, designs, bounds, transforms, pretransforms, trend = NULL, return_kernel_matrix = FALSE, return_all_pars = FALSE, kernel_output_codes = 1L) {
-    .Call(`_EMC2_get_pars_c_wrapper`, particle_matrix, data, constants, designs, bounds, transforms, pretransforms, trend, return_kernel_matrix, return_all_pars, kernel_output_codes)
-}
-
 rCDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
     .Call(`_EMC2_rCDM`, pars, ok, dt, max_steps)
 }
@@ -143,9 +75,5 @@ rPHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
 
 rHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
     .Call(`_EMC2_rHSDM`, pars, ok, dt, max_steps)
-}
-
-c_add_charvectors <- function(x, y) {
-    .Call(`_EMC2_c_add_charvectors`, x, y)
 }
 

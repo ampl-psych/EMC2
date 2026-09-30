@@ -30,13 +30,8 @@ BugReports: https://github.com/ampl-psych/EMC2/issues
 Encoding: UTF-8
 SystemRequirements: C++17
 Roxygen: list(markdown = TRUE)
-VignetteBuilder: knitr
-Suggests: 
-    testthat (>= 3.0.0),
-    vdiffr,
-    knitr,
-    rmarkdown,
-    DiagrammeR
+Suggests:
+    testthat (>= 3.0.0)
 Config/testthat/edition: 3
 Imports: 
     BYOM,
@@ -46,13 +41,12 @@ Imports:
     grDevices,
     methods,
     msm,
-    mvtnorm,
     parallel,
     stats,
     Rcpp,
     utils,
     WienR (>= 0.3-17),
-    AccumulatR,
+    AccumulatR
 LinkingTo: 
     Rcpp, RcppArmadillo, RcppEigen, BH, BYOM, AccumulatR
 Depends: 

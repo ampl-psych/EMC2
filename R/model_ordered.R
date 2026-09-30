@@ -136,9 +136,6 @@
     },
     qfun = function(p) {
       qfun(p)
-    },
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_ordered(pars = pars, dadm = dadm, model = model, min_ll = min_ll, lower = -Inf)
     }
   )
 }

@@ -16,12 +16,10 @@ design(
   covariates = NULL,
   functions = NULL,
   report_p_vector = TRUE,
-  custom_p_vector = NULL,
-  trend = NULL,
   transform = NULL,
   bound = NULL,
   parameter_design = NULL,
-  ...
+  pre_transform = NULL
 )
 }
 \arguments{
@@ -69,11 +67,6 @@ the factors argument. These new factors can then be used in \code{formula}.}
 \item{report_p_vector}{Boolean. If TRUE (default), it returns the vector of
 parameters to be estimated.}
 
-\item{custom_p_vector}{A character vector. If specified, a custom likelihood
-function can be supplied.}
-
-\item{trend}{A trend list, as made by \code{\link{make_trend}}}
-
 \item{transform}{A list with custom transformations to be applied to the parameters of the model,
 if the conventional transformations aren't desired.
 See \code{DDM()} for an example of such transformations}
@@ -106,6 +99,8 @@ components:
     )
   )
   }}
+
+\item{pre_transform}{Optional coefficient link declarations before design mapping.}
 
 \item{...}{Additional, optional arguments}
 }

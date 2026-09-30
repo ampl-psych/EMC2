@@ -1132,7 +1132,7 @@ make_design_plot <- function(
   n_plots <- length(levels_plot)
 
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains = 1, Nparms = n_plots, nplots = 1))
+    par(mfrow = grDevices::n2mfrow(min(9L, n_plots)))
   } else if(!is.null(layout)){
     par(mfrow = layout)
   }

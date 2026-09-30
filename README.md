@@ -1,7 +1,7 @@
 # EMC2 with BYOM
 
-This branch replaces EMC2's PMwG estimation and posterior representation with
-BYOM. It starts from the `AccumulatR` branch.
+EMC2 specifies and inspects cognitive models. Estimation and parameter mapping
+are supplied by BYOM.
 
 EMC2 declares cognitive models, prepares observations, supplies native diffusion
 and other model likelihoods, and simulates and plots predictive data. BYOM builds
@@ -65,7 +65,7 @@ Population regressions use `group_design(list(v ~ age), data, d)` and the
 constant within participant. Full Huang--Wand covariance is the default;
 `blocks` partitions coefficient names into independent covariance blocks.
 `prior()` uses Gaussian `mean` and `covariance`, and Huang--Wand `df` and `scale`.
-Defaults preserve EMC2's previous standard prior: zero, identity, 2 and 0.3.
+The defaults are zero, identity, 2 and 0.3, respectively.
 
 The original RT precision is retained unless `rt_resolution` is supplied.
 Likelihood compression preserves trial multiplicities. BYOM records candidate
@@ -91,7 +91,8 @@ d <- design(data = forstmann, model = model,
 x <- make_emc(forstmann, d)
 ```
 
-Existing native model constructors remain available. AccumulatR mixtures also
+Native diffusion, circular diffusion, race, ordered/logit choice and MRI model
+constructors remain available. AccumulatR mixtures also
 check joint weight support before calling the trusted native kernel.
 
 ## Persistence and boundaries
@@ -107,13 +108,15 @@ This front end currently supports one dataset with participant-level Gaussian
 coefficients, population regressions and Huang--Wand covariance blocks. BYOM's
 crossed designs remain available directly. Joint-dataset declarations, the old
 factor/SEM/diagonal-gamma priors, R likelihood callbacks, PMwG stages, automatic
-thinning, bridge evidence and old `emc[[chain]]$samples` objects are not retained.
+thinning, bridge evidence and old `emc[[chain]]$samples` objects are not retained. The fit
+container holds one `design` and one `data` frame. Standalone go/no-go diffusion,
+multinomial probit, stop-signal models, likelihood profiles and the old random-effect
+generator have also been removed. Individual fitting and SEM are outside this baseline.
 
-Trend fitting and nonidentity coefficient pretransforms are explicitly rejected
-until their reporting semantics are connected. The native mapping plan retains
-premap, pretransform and posttransform stages for that work. Affine
-`parameter_design` compositions already use BYOM's shared design compiler.
-Standalone trend declarations and simulations remain in EMC2.
+Trend declarations, trend kernels and the previous EMC2 mapping pipeline have
+been removed. Nonidentity coefficient pretransforms are rejected for estimation
+until their population-reporting semantics are supported. BYOM retains mapping
+stages for future extensions; EMC2 does not maintain a second implementation.
 
 Fixed BYOM transitions retain their likelihood corrections. Continued online
 adaptation has no general convergence guarantee; `adaptation = "warmup"` freezes

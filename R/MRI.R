@@ -153,14 +153,6 @@ reshape_events <- function(events, event_types, duration = 0.001, modulation = N
   return(out)
 }
 
-map_MRI <- function(cur_draws){
-  cur_draws[grepl("sd", rownames(cur_draws)),,] <- exp(cur_draws[grepl("sd", rownames(cur_draws)),,])
-  cur_draws[grepl("rho", rownames(cur_draws)),,] <- pnorm(cur_draws[grepl("rho", rownames(cur_draws)),,])
-  return(cur_draws)
-}
-
-
-
 #' Convolve Events with HRF to Construct Design Matrices
 #'
 #' This function convolves events with the HRF to construct design matrices for fMRI analysis.
@@ -661,23 +653,13 @@ MRI <- function(){
         #   - The last column is sigma (the noise standard deviation)
         # Extract sigma and betas
         sigma <- pars[, ncol(pars)]
-        betas <- pars[, -ncol(pars)]
+        betas <- pars[, -ncol(pars), drop = FALSE]
         # Compute the predicted mean for each observation as the sum of its betas
         y_hat <- rowSums(betas)
         # Generate simulated data: for each observation, add noise drawn from a normal distribution
         # with mean 0 and standard deviation sigma.
         y_sim <- y_hat + rnorm(n = length(y_hat), mean = 0, sd = sigma)
         return(y_sim)
-      },
-      log_likelihood=function(pars, dadm, model, min_ll=log(1e-10)){
-        # Here pars already contains the mapped design contributions.
-        y <- as.matrix(dadm[,!colnames(dadm) %in% c("subjects", 'run', 'time', "trials")])
-        # grab the right parameters
-        sigma <- pars[,ncol(pars)]
-        betas <- pars[,-ncol(pars)]
-        y_hat <- rowSums(betas)
-        ll <- sum(pmax(dnorm(as.matrix(y), mean = y_hat, sd = sigma, log = T), min_ll))
-        return(ll)
       }
     )
   )
@@ -743,33 +725,6 @@ MRI_AR1 <- function(){
           y_sim[t] <- cond_mean + rnorm(1, mean = 0, sd = cond_sd)
         }
         return(y_sim)
-      },
-      log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-        # Here pars already contains the mapped design contributions.
-
-        # Extract observed data (as a vector)
-        y <- as.vector(as.matrix(dadm[, !colnames(dadm) %in% c("subjects", "run", "time", "trials")]))
-        n <- length(y)
-
-        m <- ncol(pars)
-        betas <- pars[, 1:(m - 2), drop = FALSE]
-        rho   <- pars[, m - 1]
-        sigma <- pars[, m]
-
-        y_hat <- rowSums(betas)
-        # y_hat <- y_hat - mean(y_hat)
-
-        # Log-likelihood for the first observation
-        ll <- numeric(n)
-        ll[1] <- dnorm(y[1], mean = y_hat[1], sd = sigma[1], log = TRUE)
-
-        # For observations t = 2:n, compute conditional means
-        cond_mean <- y_hat[-1] + rho[-1] * (y[-n] - y_hat[-n])
-        cond_sd   <- sigma[-1] * sqrt(1 - rho[-1]^2)
-        ll[-1] <- dnorm(y[-1], mean = cond_mean, sd = cond_sd, log = TRUE)
-
-        ll <- pmax(ll, min_ll)
-        return(sum(ll))
       }
     )
   )
@@ -1218,7 +1173,7 @@ plot_fmri <- function(timeseries, post_predict = NULL, events, event_type,
     on.exit(par(oldpar))
   }
   if (any(is.na(layout))) {
-    par(mfrow = coda_setmfrow(Nchains = 1, Nparms = n_plots, nplots = 1))
+    par(mfrow = grDevices::n2mfrow(min(9L, n_plots)))
   } else {
     par(mfrow = layout)
   }
@@ -1283,6 +1238,8 @@ make_mri_sampling_design <- function(design, sampled_p_names){
 }
 
 .mri_reporting_rows <- function(data, design, model) {
+  response <- setdiff(names(data), c("subjects", "run", "time", "trials"))
+  if (length(response) != 1L) stop("MRI data must contain one response column")
   matrices <- attr(design, "design_matrix")
   subjects <- levels(droplevels(data$subjects))
   if (!setequal(names(matrices), subjects))
@@ -1300,31 +1257,10 @@ make_mri_sampling_design <- function(design, sampled_p_names){
   attr(data, "designs") <- make_mri_sampling_design(full, parameters)
   attr(data, "design_matrix") <- NULL
   attr(data, "model") <- design$model
+  attr(data, "constants") <- design$constants
   attr(data, "p_names") <- parameters
   attr(data, "sampled_p_names") <- setdiff(parameters, names(design$constants))
   attr(data, "expand") <- seq_len(nrow(data))
   attr(data, "s_expand") <- attr(data, "s_data") <- data$subjects
   data
-}
-
-
-make_data_wrapper_MRI <- function(parameters, data, design){
-  data_list <- list()
-  for(i in 1:nrow(parameters)){
-    data_tmp <- data[data$subjects == unique(data$subjects)[i],]
-    data_tmp$subjects <- factor(data_tmp$subjects)
-    attr(data_tmp, "designs") <- design$fMRI_design[[i]]
-
-    data_list[[i]] <- make_data_fMRI(parameters[i,,drop = F], design$model, data_tmp, design)
-  }
-  return(do.call(rbind, data_list))
-}
-
-make_data_fMRI <- function(parameters, model, data, design, ...){
-  # if(is.null(attr(design, "design_matrix"))){
-  #   stop("for fMRI simulation the original design needs to be passed to the simulation function")
-  # }
-  pars <- get_pars_matrix_oo(parameters, data, model())
-  data[, !colnames(data) %in% c("subjects", "run", "time", "trials")] <- model()$rfun(pars)
-  return(data)
 }

@@ -33,11 +33,10 @@
 \item{...}{Arguments passed to make_data.}
 }
 \value{
-Simulated data with postn and attributes pars and draw_indices;
-one data frame per model for joint models.
+Simulated data with postn and attributes pars and draw_indices.
 }
 \description{
-Each replicated data set uses one joint draw for every participant and model.
+Each replicated data set uses one joint draw for every participant.
 New individuals regenerate Gaussian effects conditional on that population
 draw at the model's existing grouping identities and covariates.
 }

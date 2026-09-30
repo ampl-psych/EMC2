@@ -29,14 +29,6 @@ d_mnl <- design(Rlevels = c("left", "right", "up"),
 
 p_mnl <- c(utility_Sleft = 1, utility_Sright = 0, utility_Sup = -1)
 
-d_mnp <- design(Rlevels = c("left", "right", "up"),
-                factors = list(subjects = 1, S = c("left", "right", "up")),
-                formula = list(utility ~ 0 + S),
-                matchfun = matchfun,
-                model = multinomial_probit, report_p_vector = FALSE)
-
-p_mnp <- c(utility_Sleft = 1, utility_Sright = 0, utility_Sup = -1)
-
 test_that("ordered_probit", {
   sdat <- make_data(p_ord_probit, d_ord_probit, n_trials = 10)
   expect_true(all(!is.na(sdat$R)))
@@ -49,10 +41,5 @@ test_that("ordered_logit", {
 
 test_that("multinomial_logit", {
   sdat <- make_data(p_mnl, d_mnl, n_trials = 10)
-  expect_true(all(!is.na(sdat$R)))
-})
-
-test_that("multinomial_probit", {
-  sdat <- make_data(p_mnp, d_mnp, n_trials = 10)
   expect_true(all(!is.na(sdat$R)))
 })

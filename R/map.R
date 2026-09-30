@@ -1,100 +1,3 @@
-do_pre_transform <- function(p_vector, transform)
-{
-  isexp    <- transform$func[names(p_vector)] == "exp"
-  isprobit <- transform$func[names(p_vector)] == "pnorm"
-
-  ## exp link
-  p_vector[isexp] <- transform$lower[names(p_vector)[isexp]] + exp(p_vector[isexp])
-
-  ## probit link
-  p_vector[isprobit] <- transform$lower[names(p_vector)[isprobit]] +
-    (transform$upper[names(p_vector)[isprobit]] -
-       transform$lower[names(p_vector)[isprobit]]) *
-    pnorm(p_vector[isprobit])
-  p_vector
-}
-
-
-# This form used in random number generation
-do_bound <- function(pars,bound, lR = NULL) {
-  tpars <- t(pars[,colnames(bound$minmax),drop=FALSE])
-  ok <- tpars > bound$minmax[1,] & tpars < bound$minmax[2,]
-  if (!is.null(bound$exception)) ok[names(bound$exception),] <-
-    ok[names(bound$exception),] |
-    (tpars[names(bound$exception),] == bound$exception)
-  bound <- colSums(ok) == nrow(ok)
-  if(!is.null(lR)){
-    lvl <- length(unique(lR))
-    bound <- rep(colSums(matrix(bound, lvl)) == lvl, each = lvl)
-  }
-  return(bound)
-}
-
-# This form used in make_data
-fix_bound <- function(pars,bound, lR = NULL,fix=FALSE, used=NULL) {
-  # SM: Only consider bounds of parameters that are actually in pars
-  # When we move to the oo_refactor we can apply the full bound to all parameters
-  bound$minmax <- bound$minmax[,colnames(bound$minmax) %in% colnames(pars), drop=FALSE]
-  tpars <- t(pars[,colnames(bound$minmax),drop=FALSE])
-  oklo <- tpars > bound$minmax[1,]
-  okhi <- tpars < bound$minmax[2,]
-  if (!is.null(bound$exception)) {
-    # SM: Only consider bounds of parameters that are actually in pars
-    # When we move to the oo_refactor we can apply the full bound to all parameters
-    bound$exception <- bound$exception[names(bound$exception) %in% colnames(pars)]
-    exception <- tpars[names(bound$exception),] == bound$exception
-    oklo[names(bound$exception),] <- oklo[names(bound$exception),] | exception
-    okhi[names(bound$exception),] <- okhi[names(bound$exception),] | exception
-  }
-  if (!is.null(used)) {
-    used <- t(used[, colnames(bound$minmax), drop = FALSE])
-    oklo <- oklo | !used
-    okhi <- okhi | !used
-  }
-  bounds <- colSums(oklo&okhi) == nrow(oklo)
-
-  if (fix) {
-    for (i in colnames(bound$minmax)) {
-      pars[!oklo[i,],i] <- bound$minmax[1,i]
-      pars[!okhi[i,],i] <- bound$minmax[2,i]
-    }
-    bounds[] <- TRUE
-  }
-
-  if(!is.null(lR)){
-    lvl <- length(unique(lR))
-    bounds <- rep(colSums(matrix(bounds, lvl)) == lvl, each = lvl)
-  }
-  attr(pars,"ok") <- bounds
-  return(pars)
-}
-
-make_pmat <- function(p_vector,design)
-  # puts vector form of p_vector into matrix form
-{
-  ss <- design$Ffactors$subjects
-  out <- matrix(rep(p_vector,each=length(ss)),nrow=length(ss),
-         dimnames=list(ss,names(p_vector)))
-  if(is.null(colnames(out))){
-    colnames(out) <- names(sampled_pars(design))
-  }
-  return(out)
-}
-
-add_constants <- function(p,constants)
-{
-  if (is.null(constants)) return(p)
-  if (is.matrix(p)) {
-    nams <- c(dimnames(p)[[2]],names(constants))
-    p <- cbind(p,matrix(rep(constants,each=dim(p)[1]),nrow=dim(p)[1]))
-    dimnames(p)[[2]] <- nams
-    return(p)
-  } else{
-    return(c(p,constants))
-  }
-
-}
-
 fill_transform <- function(transform, model, p_vector,
                            supported=c("identity","exp","pnorm"),
                            has_lower=c("exp","pnorm"),has_upper=c("pnorm"),
@@ -185,253 +88,48 @@ fill_bound <- function(bound, model) {
 
 
 
-generate_design_equations <- function(design_matrix,
-                                      factor_cols = NULL,
-                                      numeric_cols = NULL,
-                                      transform,
-                                      pre_transform,
-                                      trend) {
-  # 1. If user hasn't specified which columns are factors or numeric, guess:
-  if (is.null(factor_cols)) {
-    # We'll assume anything that is a factor or character is a "factor column"
-    factor_cols <- names(design_matrix)[
-      sapply(design_matrix, function(x) is.factor(x) || is.character(x))
-    ]
-  }
-  if (is.null(numeric_cols)) {
-    # We'll assume everything that is numeric is for the design (contrast) columns
-    numeric_cols <- names(design_matrix)[
-      sapply(design_matrix, is.numeric)
-    ]
-  }
-
-  # 2. Build the "equation" strings from numeric cols
-  make_equation_string <- function(row_i) {
-    eq_terms <- c()
-    trend_terms <- c()
-    for (colname in numeric_cols) {
-      new_name <- colname
-      if(colname %in% names(pre_transform)){
-        cur_trans <- pre_transform[colname]
-        if(cur_trans != "identity"){
-          new_name <- paste0(cur_trans, "(", colname, ")")
-        }
-      }
-      val <- as.numeric(row_i[[colname]])
-      # Skip zeros
-      if (abs(val) < 1e-15) next
-
-      # If val is exactly +1 or -1, skip numeric part:
-      if (abs(val - 1) < 1e-15) {
-        # val == +1
-        term_str <- paste0("+ ", new_name)
-      } else if (abs(val + 1) < 1e-15) {
-        # val == -1
-        term_str <- paste0("- ", new_name)
-      } else {
-        # Some other numeric coefficient => e.g. "+ 0.5 * col"
-        sign_str <- ifelse(val >= 0, "+ ", "- ")
-        term_str <- paste0(sign_str, format(abs(val), digits = 3), " * ", new_name)
-      }
-      # if(colname %in% names(formatted_trends)) trend_terms <- c(trend_terms, formatted_trends[[colname]])
-      eq_terms <- c(eq_terms, term_str)
-    }
-
-    if (length(eq_terms) == 0) {
-      # If everything was zero
-      return("0")
-    }
-
-    # Combine eq_terms
-    eq_string <- paste(eq_terms, collapse = " ")
-    # for(i in trend_terms) eq_string <- paste0(eq_string, '; ', i)
-    # Remove the leading '+ ' if present
-    sub("^\\+ ", "", eq_string)
-  }
-  # 3. Compute the equation string for each row
-  eq_strings <- apply(design_matrix, 1, make_equation_string)
-
-  # 4. Determine the widths needed for each factor column
-  #    so everything lines up in columns nicely.
-  col_widths <- sapply(factor_cols, function(fc) {
-    # The width must accommodate either the column name or the largest factor level
-    max(nchar(fc), max(nchar(as.character(design_matrix[[fc]])), na.rm = TRUE))
-  })
-
-  # We'll label the final column as "Equation"
-  eq_header <- ""
-
-  # 5. Print the header row
-  #    E.g. if factor_cols = c("S", "E"), we do:
-  #    " S     E    : Equation"
-  factor_header_str <- paste(mapply(function(fc, w) {
-    sprintf("%-*s", w, fc)   # left-justify the column name
-  }, factor_cols, col_widths),
-  collapse = "  ")
-
-  cat("  ", factor_header_str, "  ", eq_header, "\n", sep="")
-
-  ## SM: Add trend info
-  has_premap <- !is.null(trend) && any(vapply(trend$bases, function(b) b$phase == "premap", logical(1)))
-  has_pretransform <- !is.null(trend) && any(vapply(trend$bases, function(b) b$phase == "pretransform", logical(1)))
-  formatted_trends <- verbal_trend(design_matrix, trend)
-  ## If premap, then the design matrix column name has been replace.
-  ## else: add a component to the end of the equation string, either before or after the
-  ## closing parentheses depending on the transform factor
-
-  # 6. Print each row: factor columns in their spaces, then ": <equation>"
-  for (i in seq_len(nrow(design_matrix))) {
-    row_factor_str <- paste(mapply(function(fc, w) {
-      # Each factor value is left-justified in the same width as the header
-      sprintf("%-*s", w, as.character(design_matrix[[fc]][i]))
-    }, factor_cols, col_widths),
-    collapse = "  ")
-
-    if(row_factor_str == '') row_factor_str = 'intercept'
-
-    closing_parenthesis <- ')'
-    if(length(formatted_trends) > 0) {
-      if(!has_premap) {
-        if(transform == 'identity' || has_pretransform) {
-          for(trend_name in names(trend)) {
-            eq_strings[i] <- paste0(eq_strings[i], ' + ', paste0(trend_name, '_t'))
-          }
-        }
-      }
-
-      if(!has_pretransform & !has_premap) {
-        for(trend_name in names(trend)) {
-          closing_parenthesis <- paste0(closing_parenthesis, ' + ', paste0(trend_name, '_t'))
-        }
-      }
-    }
-
-    if(transform == "identity") {
-      cat(" ", row_factor_str, "  : ", eq_strings[i], "\n", sep="")
-    } else {
-      cat(" ", row_factor_str, "  : ", transform, "(", eq_strings[i], closing_parenthesis, "\n", sep="")
-    }
-  }
-
-  if(length(formatted_trends)>0) {
-    cat(" Trends: ", '\n', sep='')
-    for(formatted_trend in formatted_trends) {
-      cat(" ", formatted_trend, '\n', sep='')
-    }
-  }
+mapped_parameters <- function(p, data, model) {
+  coefficient_names <- attr(data, "sampled_p_names")
+  if (is.null(dim(p))) {
+    if (is.null(names(p))) names(p) <- coefficient_names
+    p <- matrix(p, 1L, dimnames = list(NULL, names(p)))
+  } else p <- as.matrix(p)
+  if (is.null(colnames(p)) && ncol(p) == length(coefficient_names))
+    colnames(p) <- coefficient_names
+  if (!all(coefficient_names %in% colnames(p)))
+    stop("Parameters must contain coefficients: ", paste(coefficient_names, collapse = ", "))
+  designs <- BYOM::parameter_designs(get_designs_expanded(data), outputs = names(model$p_types))
+  map_parameters(p[, coefficient_names, drop = FALSE], designs,
+                 attr(data, "constants"), model$bound, model$transform,
+                 model$pre_transform, max(1L, nlevels(data$lR)))
 }
 
-
-add_transforms_to_trend_pnames <- function(trend, transforms, pre_transforms) {
-  decorate <- function(pnames) {
-    for (i in seq_along(pnames)) {
-      pname <- pnames[i]
-      # pre_transform first
-      if (pname %in% names(pre_transforms)) {
-        cur <- pre_transforms[[pname]]
-        if (!is.null(cur) && cur != "identity") {
-          new_pname <- paste0(cur, "(", pname, ")")
-          # also update the transform key so the outer transform wraps correctly
-          if (pname %in% names(transforms))
-            names(transforms)[names(transforms) == pname] <<- new_pname
-          pnames[i] <- new_pname
-          pname     <- new_pname
-        }
+verbal_dm <- function(design) {
+  maps <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")
+  numeric_maps <- attr(sampled_pars(design, doMap = TRUE), "map")
+  model <- design$model()
+  for (name in names(maps)) {
+    map <- maps[[name]]
+    coefficients <- colnames(numeric_maps[[name]])
+    labels <- setdiff(colnames(map), coefficients)
+    equations <- vapply(seq_len(nrow(map)), function(i) {
+      weights <- as.numeric(map[i, coefficients, drop = TRUE])
+      terms <- coefficients
+      for (j in seq_along(terms)) {
+        link <- model$pre_transform$func[terms[j]]
+        if (length(link) && !is.na(link) && link != "identity")
+          terms[j] <- paste0(link, "(", terms[j], ")")
       }
-      # then transform
-      if (pname %in% names(transforms)) {
-        cur <- transforms[[pname]]
-        if (!is.null(cur) && cur != "identity")
-          pnames[i] <- paste0(cur, "(", pname, ")")
-      }
-    }
-    pnames
+      equation <- paste(paste0(format(weights[weights != 0], digits = 3), " * ",
+                                terms[weights != 0]), collapse = " + ")
+      if (!nzchar(equation)) equation <- "0"
+      link <- model$transform$func[name]
+      if (length(link) && !is.na(link) && link != "identity")
+        equation <- paste0(link, "(", equation, ")")
+      equation
+    }, character(1L))
+    cat("$", name, "\n", sep = "")
+    print(data.frame(map[, labels, drop = FALSE], equation = equations), row.names = FALSE)
   }
-
-  for (kid in names(trend$kernels))
-    trend$kernels[[kid]]$pnames <- decorate(trend$kernels[[kid]]$pnames)
-  for (i in seq_along(trend$bases))
-    trend$bases[[i]]$pnames <- decorate(trend$bases[[i]]$pnames)
-
-  trend
-}
-
-
-verbal_dm <- function(design){
-  map <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")
-  map_no_da <- attr(sampled_pars(design, doMap = TRUE), "map")
-  transforms <- design$model()$transform$func
-  pre_transforms <- design$model()$pre_transform$func
-  trend_all <- design$model()$trend
-
-  if(!is.null(trend_all)) trend_all <- add_transforms_to_trend_pnames(trend_all, transforms=transforms, pre_transforms=pre_transforms)
-
-  for(i in 1:length(map)){
-    m <- map[[i]]
-    mnd <- map_no_da[[i]]
-    # Skip if single-column and no trend references this parameter
-    has_trend <- !is.null(trend_all) && any(vapply(trend_all$bases, function(b) b$target_parameter %in% colnames(mnd), logical(1)))
-
-    if (ncol(m) == 1 && !has_trend) next
-#    if ((ncol(m) == 1) && (is.null(trend_all) || !any(colnames(m) %in% names(trend_all)))) next
-
-    cat(paste0("$", names(map)[i]), "\n")
-
-    mnd <- map_no_da[[i]]
-
-    trends_to_pass <- NULL
-    if(!is.null(trend_all)) {
-      # Select trends targeting this parameter (by name in map_no_da)
-      #trend_idx <- names(trend_all) %in% colnames(mnd)
-      matching_bases <- Filter(function(b) b$target_parameter %in% colnames(mnd), trend_all$bases)
-
-      if (length(matching_bases) > 0) {
-        relevant_kernel_ids <- unique(vapply(matching_bases, `[[`, character(1), "kernel_id"))
-        trends_to_pass <- structure(
-          list(kernels = trend_all$kernels[relevant_kernel_ids],
-               bases   = matching_bases),
-          class = "emc2_trend")
-
-        phases           <- vapply(matching_bases, `[[`, character(1), "phase")
-        has_premap       <- any(phases == "premap")
-        has_pretransform <- any(phases == "pretransform")
-
-        # trends_to_pass <- trend_all[trend_idx]
-        # phases <- vapply(trends_to_pass, function(x) x$phase, character(1))
-        # has_premap <- any(phases == "premap")
-        # has_pretransform <- any(phases == "pretransform")
-
-        # If any trend is premap, suffix the parameter names in the design matrices
-        if (has_premap) {
-          premap_pars <- vapply(
-            Filter(function(b) b$phase == "premap", matching_bases),
-            `[[`, character(1), "target_parameter"
-          )
-
-          in_m <- colnames(m) %in% premap_pars #names(trends_to_pass)
-          if (any(in_m)) colnames(m)[in_m] <- paste0(colnames(m)[in_m], '_t')
-          in_mnd <- colnames(mnd) %in% premap_pars #names(trends_to_pass)
-          if (any(in_mnd)) colnames(mnd)[in_mnd] <- paste0(colnames(mnd)[in_mnd], '_t')
-
-          for(j in seq_along(trends_to_pass$bases)) {
-            if(trends_to_pass$bases[[j]]$phase == "premap") {
-              trends_to_pass$bases[[j]]$target_parameter <- paste0(trends_to_pass$bases[[j]]$target_parameter, "_t")
-            }
-          }
-#          names(trends_to_pass) <- paste0(names(trends_to_pass), '_t')
-        }
-
-        # # Attach concise flags used downstream
-        # attr(trends_to_pass, 'premap') <- has_premap
-        # attr(trends_to_pass, 'pretransform') <- has_pretransform
-      }
-    }
-
-    par_idx <- colnames(m) %in% colnames(mnd)
-    generate_design_equations(m, colnames(m)[!par_idx], colnames(m)[par_idx],
-                              transform = transforms[names(map)[i]],
-                              pre_transform = pre_transforms,
-                              trend = trends_to_pass)
-    cat("\n")
-  }
+  invisible(maps)
 }

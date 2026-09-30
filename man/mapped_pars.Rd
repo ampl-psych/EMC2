@@ -8,22 +8,29 @@
 mapped_pars(
   x,
   p_vector = NULL,
-  model = NULL,
-  digits = 3,
+  digits = 3L,
   remove_subjects = TRUE,
-  covariates = NULL,
-  ...
+  covariates = NULL
 )
 
 \method{mapped_pars}{emc.design}(
   x,
   p_vector = NULL,
-  model = NULL,
-  digits = 3,
+  digits = 3L,
   remove_subjects = TRUE,
-  covariates = NULL,
-  ...
+  covariates = NULL
 )
+}
+\arguments{
+\item{x}{An emc.design object.}
+
+\item{p_vector}{Named coefficients, or NULL to print design equations.}
+
+\item{digits}{Decimal places for displayed mapped values.}
+
+\item{remove_subjects}{Use the first participant in the design grid.}
+
+\item{covariates}{Optional numerical covariate values for the grid.}
 }
 \description{
 Inspect a cognitive model's mapped parameter specification

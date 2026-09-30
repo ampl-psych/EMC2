@@ -3,15 +3,12 @@
 
 #include <Rcpp.h>
 #include "RaceSpec.h"
-#include "utility_functions.h"
-#include "math_utils.h"
 #include "pnorm_utils.h"
 #include "ParamTable.h"
 
 using namespace Rcpp;
 
 constexpr double LBA_A_ASYMPTOTIC = 1e-10;
-
 
 // ---------------------------------------------------------------------------
 // Split compute functions — guards removed, called from compute loops
@@ -57,89 +54,8 @@ constexpr double LBA_A_ASYMPTOTIC = 1e-10;
 }
 
 // Old pipeline, not sure whether to keep this (probably useful for censoring/truncation)
-void plba_fast(const NumericVector& rts,
-               const ParamTable& pt,
-               const RaceSpec& spec,
-               const LogicalVector& winner,
-               double* ll_row)
-{
-  const int N = rts.size();
-
-  const double* rt  = rts.begin();
-  const double* v   = &pt.base(0, spec.col_v);
-  const double* sv  = &pt.base(0, spec.col_sv);
-  const double* B   = &pt.base(0, spec.col_B);
-  const double* A   = &pt.base(0, spec.col_A);
-  const double* t0  = &pt.base(0, spec.col_t0);
-
-  int* win_ptr = LOGICAL(winner);
-
-#pragma omp simd
-  for (int i = 0; i < N; ++i) {
-    if (win_ptr[i]) continue;
-
-    if (std::isnan(v[i])) { ll_row[i] = 0.0; continue; }
-
-    const double t_eff = rt[i] - t0[i];
-    if (t_eff <= 0.0) { ll_row[i] = 0.0; continue; }
-
-    double denom = PNORM_STD(v[i] / sv[i], /*lower=*/true, /*logp=*/false);
-    if (denom < 1e-10) denom = 1e-10;
-
-    const double A_i = A[i];
-    const double b_i = B[i] + A_i;
-
-    // use no-A branch or A branch?
-    double cdf = (A_i > LBA_A_ASYMPTOTIC) ? plba_core(t_eff, A_i, b_i, v[i], sv[i], denom) : plba_noA (t_eff,      b_i, v[i], sv[i], denom);
-
-    if      (!std::isfinite(cdf) || cdf < 0.0) cdf = 0.0;
-    else if (cdf > 1.0)                         cdf = 1.0;
-
-    ll_row[i] = cdf;
-  }
-}
 
 // Old pipeline, not sure whether to keep this (probably useful for censoring/truncation)
-void dlba_fast(const NumericVector& rts,
-               const ParamTable& pt,
-               const RaceSpec& spec,
-               const LogicalVector& winner,
-               double* ll_row)
-{
-  const int N = rts.size();
-
-  const double* rt  = rts.begin();
-  const double* v   = &pt.base(0, spec.col_v);
-  const double* sv  = &pt.base(0, spec.col_sv);
-  const double* B   = &pt.base(0, spec.col_B);
-  const double* A   = &pt.base(0, spec.col_A);
-  const double* t0  = &pt.base(0, spec.col_t0);
-
-  int* win_ptr = LOGICAL(winner);
-
-#pragma omp simd
-  for (int i = 0; i < N; ++i) {
-    if (!win_ptr[i]) continue;
-
-    if (std::isnan(v[i])) { ll_row[i] = 0.0; continue; }
-
-    const double t_eff = rt[i] - t0[i];
-    if (t_eff <= 0.0) { ll_row[i] = 0.0; continue; }
-
-    double denom = PNORM_STD(v[i] / sv[i], /*lower=*/true, /*logp=*/false);
-    if (denom < 1e-10) denom = 1e-10;
-
-    const double A_i = A[i];
-    const double b_i = B[i] + A_i;
-
-    // use no-A branch or A branch?
-    double pdf = (A_i > LBA_A_ASYMPTOTIC) ? dlba_core(t_eff, A_i, b_i, v[i], sv[i], denom) : dlba_noA (t_eff,      b_i, v[i], sv[i], denom);
-
-    ll_row[i] = (std::isfinite(pdf) && pdf >= 0.0) ? pdf : 0.0;
-  }
-}
-
-
 
 // ---------------------------------------------------------------------------
 // Hot path: one-pass gather split on A, core dominates -> primary scratch
@@ -287,8 +203,6 @@ void dlba_plba_fast(const NumericVector& rts,
   for (int j = 0; j < n_los_noA;  ++j) ll_row[sc_idx_c[j]] = sc_out_c[j];
 }
 
-
-
 // R exports
 
 // [[Rcpp::export]]
@@ -336,8 +250,5 @@ NumericVector plba(NumericVector t,
   return cdf;
 }
 
-
-
 #endif
-
 

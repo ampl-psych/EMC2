@@ -230,10 +230,7 @@ CDM <- function(){
     # Random function: directly call rCDM with per-trial parameters
     rfun = function(data = NULL, pars) rCDM(pars, attr(pars, "ok")),
     # Density function used by the log-likelihood (captures preloaded bessel constants)
-    dfun = function(rt, R, pars) dCDM(rt, R, pars),
-    log_likelihood=function(pars,dadm,model,min_ll=log(1e-10)){
-      log_likelihood_cdm_multi(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    dfun = function(rt, R, pars) dCDM(rt, R, pars)
   )
 }
 
@@ -617,54 +614,11 @@ dPHSDM <- function(rt, R, R2, pars) {
   dens
 }
 
-log_likelihood_cdm_multi <- function(pars, dadm, model, min_ll = log(1e-10)) {
-  like <- numeric(nrow(dadm))
-  ok <- attr(pars, "ok")
-  if (is.null(ok)) ok <- rep(TRUE, nrow(pars))
-  ok <- ok & (dadm$rt > pars[, "t0"])
 
-  if (any(ok)) {
-    if ("R3" %in% names(dadm)) {
-      like[ok] <- dHSDM(dadm$rt[ok], dadm$R[ok], dadm$R2[ok], dadm$R3[ok], pars[ok, , drop = FALSE])
-    } else if ("R2" %in% names(dadm)) {
-      like[ok] <- dSDM(dadm$rt[ok], dadm$R[ok], dadm$R2[ok], pars[ok, , drop = FALSE])
-    } else {
-      like[ok] <- dCDM(dadm$rt[ok], dadm$R[ok], pars[ok, , drop = FALSE])
-    }
-  }
-  like[is.na(like)] <- 0
-  expand <- attr(dadm, "expand")
-  if (is.null(expand)) expand <- seq_along(like)
-  sum(pmax(min_ll, log(like[expand])))
-}
 
-log_likelihood_psdm <- function(pars, dadm, model, min_ll = log(1e-10)) {
-  like <- numeric(nrow(dadm))
-  ok <- attr(pars, "ok")
-  if (is.null(ok)) ok <- rep(TRUE, nrow(pars))
-  ok <- ok & (dadm$rt > pars[, "t0"])
-  if (any(ok)) {
-    like[ok] <- dPSDM(dadm$rt[ok], dadm$R[ok], pars[ok, , drop = FALSE])
-  }
-  like[is.na(like)] <- 0
-  expand <- attr(dadm, "expand")
-  if (is.null(expand)) expand <- seq_along(like)
-  sum(pmax(min_ll, log(like[expand])))
-}
 
-log_likelihood_phsdm <- function(pars, dadm, model, min_ll = log(1e-10)) {
-  like <- numeric(nrow(dadm))
-  ok <- attr(pars, "ok")
-  if (is.null(ok)) ok <- rep(TRUE, nrow(pars))
-  ok <- ok & (dadm$rt > pars[, "t0"])
-  if (any(ok)) {
-    like[ok] <- dPHSDM(dadm$rt[ok], dadm$R[ok], dadm$R2[ok], pars[ok, , drop = FALSE])
-  }
-  like[is.na(like)] <- 0
-  expand <- attr(dadm, "expand")
-  if (is.null(expand)) expand <- seq_along(like)
-  sum(pmax(min_ll, log(like[expand])))
-}
+
+
 
 #' The Spherical Diffusion Model (SDM)
 #'
@@ -726,10 +680,7 @@ SDM <- function() {
     ),
     Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rSDM(pars, attr(pars, "ok")),
-    dfun = function(rt, R, R2, pars) dSDM(rt, R, R2, pars),
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_cdm_multi(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    dfun = function(rt, R, R2, pars) dSDM(rt, R, R2, pars)
   )
 }
 
@@ -797,10 +748,7 @@ HSDM <- function() {
     ),
     Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rHSDM(pars, attr(pars, "ok")),
-    dfun = function(rt, R, R2, R3, pars) dHSDM(rt, R, R2, R3, pars),
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_cdm_multi(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    dfun = function(rt, R, R2, R3, pars) dHSDM(rt, R, R2, R3, pars)
   )
 }
 
@@ -860,10 +808,7 @@ PSDM <- function() {
     ),
     Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rPSDM(pars, attr(pars, "ok")),
-    dfun = function(rt, R, pars) dPSDM(rt, R, pars),
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_psdm(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    dfun = function(rt, R, pars) dPSDM(rt, R, pars)
   )
 }
 
@@ -927,9 +872,6 @@ PHSDM <- function() {
     ),
     Ttransform = function(pars, dadm) { pars },
     rfun = function(data = NULL, pars) rPHSDM(pars, attr(pars, "ok")),
-    dfun = function(rt, R, R2, pars) dPHSDM(rt, R, R2, pars),
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_phsdm(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    dfun = function(rt, R, R2, pars) dPHSDM(rt, R, R2, pars)
   )
 }
