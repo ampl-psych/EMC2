@@ -6,7 +6,6 @@
 #include "pdf_fncs.h"
 #include "fncs_seven.h"
 #include "gauss.h"
-#include <thread>
 
 
 /* DENSITY */
@@ -67,8 +66,8 @@ void ddiff(int choice, double t, int low_or_up, double a, double v, double t0, d
 
   int dim = (sw!=0)+(st!=0);
 
-  double *xmin = (double*)R_Calloc(dim, double);
-  double *xmax = (double*)R_Calloc(dim, double);
+  double xmin[2] = {0, 0};
+  double xmax[2] = {1, 1};
 
   // 0  = s (v); 1 = u (w), 2 = v (w)
   //	if(sv) {
@@ -98,7 +97,6 @@ void ddiff(int choice, double t, int low_or_up, double a, double v, double t0, d
 
   //if(err > abstol) Rprintf("absolute error not achieved: %g < %g\n", abstol, err);
 
-  R_Free(xmin); R_Free(xmax);
   *derivF = val;
   if (*Rerr < err+errorW) *Rerr = err+errorW;
 

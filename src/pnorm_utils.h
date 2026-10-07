@@ -3,8 +3,7 @@
 //
 // Compile-time precision modes via PNORM_MODE (set in src/Makevars):
 //
-//   PNORM_MODE 0  — R::pnorm, exact double precision
-//                   Requires Rcpp / R API. NOT thread-safe.
+//   PNORM_MODE 0  — Boost normal CDF, double precision; thread-safe.
 //   PNORM_MODE 1  (default) — Hart (1968) rational approximation,
 //                   near-double precision (~1.2e-15 max abs error).
 //                   Two-branch: rational poly (|x| < 7.07) /
@@ -16,7 +15,7 @@
 //                   Pure C++; thread-safe.
 //
 // Example Makevars lines:
-//   PKG_CXXFLAGS = -DPNORM_MODE=0   # exact R::pnorm (not thread-safe)
+//   PKG_CXXFLAGS = -DPNORM_MODE=0   # Boost double precision
 //   PKG_CXXFLAGS = -DPNORM_MODE=1   # fast, near-double (default)
 //   PKG_CXXFLAGS = -DPNORM_MODE=2   # fastest, single-precision quality
 //
@@ -34,10 +33,8 @@
 #define PNORM_MODE 1  // default: Hart near-double, pure C++, thread-safe
 #endif
 
-// Rcpp is only needed for mode 0 (R::pnorm). Modes 1 and 2 are pure C++
-// and safe to call from worker threads.
 #if PNORM_MODE == 0
-#include <Rcpp.h>
+#include <boost/math/distributions/normal.hpp>
 #endif
 
 // Large finite sentinel used in place of -inf for logp underflow in modes 1
@@ -48,14 +45,26 @@
 namespace pnorm_detail {
 
 // ===========================================================================
-// MODE 0 — exact R::pnorm
-// Requires R API. NOT safe to call from non-main threads.
+// MODE 0 — Boost double-precision normal CDF
 // ===========================================================================
 
 #if PNORM_MODE == 0
 inline double exact_pnorm_std(double x, bool lower, bool logp)
 {
-  return R::pnorm(x, 0.0, 1.0, lower, logp);
+  if (std::isnan(x)) return x;
+  const boost::math::normal_distribution<double> normal;
+  if (!logp) return lower ? boost::math::cdf(normal, x)
+    : boost::math::cdf(boost::math::complement(normal, x));
+  const double z = std::fabs(x);
+  if (z > 37.0) {
+    // Mills' ratio keeps log tails finite when the probability underflows.
+    double fraction = 0.0;
+    for (int term = 16; term >= 1; --term) fraction = term / (z + fraction);
+    const double tail = -0.5 * z * z - 0.91893853320467274178 - std::log(z + fraction);
+    return lower == (x < 0) ? tail : std::log1p(-std::exp(tail));
+  }
+  const double tail = boost::math::cdf(boost::math::complement(normal, z));
+  return lower == (x < 0) ? std::log(tail) : std::log1p(-tail);
 }
 #endif
 
@@ -213,7 +222,7 @@ inline double pnorm_upper(double x)
 #elif PNORM_MODE == 1
   return pnorm_detail::hart::phi(-x);   // phi(-x) == upper tail
 #else
-  return R::pnorm(x, 0.0, 1.0, false, false);
+  return pnorm_detail::exact_pnorm_std(x, false, false);
 #endif
 }
 

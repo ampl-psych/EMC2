@@ -4,6 +4,7 @@
 #define R_NO_REMAP
 //#include <cmath>
 #include <mutex>
+#include <limits>
 #include "tools.h"
 #include <Rinternals.h>
 
@@ -12,8 +13,8 @@ std::mutex mtx_samp, mtx_RCUI;
 
 double logsum(double xa, double xb) {
 	double temp;
-	if (xa <= R_NegInf) return xb;
-	if (xb <= R_NegInf) return xa;
+	if (xa <= -std::numeric_limits<double>::infinity()) return xb;
+	if (xb <= -std::numeric_limits<double>::infinity()) return xa;
 	if (xa > xb) temp = xa + log1p(exp(xb - xa));
 	else temp = xb + log1p(exp(xa - xb));
 	return temp;
@@ -21,12 +22,12 @@ double logsum(double xa, double xb) {
 
 double logdiff(double xa, double xb) {
 	double result;
-	if (xb <= R_NegInf) return(xa);
-	if (xa <= R_NegInf) return(xb);
+	if (xb <= -std::numeric_limits<double>::infinity()) return(xa);
+	if (xa <= -std::numeric_limits<double>::infinity()) return(xb);
 	if (xa > xb) result = (xa + log1p(-exp(xb - xa)));
 	else
 		if (xb > xa) result = (xb + log1p(-exp(xa - xb)));
-		else result = R_NegInf;
+		else result = -std::numeric_limits<double>::infinity();
 	return result;
 }
 
@@ -311,11 +312,11 @@ double gsl_cdf_ugaussian_Pinv(const double P) {
   double dP = P - 0.5;
   if (P == 1.0)
     {
-      return R_PosInf;
+      return std::numeric_limits<double>::infinity();
     }
   else if (P == 0.0)
     {
-      return R_NegInf;
+      return -std::numeric_limits<double>::infinity();
     }
 
   if (fabs (dP) <= 0.425)

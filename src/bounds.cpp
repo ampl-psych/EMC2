@@ -17,7 +17,7 @@ std::vector<BoundSpec> prepare_bounds(const ParamTable& table, const Rcpp::List&
   for (int column = 0; column < limits.ncol(); ++column) {
     std::string name = Rcpp::as<std::string>(names[column]);
     auto exception = exceptions.find(name);
-    result.push_back({table.base_index_for(name), 0, table.base.nrow(),
+    result.push_back({table.base_index_for(name),
       limits(0, column), limits(1, column), exception != exceptions.end(),
       exception == exceptions.end() ? NA_REAL : exception->second});
   }
@@ -30,12 +30,13 @@ bool check_bounds(const ParamTable& table, const std::vector<BoundSpec>& bounds,
   int all_valid = 1;
   for (const auto& bound : bounds) {
     const double* column = table.base.begin() + table.base.nrow() * bound.col_idx;
-#pragma omp simd reduction(&:all_valid)
-    for (int row = bound.begin; row < bound.end; ++row) {
-      const double value = column[row];
-      valid[row] &= (value > bound.min_val && value < bound.max_val) ||
-        (bound.has_exception && value == bound.exception_val);
-      all_valid &= valid[row];
+    for (const auto& group : bound.groups) {
+      const double value = column[group.front()];
+      if (!((value > bound.min_val && value < bound.max_val) ||
+            (bound.has_exception && value == bound.exception_val))) {
+        for (int row : group) valid[row] = 0;
+        all_valid = 0;
+      }
     }
   }
   return all_valid != 0;

@@ -660,9 +660,9 @@ make_full_dm <- function(form, Clist, da) {
   if (!is.null(Clist[[parameter]])) {
     Clist <- utils::modifyList(Clist[names(Clist) != parameter], Clist[[parameter]])
   }
-  variables <- all.vars(form[[3L]])
+  variables <- intersect(all.vars(form[[3L]]), names(da))
   contrasts <- list()
-  for (name in intersect(variables, names(da))) {
+  for (name in variables) {
     if (!is.factor(da[[name]])) next
     contrast <- Clist[[name]]
     if (is.null(contrast) && length(Clist) && is.null(names(Clist))) contrast <- Clist[[1L]]
@@ -694,7 +694,7 @@ compress_design <- function(dm, labels = NULL) {
 
 make_dm <- function(form, da, add_da = FALSE) {
   dm <- make_full_dm(form, attr(form, "Clist"), da)
-  labels <- if (add_da) da[, setdiff(all.vars(form[[3L]]), "subjects"), drop = FALSE] else NULL
+  labels <- if (add_da) da[, intersect(setdiff(all.vars(form[[3L]]), "subjects"), names(da)), drop = FALSE] else NULL
   compress_design(dm, labels)
 }
 

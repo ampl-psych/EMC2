@@ -5,3 +5,7 @@ CXX_STD = CXX17
 PKG_CPPFLAGS = $(RCPP_ARMA_CXXFLAGS) -I../inst/include -DRCPP_NO_BOUNDS_CHECK -DPNORM_MODE=@PNORM_MODE@
 PKG_LIBS     = $(RCPP_ARMA_LIBS) @ACCELERATE_LIBS@
 PKG_CXXFLAGS = @EXTRA_CXXFLAGS@
+PKG_LIBS += $(shell "$(R_HOME)/bin/Rscript" -e "RcppParallel::LdFlags()")
+
+all: $(SHLIB)
+$(OBJECTS): $(wildcard *.h)

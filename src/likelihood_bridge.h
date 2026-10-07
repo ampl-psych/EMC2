@@ -13,10 +13,10 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
     const Rcpp::List& bridge, const ParamTable& parameter_table,
     const std::vector<BoundSpec>& bounds);
 void fill_accumulatr_runtime_parameters(const ParamTable& parameter_table,
-    const AccumulatRBridgePlan& plan, Rcpp::NumericMatrix& runtime);
+    const AccumulatRBridgePlan& plan, ParameterMatrix& runtime);
 void prepare_accumulatr_trial_ok(const std::vector<int>& row_ok,
-    int rows_per_trial, Rcpp::LogicalVector& trial_ok);
+    int rows_per_trial, std::vector<int>& trial_ok);
 
-using NativeEvaluator = std::function<double(ParamTable&, std::vector<int>&)>;
+using NativeEvaluator = std::function<double(ParamTable&, std::vector<int>&, bool)>;
 NativeEvaluator prepare_native_likelihood(const std::string&, const Rcpp::DataFrame&,
     const ParamTable&, double);

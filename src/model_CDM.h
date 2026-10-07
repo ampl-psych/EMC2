@@ -1,18 +1,19 @@
 #ifndef MODEL_CDM_H
 #define MODEL_CDM_H
 
-#include <Rcpp.h>
+#include <boost/math/special_functions/bessel.hpp>
+#include <array>
+#include <limits>
 #include <algorithm>
 #include <vector>
 #include <cmath>
 #include <cfloat>
 
-using namespace Rcpp;
 
 namespace cdm_internal {
 
 // Embedded Bessel J0 zeros and J1(zeros) values (same as R/model_CDM.R)
-static const double ZEROS[] = {
+static constexpr double ZEROS[] = {
   2.404825557695773, 5.520078110286311, 8.653727912911013, 11.791534439014281, 14.930917708487787,
   18.071063967910924, 21.21163662987926, 24.352471530749302, 27.493479132040253, 30.634606468431976,
   33.77582021357357, 36.917098353664045, 40.05842576462824, 43.19979171317673, 46.341188371661815,
@@ -35,7 +36,7 @@ static const double ZEROS[] = {
   300.80791212641117, 303.9495004850206, 307.09108893150506, 310.232677463195, 313.37426607752786
 };
 
-static const double JVZ[] = {
+static constexpr double JVZ[] = {
   0.5191474972894667, -0.34026480655836816, 0.2714522999283819, -0.23245983136472478, 0.20654643307799606,
   -0.18772880304043937, 0.17326589422922986, -0.16170155068925005, 0.15218121377059451, -0.14416597768637318,
   0.13729694340850293, -0.13132462666866793, 0.1260694971272734, -0.12139862477175013, 0.11721119889066538,
@@ -59,7 +60,7 @@ static const double JVZ[] = {
 };
 
 // Zeros of J1 and J2(zeros) for HSDM FPT expansion
-static const double ZEROS_HSDM[] = {
+static constexpr double ZEROS_HSDM[] = {
   3.831705970207512, 7.015586669815619, 10.173468135062722, 13.323691936314223, 16.470630050877634,
   19.615858510468243, 22.760084380592772, 25.903672087618382, 29.046828534916855, 32.189679910974405,
   35.332307550083868, 38.474766234771614, 41.617094212814450, 44.759318997652819, 47.901460887185436,
@@ -82,7 +83,7 @@ static const double ZEROS_HSDM[] = {
   302.377052740477495, 305.518658146415589, 308.660263292764398, 311.801868187370417, 314.943472837767160
 };
 
-static const double JVZ_HSDM[] = {
+static constexpr double JVZ_HSDM[] = {
   0.402759395702553, -0.300115752526133, 0.249704877057843, -0.218359407247873, 0.196465371468657,
   -0.180063375344316, 0.167184600473818, -0.156724986252852, 0.148011109972778, -0.140605798183982,
   0.134211240310001, -0.128616622072070, 0.123667960769837, -0.119249812010690, 0.115273694120168,
@@ -105,54 +106,31 @@ static const double JVZ_HSDM[] = {
   -0.045884368194008, 0.045647849256998, -0.045414950547369, 0.045185580643861, -0.044959651325018
 };
 
-inline const std::vector<double>& weights() {
-  static std::vector<double> w;
-  if (w.empty()) {
-    const size_t M = sizeof(ZEROS)/sizeof(ZEROS[0]);
-    w.resize(M);
-    for (size_t j = 0; j < M; ++j) {
-      w[j] = ZEROS[j] / JVZ[j];
-    }
-  }
-  return w;
+template <size_t N>
+constexpr std::array<double, N> series_weights(const double (&zeros)[N],
+                                               const double (&jv)[N], bool squared) {
+  std::array<double, N> out{};
+  for (size_t j = 0; j < N; ++j)
+    out[j] = (squared ? zeros[j] * zeros[j] : zeros[j]) / jv[j];
+  return out;
 }
 
-inline const std::vector<double>& base_rates() {
-  static std::vector<double> br;
-  if (br.empty()) {
-    const size_t M = sizeof(ZEROS)/sizeof(ZEROS[0]);
-    br.resize(M);
-    for (size_t j = 0; j < M; ++j) br[j] = 0.5 * ZEROS[j] * ZEROS[j];
-  }
-  return br;
+template <size_t N>
+constexpr std::array<double, N> series_rates(const double (&zeros)[N]) {
+  std::array<double, N> out{};
+  for (size_t j = 0; j < N; ++j) out[j] = 0.5 * zeros[j] * zeros[j];
+  return out;
 }
 
-inline const std::vector<double>& weights_hsdm() {
-  static std::vector<double> w;
-  if (w.empty()) {
-    const size_t M = sizeof(ZEROS_HSDM)/sizeof(ZEROS_HSDM[0]);
-    w.resize(M);
-    for (size_t j = 0; j < M; ++j) {
-      w[j] = (ZEROS_HSDM[j] * ZEROS_HSDM[j]) / JVZ_HSDM[j];
-    }
-  }
-  return w;
-}
-
-inline const std::vector<double>& base_rates_hsdm() {
-  static std::vector<double> br;
-  if (br.empty()) {
-    const size_t M = sizeof(ZEROS_HSDM)/sizeof(ZEROS_HSDM[0]);
-    br.resize(M);
-    for (size_t j = 0; j < M; ++j) br[j] = 0.5 * ZEROS_HSDM[j] * ZEROS_HSDM[j];
-  }
-  return br;
-}
+static constexpr auto WEIGHTS = series_weights(ZEROS, JVZ, false);
+static constexpr auto RATES = series_rates(ZEROS);
+static constexpr auto WEIGHTS_HSDM = series_weights(ZEROS_HSDM, JVZ_HSDM, true);
+static constexpr auto RATES_HSDM = series_rates(ZEROS_HSDM);
 
 inline double series_bessel_fpt_scalar(double t, double a, double sigma) {
   if (!(t >= 0.0)) return 0.0;
-  const std::vector<double>& w = weights();
-  const std::vector<double>& br = base_rates();
+  const auto& w = WEIGHTS;
+  const auto& br = RATES;
   const double v_scale = (sigma * sigma) / (a * a);
   const double s = t * v_scale;
   double sum = 0.0;
@@ -181,8 +159,8 @@ inline double series_sdm_fpt_scalar(double t, double a, double sigma, int max_n 
 
 inline double series_hsdm_fpt_scalar(double t, double a, double sigma) {
   if (!(t >= 0.0)) return 0.0;
-  const std::vector<double>& w = weights_hsdm();
-  const std::vector<double>& br = base_rates_hsdm();
+  const auto& w = WEIGHTS_HSDM;
+  const auto& br = RATES_HSDM;
   const double v_scale = (sigma * sigma) / (a * a);
   const double s = t * v_scale;
   double sum = 0.0;
@@ -203,7 +181,7 @@ inline double small_t_fpt_scalar(double t_scaled, double x_scaled) {
   const double term1 = ((1.0 - x) * (1.0 + t) * (1.0 + t)) / denom;
   const double term2 = std::exp(-0.5 * (1.0 - x) * (1.0 - x) / t - 0.5 * z1 * z1 * t);
   const double out = term1 * term2;
-  if (!R_finite(out)) return 0.0;
+  if (!std::isfinite(out)) return 0.0;
   return out;
 }
 
@@ -217,7 +195,7 @@ inline double small_t_fpt_sdm_scalar(double t_scaled, double x_scaled) {
   const double term1 = ((1.0 - x) * std::pow(1.0 + t, 2.5)) / denom;
   const double term2 = std::exp(-0.5 * (1.0 - x) * (1.0 - x) / t - 0.5 * PI * PI * t);
   const double out = term1 * term2;
-  if (!R_finite(out)) return 0.0;
+  if (!std::isfinite(out)) return 0.0;
   return out;
 }
 
@@ -231,7 +209,7 @@ inline double small_t_fpt_hsdm_scalar(double t_scaled, double x_scaled) {
   const double term1 = ((1.0 - x) * std::pow(1.0 + t, 3.0)) / denom;
   const double term2 = std::exp(-0.5 * (1.0 - x) * (1.0 - x) / t - 0.5 * z1 * z1 * t);
   const double out = term1 * term2;
-  if (!R_finite(out)) return 0.0;
+  if (!std::isfinite(out)) return 0.0;
   return out;
 }
 
@@ -253,15 +231,25 @@ inline double log_density_core_scalar(double log_fpt, double tt, double a, doubl
 
 inline double log_i0_stable_scalar(double x) {
   const double ax = std::fabs(x);
-  double i0_scaled = R::bessel_i(ax, 0.0, 2.0);
-  if (!R_finite(i0_scaled) || i0_scaled <= 0.0) i0_scaled = DBL_MIN;
-  return ax + std::log(i0_scaled);
+  if (ax < 500.0) return std::log(boost::math::cyl_bessel_i(0, ax));
+  // Boost.Math bessel_i0.hpp's double-precision x >= 500 branch, in log scale.
+  // Copyright (c) 2006 Xiaogang Zhang, 2017 John Maddock, 2024 Matt Borland.
+  // Boost Software License 1.0: https://www.boost.org/LICENSE_1_0.txt
+  // Source: https://github.com/boostorg/math/blob/boost-1.87.0/include/boost/math/special_functions/detail/bessel_i0.hpp
+  constexpr double coefficients[] = {
+    3.98942280401432905e-01, 4.98677850491434560e-02,
+    2.80506308916506102e-02, 2.92179096853915176e-02,
+    4.53371208762579442e-02
+  };
+  return ax + std::log(boost::math::tools::evaluate_polynomial(coefficients, 1.0 / ax))
+            - 0.5 * std::log(ax);
 }
 
 } // namespace cdm_internal
 
-// Returns log-density per trial (R_NegInf if invalid)
-inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
+// Returns log-density per trial (-std::numeric_limits<double>::infinity() if invalid)
+template <class Vector, class Matrix>
+inline void c_dCDM(const Vector& rts, const Vector& Rs, const Matrix& pars, const std::vector<int>& is_ok, Vector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
@@ -282,7 +270,7 @@ inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const Nume
 
   // Joint density computation
   for (int i = 0; i < N; ++i) {
-    if (!is_ok[i]) { out[i] = R_NegInf; continue; }
+    if (!is_ok[i]) { out[i] = -std::numeric_limits<double>::infinity(); continue; }
 
     const double ai = a[i];
     const double sigi = sig[i];
@@ -292,9 +280,9 @@ inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const Nume
     const double rti = rts[i];
     const double t0i = t0[i];
 
-    if (!R_finite(ai) || !R_finite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
-        !R_finite(vi) || !R_finite(thi) || !R_finite(rti) || !R_finite(t0i)) {
-      out[i] = R_NegInf; continue;
+    if (!std::isfinite(ai) || !std::isfinite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
+        !std::isfinite(vi) || !std::isfinite(thi) || !std::isfinite(rti) || !std::isfinite(t0i)) {
+      out[i] = -std::numeric_limits<double>::infinity(); continue;
     }
 
     const double tt = std::max(0.0, rti - t0i);
@@ -314,10 +302,10 @@ inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const Nume
     const double fpt_small = v_scale * small_t_fpt_scalar(s, 1e-8 / (ai * ai));
     const double w = std::min(std::max((s - s0) / (s1 - s0), 0.0), 1.0);
     double fpt = (1.0 - w) * fpt_small + w * fpt_series;
-    if (!R_finite(fpt) || fpt < 0.0) fpt = 0.0;
+    if (!std::isfinite(fpt) || fpt < 0.0) fpt = 0.0;
     const double log_fpt = std::log(std::max(fpt, DBL_MIN));
 
-    double log_raw = R_NegInf;
+    double log_raw = -std::numeric_limits<double>::infinity();
     if (svi <= 0.0) {
       // Constant drift
       const double log_time = -0.5 * (v2 * tt) / sig2;
@@ -341,8 +329,9 @@ inline void c_dCDM(const NumericVector& rts, const NumericVector& Rs, const Nume
 }
 
 // Returns log-density per trial for SDM (R, R2)
-inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s,
-                            const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
+template <class Vector, class Matrix>
+inline void c_dSDM(const Vector& rts, const Vector& Rs, const Vector& R2s,
+                            const Matrix& pars, const std::vector<int>& is_ok, Vector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
@@ -362,7 +351,7 @@ inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const Nume
   const double log_surface = std::log(4.0 * PI);
 
   for (int i = 0; i < N; ++i) {
-    if (!is_ok[i]) { out[i] = R_NegInf; continue; }
+    if (!is_ok[i]) { out[i] = -std::numeric_limits<double>::infinity(); continue; }
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
@@ -374,10 +363,10 @@ inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const Nume
     const double r1 = Rs[i];
     const double r2 = R2s[i];
 
-    if (!R_finite(ai) || !R_finite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
-        !R_finite(vi) || !R_finite(t1) || !R_finite(t2) || !R_finite(rti) || !R_finite(t0i) ||
-        !R_finite(r1) || !R_finite(r2)) {
-      out[i] = R_NegInf; continue;
+    if (!std::isfinite(ai) || !std::isfinite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
+        !std::isfinite(vi) || !std::isfinite(t1) || !std::isfinite(t2) || !std::isfinite(rti) || !std::isfinite(t0i) ||
+        !std::isfinite(r1) || !std::isfinite(r2)) {
+      out[i] = -std::numeric_limits<double>::infinity(); continue;
     }
 
     const double tt = std::max(0.0, rti - t0i);
@@ -388,7 +377,7 @@ inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const Nume
     const double fpt_small = v_scale * small_t_fpt_sdm_scalar(s, 1e-8 / (ai * ai));
     const double w = std::min(std::max((s - s0) / (s1 - s0), 0.0), 1.0);
     double fpt = (1.0 - w) * fpt_small + w * fpt_series;
-    if (!R_finite(fpt) || fpt < 0.0) fpt = 0.0;
+    if (!std::isfinite(fpt) || fpt < 0.0) fpt = 0.0;
     const double log_fpt = std::log(std::max(fpt, DBL_MIN));
 
     const double sr = std::sin(r1);
@@ -409,8 +398,9 @@ inline void c_dSDM(const NumericVector& rts, const NumericVector& Rs, const Nume
 }
 
 // Returns log-density per trial for HSDM (R, R2, R3)
-inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s, const NumericVector& R3s,
-                             const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
+template <class Vector, class Matrix>
+inline void c_dHSDM(const Vector& rts, const Vector& Rs, const Vector& R2s, const Vector& R3s,
+                             const Matrix& pars, const std::vector<int>& is_ok, Vector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
@@ -431,7 +421,7 @@ inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const Num
   const double log_surface = std::log(2.0 * PI * PI);
 
   for (int i = 0; i < N; ++i) {
-    if (!is_ok[i]) { out[i] = R_NegInf; continue; }
+    if (!is_ok[i]) { out[i] = -std::numeric_limits<double>::infinity(); continue; }
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
@@ -445,10 +435,10 @@ inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const Num
     const double r2 = R2s[i];
     const double r3 = R3s[i];
 
-    if (!R_finite(ai) || !R_finite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
-        !R_finite(vi) || !R_finite(t1) || !R_finite(t2) || !R_finite(t3) ||
-        !R_finite(rti) || !R_finite(t0i) || !R_finite(r1) || !R_finite(r2) || !R_finite(r3)) {
-      out[i] = R_NegInf; continue;
+    if (!std::isfinite(ai) || !std::isfinite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
+        !std::isfinite(vi) || !std::isfinite(t1) || !std::isfinite(t2) || !std::isfinite(t3) ||
+        !std::isfinite(rti) || !std::isfinite(t0i) || !std::isfinite(r1) || !std::isfinite(r2) || !std::isfinite(r3)) {
+      out[i] = -std::numeric_limits<double>::infinity(); continue;
     }
 
     const double tt = std::max(0.0, rti - t0i);
@@ -459,7 +449,7 @@ inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const Num
     const double fpt_small = v_scale * small_t_fpt_hsdm_scalar(s, 1e-8 / (ai * ai));
     const double w = std::min(std::max((s - s0) / (s1 - s0), 0.0), 1.0);
     double fpt = (1.0 - w) * fpt_small + w * fpt_series;
-    if (!R_finite(fpt) || fpt < 0.0) fpt = 0.0;
+    if (!std::isfinite(fpt) || fpt < 0.0) fpt = 0.0;
     const double log_fpt = std::log(std::max(fpt, DBL_MIN));
 
     const double sr1 = std::sin(r1);
@@ -485,7 +475,8 @@ inline void c_dHSDM(const NumericVector& rts, const NumericVector& Rs, const Num
 }
 
 // Returns log-density per trial for PSDM (R)
-inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
+template <class Vector, class Matrix>
+inline void c_dPSDM(const Vector& rts, const Vector& Rs, const Matrix& pars, const std::vector<int>& is_ok, Vector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
@@ -503,7 +494,7 @@ inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const Num
   const double log_two = std::log(2.0);
 
   for (int i = 0; i < N; ++i) {
-    if (!is_ok[i]) { out[i] = R_NegInf; continue; }
+    if (!is_ok[i]) { out[i] = -std::numeric_limits<double>::infinity(); continue; }
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
@@ -513,9 +504,9 @@ inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const Num
     const double t0i = t0[i];
     const double r1 = Rs[i];
 
-    if (!R_finite(ai) || !R_finite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
-        !R_finite(vi) || !R_finite(t1) || !R_finite(rti) || !R_finite(t0i) || !R_finite(r1)) {
-      out[i] = R_NegInf; continue;
+    if (!std::isfinite(ai) || !std::isfinite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
+        !std::isfinite(vi) || !std::isfinite(t1) || !std::isfinite(rti) || !std::isfinite(t0i) || !std::isfinite(r1)) {
+      out[i] = -std::numeric_limits<double>::infinity(); continue;
     }
 
     const double tt = std::max(0.0, rti - t0i);
@@ -527,13 +518,13 @@ inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const Num
     const double fpt_small = v_scale * small_t_fpt_sdm_scalar(s, 1e-8 / (ai * ai));
     const double w = std::min(std::max((s - s0) / (s1 - s0), 0.0), 1.0);
     double fpt = (1.0 - w) * fpt_small + w * fpt_series;
-    if (!R_finite(fpt) || fpt < 0.0) fpt = 0.0;
+    if (!std::isfinite(fpt) || fpt < 0.0) fpt = 0.0;
     const double log_fpt = std::log(std::max(fpt, DBL_MIN));
 
     const double A = std::cos(t1) * std::cos(r1);
     const double B = std::sin(t1) * std::sin(r1);
 
-    double log_raw = R_NegInf;
+    double log_raw = -std::numeric_limits<double>::infinity();
     if (svi <= 0.0) {
       const double k = (ai * vi) / sig2;
       const double log_base = log_fpt - 0.5 * (v2 * tt) / sig2;
@@ -555,8 +546,9 @@ inline void c_dPSDM(const NumericVector& rts, const NumericVector& Rs, const Num
 }
 
 // Returns log-density per trial for PHSDM (R, R2)
-inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const NumericVector& R2s,
-                              const NumericMatrix& pars, const std::vector<int>& is_ok, NumericVector& out) {
+template <class Vector, class Matrix>
+inline void c_dPHSDM(const Vector& rts, const Vector& Rs, const Vector& R2s,
+                              const Matrix& pars, const std::vector<int>& is_ok, Vector& out) {
   using namespace cdm_internal;
   const int N = rts.size();
 
@@ -575,7 +567,7 @@ inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const Nu
   const double log_pi = std::log(PI);
 
   for (int i = 0; i < N; ++i) {
-    if (!is_ok[i]) { out[i] = R_NegInf; continue; }
+    if (!is_ok[i]) { out[i] = -std::numeric_limits<double>::infinity(); continue; }
     const double ai = a[i];
     const double sigi = sig[i];
     const double vi = v[i];
@@ -587,10 +579,10 @@ inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const Nu
     const double r1 = Rs[i];
     const double r2 = R2s[i];
 
-    if (!R_finite(ai) || !R_finite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
-        !R_finite(vi) || !R_finite(t1) || !R_finite(t2) || !R_finite(rti) || !R_finite(t0i) ||
-        !R_finite(r1) || !R_finite(r2)) {
-      out[i] = R_NegInf; continue;
+    if (!std::isfinite(ai) || !std::isfinite(sigi) || ai <= 0.0 || sigi <= 0.0 ||
+        !std::isfinite(vi) || !std::isfinite(t1) || !std::isfinite(t2) || !std::isfinite(rti) || !std::isfinite(t0i) ||
+        !std::isfinite(r1) || !std::isfinite(r2)) {
+      out[i] = -std::numeric_limits<double>::infinity(); continue;
     }
 
     const double tt = std::max(0.0, rti - t0i);
@@ -602,7 +594,7 @@ inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const Nu
     const double fpt_small = v_scale * small_t_fpt_hsdm_scalar(s, 1e-8 / (ai * ai));
     const double w = std::min(std::max((s - s0) / (s1 - s0), 0.0), 1.0);
     double fpt = (1.0 - w) * fpt_small + w * fpt_series;
-    if (!R_finite(fpt) || fpt < 0.0) fpt = 0.0;
+    if (!std::isfinite(fpt) || fpt < 0.0) fpt = 0.0;
     const double log_fpt = std::log(std::max(fpt, DBL_MIN));
 
     const double st1 = std::sin(t1);
@@ -616,7 +608,7 @@ inline void c_dPHSDM(const NumericVector& rts, const NumericVector& Rs, const Nu
     const double A = ct1 * cr1 + st1 * ct2 * sr1 * cr2;
     const double B = st1 * st2 * sr1 * sr2;
 
-    double log_raw = R_NegInf;
+    double log_raw = -std::numeric_limits<double>::infinity();
     if (svi <= 0.0) {
       const double k = (ai * vi) / sig2;
       const double log_base = log_fpt - 0.5 * (v2 * tt) / sig2;

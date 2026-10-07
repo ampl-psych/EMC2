@@ -6,15 +6,17 @@
 #' @param design An EMC2 design.
 #' @param prior Gaussian/Huang--Wand prior returned by `prior()`.
 #' @param group_design Optional population regressions from `group_design()`.
-#' @param blocks Optional named list partitioning participant coefficient names.
+#' @param covariance_blocks Optional named list specifying independent population covariance blocks.
 #' @param chains Number of MCMC chains.
 #' @param compress Compress duplicate likelihood rows.
-#' @param rt_resolution Optional RT bin width; NULL keeps recorded precision.
+#' @param rt_resolution RT bin width in seconds, applied before duplicate
+#'   compression even when `compress = FALSE`. The default `1/60` rounds RTs
+#'   down and approximates the likelihood; `NULL` keeps recorded precision.
 #' @param min_ll Per-observation numerical log-likelihood floor.
 #' @export
 make_emc <- function(data, design, prior = NULL, group_design = NULL,
-                     blocks = NULL, chains = 4L, compress = TRUE,
-                     rt_resolution = NULL, min_ll = log(1e-10)) {
+                     covariance_blocks = NULL, chains = 4L, compress = TRUE,
+                     rt_resolution = 1/60, min_ll = log(1e-10)) {
   if (!inherits(design, "emc.design") || !is.data.frame(data))
     stop("Supply one emc.design and its trial data frame.")
   model <- design$model()
@@ -59,7 +61,7 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
   target_id <- digest::digest(list(identity_data, designs, design$constants,
     model[c("c_name", "spec", "bound", "transform", "pre_transform")], min_ll), algo = "sha256")
   byom <- BYOM::coefficient_model(designs, reporting[, metadata, drop = FALSE],
-    group = "subjects", mean_designs = group_design, prior = prior, blocks = blocks,
+    group = "subjects", mean_designs = group_design, prior = prior, covariance_blocks = covariance_blocks,
     constants = design$constants, links = links, offset = offset, multiplier = multiplier,
     target_id = target_id,
     observation_count = vapply(prepared, .compact_trial_count, integer(1)))

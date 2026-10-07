@@ -44,11 +44,12 @@ Imports:
     parallel,
     stats,
     Rcpp,
+    RcppParallel,
     utils,
     WienR (>= 0.3-17),
     AccumulatR
 LinkingTo: 
-    Rcpp, RcppArmadillo, RcppEigen, BH, BYOM, AccumulatR
+    Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, BYOM, AccumulatR
 Depends: 
     R (>= 3.5.0)
 LazyData: true

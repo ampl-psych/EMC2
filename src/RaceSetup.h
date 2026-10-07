@@ -9,7 +9,7 @@
 using namespace Rcpp;
 
 // Combined pdf+cdf fill — hot path, takes pre-allocated scratch
-using race_combined_fn = void(*)(const NumericVector&,
+using race_combined_fn = void(*)(const std::vector<double>&,
                               const ParamTable&,
                               const RaceSpec&,
                               const std::vector<int>& idx_win,
@@ -26,7 +26,7 @@ struct RaceModelSetup {
 
 // make_race_setup
 
-inline RaceModelSetup make_race_setup(const String& type, const ParamTable& pt)
+inline RaceModelSetup make_race_setup(const std::string& type, const ParamTable& pt)
 {
   RaceModelSetup s;
 

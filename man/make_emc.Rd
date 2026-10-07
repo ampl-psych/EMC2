@@ -9,10 +9,10 @@ make_emc(
   design,
   prior = NULL,
   group_design = NULL,
-  blocks = NULL,
+  covariance_blocks = NULL,
   chains = 4L,
   compress = TRUE,
-  rt_resolution = NULL,
+  rt_resolution = 1/60,
   min_ll = log(1e-10)
 )
 }
@@ -25,13 +25,15 @@ make_emc(
 
 \item{group_design}{Optional population regressions from \code{group_design()}.}
 
-\item{blocks}{Optional named list partitioning participant coefficient names.}
+\item{covariance_blocks}{Optional named list specifying independent population covariance blocks.}
 
 \item{chains}{Number of MCMC chains.}
 
 \item{compress}{Compress duplicate likelihood rows.}
 
-\item{rt_resolution}{Optional RT bin width; NULL keeps recorded precision.}
+\item{rt_resolution}{RT bin width in seconds, applied before duplicate
+compression even when \code{compress = FALSE}. The default \code{1/60} rounds RTs
+down and approximates the likelihood; \code{NULL} keeps recorded precision.}
 
 \item{min_ll}{Per-observation numerical log-likelihood floor.}
 }

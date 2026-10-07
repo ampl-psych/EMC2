@@ -30,7 +30,7 @@ for arg in "$@"; do
 configure options for EMC2:
 
   --with-pnorm-mode=N     Select pnorm implementation (default: 1):
-                            0  R::pnorm        exact, not thread-safe and slow
+                            0  Boost normal CDF        exact, not thread-safe and slow
                             1  Hart (1968)     near-double precision (~1.2e-15),
                                                thread-safe  [default]
                             2  A&S 7.1.26      single-precision quality (~1.5e-7),

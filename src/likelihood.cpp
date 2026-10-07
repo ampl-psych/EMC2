@@ -1,6 +1,9 @@
 #include <Rcpp.h>
 #include <algorithm>
 #include <unordered_map>
+#include <memory>
+#include <limits>
+#include "pnorm_utils.h"
 
 #include "ParamTable.h"
 #include "math_utils.h"
@@ -62,15 +65,15 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
   std::vector<BoundSpec> active_bounds;
   for (const auto& bound : bounds) {
     const int offset = runtime.nrow() * bound.col_idx;
-    int row = 0;
-    while (row < runtime.nrow()) {
-      if (!used[offset + row]) { ++row; continue; }
-      BoundSpec active = bound;
-      active.begin = row;
-      while (row < runtime.nrow() && used[offset + row]) ++row;
-      active.end = row;
-      active_bounds.push_back(active);
-    }
+    BoundSpec active = bound;
+    for (auto& group : active.groups)
+      group.erase(std::remove_if(group.begin(), group.end(), [&](int row) {
+        return !used[offset + row];
+      }), group.end());
+    active.groups.erase(std::remove_if(active.groups.begin(), active.groups.end(),
+      [](const auto& group) { return group.empty(); }), active.groups.end());
+    if (!active.groups.empty())
+      active_bounds.push_back(std::move(active));
   }
   return {std::move(bindings), std::move(active_bounds)};
 }
@@ -78,7 +81,7 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
 void fill_accumulatr_runtime_parameters(
     const ParamTable& parameter_table,
     const AccumulatRBridgePlan& plan,
-    Rcpp::NumericMatrix& runtime) {
+    ParameterMatrix& runtime) {
   for (const auto& binding : plan.bindings) {
     std::copy_n(
       parameter_table.base.begin() + binding.source,
@@ -90,7 +93,7 @@ void fill_accumulatr_runtime_parameters(
 void prepare_accumulatr_trial_ok(
     const std::vector<int>& row_ok,
     const int rows_per_trial,
-    Rcpp::LogicalVector& trial_ok) {
+    std::vector<int>& trial_ok) {
   std::fill(trial_ok.begin(), trial_ok.end(), true);
   for (int trial = 0; trial < trial_ok.size(); ++trial) {
     const int begin = trial * rows_per_trial;
@@ -105,33 +108,33 @@ void prepare_accumulatr_trial_ok(
 }
 
 
-static double sum_expanded(const NumericVector& values, const IntegerVector& expand,
-                           double min_ll) {
+static double sum_trials(const std::vector<double>& values, const std::vector<int>& counts,
+                         double min_ll) {
   double result = 0;
-  for (int index : expand) {
-    const double value = values[index - 1];
-    result += std::isfinite(value) && value >= min_ll ? value : min_ll;
+  for (int trial = 0; trial < values.size(); ++trial) {
+    const double value = values[trial];
+    result += counts[trial] * (std::isfinite(value) && value >= min_ll ? value : min_ll);
   }
   return result;
 }
 
 double c_log_likelihood_race(ParamTable& pt,
                              const RaceModelSetup& setup,
-                             const NumericVector& rts,
+                             const std::vector<double>& rts,
                              const std::vector<int>& is_ok,
                              const std::vector<int>& idx_win,
                              const std::vector<int>& idx_los,
-                             const IntegerVector& expand,
+                             const std::vector<int>& counts,
                              double min_ll,
                              int n_acc,
-                             NumericVector& ll_row,
-                             NumericVector& ll_trial,
+                             std::vector<double>& ll_row,
+                             std::vector<double>& ll_trial,
                              RaceScratch& scratch)
 {
   const int n_winners = (int)idx_win.size();
 
-  double* ll_row_ptr = ll_row.begin();
-  double* ll_ptr  = ll_trial.begin();
+  double* ll_row_ptr = ll_row.data();
+  double* ll_ptr  = ll_trial.data();
   const int* ok_ptr = is_ok.data();
 
   // 1) Fill log(pdf) for winners and log(1-cdf) for losers into ll_row.
@@ -177,24 +180,22 @@ double c_log_likelihood_race(ParamTable& pt,
     }
   }
 
-  // 3) Expand and sum
-  const int  m       = expand.size();
-  const int* exp_ptr = expand.begin();
+  // 3) Weight each unique trial by its observed multiplicity.
   double sum_ll = 0.0;
 
 #pragma omp simd reduction(+:sum_ll)
-  for (int i = 0; i < m; ++i) {
-    sum_ll += clamp(ll_ptr[exp_ptr[i] - 1]);
+  for (int trial = 0; trial < n_winners; ++trial) {
+    sum_ll += counts[trial] * clamp(ll_ptr[trial]);
   }
   return sum_ll;
 }
 
 static NativeEvaluator prepare_native_race(const std::string& type, const DataFrame& data,
-                                        const ParamTable& parameters, double min_ll) {
-  NumericVector lR = data["lR"], rts = data["rt"];
-  IntegerVector expand = data.attr("expand");
+                                        const ParamTable& parameters, double min_ll,
+                                        int n_acc, std::vector<int> counts) {
+  NumericVector lR = data["lR"];
+  auto rts = std::make_shared<const std::vector<double>>(as<std::vector<double>>(data["rt"]));
   LogicalVector winner = data["winner"];
-  const int n_acc = unique(lR).length();
   std::vector<int> idx_win, idx_los;
   idx_win.reserve(data.nrows());
   idx_los.reserve(data.nrows());
@@ -207,37 +208,38 @@ static NativeEvaluator prepare_native_race(const std::string& type, const DataFr
     else if (!has_race || lR[row] <= std::atoi(levels[nacc[row] - 1]))
       idx_los.push_back(row);
   }
-  NumericVector ll_row(data.nrows()), ll_trial(idx_win.size());
+  std::vector<double> ll_row(data.nrows()), ll_trial(idx_win.size());
   RaceScratch scratch;
   scratch.reserve(std::max(idx_win.size(), idx_los.size()));
   RaceModelSetup setup = make_race_setup(type, parameters);
-  return [rts, expand, n_acc, min_ll, setup, idx_win = std::move(idx_win),
+  return [rts, counts = std::move(counts), n_acc, min_ll, setup, idx_win = std::move(idx_win),
           idx_los = std::move(idx_los), ll_row, ll_trial,
-          scratch = std::move(scratch)](ParamTable& table, std::vector<int>& ok) mutable {
-    trial_bounds(ok, n_acc);
+          scratch = std::move(scratch)](ParamTable& table, std::vector<int>& ok, bool all_valid) mutable {
+    if (!all_valid) trial_bounds(ok, n_acc);
     std::fill(ll_row.begin(), ll_row.end(), 1.0);
-    return c_log_likelihood_race(table, setup, rts, ok, idx_win, idx_los,
-                                 expand, min_ll, n_acc, ll_row, ll_trial, scratch);
+    return c_log_likelihood_race(table, setup, *rts, ok, idx_win, idx_los,
+                                 counts, min_ll, n_acc, ll_row, ll_trial, scratch);
   };
 }
 
 
 static double ordered_cdf(double x, double location, double scale, bool probit) {
-  if (x == R_NegInf) return 0.0;
-  if (x == R_PosInf) return 1.0;
-  return probit ? R::pnorm(x, location, scale, true, false)
-                : R::plogis(x, location, scale, true, false);
+  if (x == (-std::numeric_limits<double>::infinity())) return 0.0;
+  if (x == std::numeric_limits<double>::infinity()) return 1.0;
+  const double z = (x - location) / scale;
+  return probit ? 0.5 * std::erfc(-z / std::sqrt(2.0)) : 1.0 / (1.0 + std::exp(-z));
 }
 
 NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
                                          const ParamTable& parameters, double min_ll) {
   const int rows = data.nrows(), columns = parameters.base.ncol();
   if (type == "MRI" || type == "MRI_AR1") {
-    NumericVector y = extract_y(data), y_hat(rows), ll(rows);
-    auto likelihood = type == "MRI_AR1" ? c_log_likelihood_MRI_white : c_log_likelihood_MRI;
-    return [y, y_hat, ll, rows, columns, min_ll, likelihood]
-      (ParamTable& table, std::vector<int>& valid) mutable {
-      return likelihood(table.base, y, valid, rows, columns, min_ll, y_hat, ll);
+    std::vector<double> y = as<std::vector<double>>(extract_y(data)), y_hat(rows), ll(rows);
+    const bool ar1 = type == "MRI_AR1";
+    return [y, y_hat, ll, rows, columns, min_ll, ar1]
+      (ParamTable& table, std::vector<int>& valid, bool) mutable {
+      return ar1 ? c_log_likelihood_MRI_white(table.base, y, valid, rows, columns, min_ll, y_hat, ll)
+                 : c_log_likelihood_MRI(table.base, y, valid, rows, columns, min_ll, y_hat, ll);
     };
   }
 
@@ -254,51 +256,54 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
       stop("Response rows must form complete trial blocks");
   }
   const int trials = rows / responses;
-  for (int index : expand) if (index < 1 || index > trials)
-    stop("Trial expansion index is out of range");
-  if (race) return prepare_native_race(type, data, parameters, min_ll);
+  std::vector<int> counts(trials, 0);
+  for (int index : expand) {
+    if (index < 1 || index > trials) stop("Trial expansion index is out of range");
+    ++counts[index - 1];
+  }
+  if (race) return prepare_native_race(type, data, parameters, min_ll, responses, std::move(counts));
 
-  NumericVector ll(trials);
+  std::vector<double> ll(trials);
   if (type == "DDM") {
-    NumericVector rt = data["rt"];
-    IntegerVector response = data["R"];
-    return [rt, response, ll, expand, min_ll](ParamTable& table, std::vector<int>& valid) mutable {
+    std::vector<double> rt = as<std::vector<double>>(data["rt"]);
+    std::vector<int> response = as<std::vector<int>>(data["R"]);
+    return [rt, response, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
       d_DDM_Wien(rt, response, table.base, valid, ll);
-      return sum_expanded(ll, expand, min_ll);
+      return sum_trials(ll, counts, min_ll);
     };
   }
 
   if (type == "CDM" || type == "PSDM" || type == "PHSDM") {
-    NumericVector rt = data["rt"], response = data["R"];
-    using Density = std::function<void(const NumericMatrix&, const std::vector<int>&, NumericVector&)>;
+    std::vector<double> rt = as<std::vector<double>>(data["rt"]), response = as<std::vector<double>>(data["R"]);
+    using Density = std::function<void(const ParameterMatrix&, const std::vector<int>&, std::vector<double>&)>;
     Density density;
     if (type == "PHSDM") {
-      NumericVector response2 = data["R2"];
-      density = [rt, response, response2](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
+      std::vector<double> response2 = as<std::vector<double>>(data["R2"]);
+      density = [rt, response, response2](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dPHSDM(rt, response, response2, pars, valid, out);
       };
     } else if (type == "PSDM") {
-      density = [rt, response](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dPSDM(rt, response, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && data.containsElementNamed("R3") && columns >= 8) {
-      NumericVector response2 = data["R2"], response3 = data["R3"];
-      density = [rt, response, response2, response3](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
+      std::vector<double> response2 = as<std::vector<double>>(data["R2"]), response3 = as<std::vector<double>>(data["R3"]);
+      density = [rt, response, response2, response3](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dHSDM(rt, response, response2, response3, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && columns >= 7) {
-      NumericVector response2 = data["R2"];
-      density = [rt, response, response2](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
+      std::vector<double> response2 = as<std::vector<double>>(data["R2"]);
+      density = [rt, response, response2](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dSDM(rt, response, response2, pars, valid, out);
       };
     } else {
-      density = [rt, response](const NumericMatrix& pars, const std::vector<int>& valid, NumericVector& out) {
+      density = [rt, response](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dCDM(rt, response, pars, valid, out);
       };
     }
-    return [density, ll, expand, min_ll](ParamTable& table, std::vector<int>& valid) mutable {
+    return [density, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
       density(table.base, valid, ll);
-      return sum_expanded(ll, expand, min_ll);
+      return sum_trials(ll, counts, min_ll);
     };
   }
 
@@ -308,15 +313,15 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     const int cut_column = parameters.base_index_for("cut");
     const bool probit = type == "ORDERED_PROBIT";
     LogicalVector winner = data["winner"];
-    IntegerVector levels = data["lR"];
+    std::vector<int> levels = as<std::vector<int>>(data["lR"]);
     std::vector<int> selected;
     for (int row = 0; row < rows; ++row) if (winner[row]) selected.push_back(row);
-    NumericVector cut(rows);
+    std::vector<double> cut(rows);
     return [location_column, scale_column, cut_column, probit, levels, selected,
-            rows, responses, trials, cut, ll, expand, min_ll]
-      (ParamTable& table, std::vector<int>& valid) mutable {
-      trial_bounds(valid, responses);
-      NumericMatrix& pars = table.base;
+            rows, responses, trials, cut, ll, counts = std::move(counts), min_ll]
+      (ParamTable& table, std::vector<int>& valid, bool all_valid) mutable {
+      if (!all_valid) trial_bounds(valid, responses);
+      ParameterMatrix& pars = table.base;
       std::copy_n(pars.begin() + rows * cut_column, rows, cut.begin());
       for (int trial = 0; trial < trials; ++trial) {
         const int base = trial * responses;
@@ -333,18 +338,18 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
         if (!valid[row]) { ll[trial] = min_ll; continue; }
         const int level = levels[row];
         const double location = pars(row, location_column), scale = pars(row, scale_column);
-        const double upper = level == responses ? R_PosInf : cut[row];
-        const double lower = level == 1 ? R_NegInf : cut[row - 1];
+        const double upper = level == responses ? std::numeric_limits<double>::infinity() : cut[row];
+        const double lower = level == 1 ? (-std::numeric_limits<double>::infinity()) : cut[row - 1];
         const double probability = ordered_cdf(upper, location, scale, probit) -
           ordered_cdf(lower, location, scale, probit);
         double value = min_ll;
-        if (R_FINITE(probability) && probability > 0) {
+        if (std::isfinite(probability) && probability > 0) {
           value = std::log(probability);
-          if (!R_FINITE(value) || value < min_ll) value = min_ll;
+          if (!std::isfinite(value) || value < min_ll) value = min_ll;
         }
         ll[trial] = value;
       }
-      return sum_expanded(ll, expand, min_ll);
+      return sum_trials(ll, counts, min_ll);
     };
   }
 
@@ -355,10 +360,10 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     for (int trial = 0; trial < trials; ++trial)
       for (int r = 0; r < responses; ++r)
         if (winner[trial * responses + r]) selected[trial] = r;
-    return [utility_column, selected, responses, trials, ll, expand, min_ll]
-      (ParamTable& table, std::vector<int>& valid) mutable {
-      trial_bounds(valid, responses);
-      NumericMatrix& pars = table.base;
+    return [utility_column, selected, responses, trials, ll, counts = std::move(counts), min_ll]
+      (ParamTable& table, std::vector<int>& valid, bool all_valid) mutable {
+      if (!all_valid) trial_bounds(valid, responses);
+      ParameterMatrix& pars = table.base;
       for (int trial = 0; trial < trials; ++trial) {
         const int base = trial * responses;
         if (!valid[base]) { ll[trial] = min_ll; continue; }
@@ -367,20 +372,20 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
           const double value = pars(base + r, utility_column);
           if (value > max_utility) max_utility = value;
         }
-        double denom = 0.0, chosen = NA_REAL;
+        double denom = 0.0, chosen = std::numeric_limits<double>::quiet_NaN();
         for (int r = 0; r < responses; ++r) {
           const double value = std::exp(pars(base + r, utility_column) - max_utility);
           denom += value;
           if (r == selected[trial]) chosen = value;
         }
         double value = min_ll;
-        if (R_FINITE(denom) && denom > 0 && R_FINITE(chosen) && chosen > 0) {
+        if (std::isfinite(denom) && denom > 0 && std::isfinite(chosen) && chosen > 0) {
           value = std::log(chosen / denom);
-          if (!R_FINITE(value) || value < min_ll) value = min_ll;
+          if (!std::isfinite(value) || value < min_ll) value = min_ll;
         }
         ll[trial] = value;
       }
-      return sum_expanded(ll, expand, min_ll);
+      return sum_trials(ll, counts, min_ll);
     };
   }
   stop("Unsupported native BYOM likelihood '%s'", type.c_str());

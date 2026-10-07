@@ -10,7 +10,7 @@ using namespace Rcpp;
 
 // Hot path: gather → compute → scatter
 // Uses scratch.v for m, scratch.s for s — B, A, sv left unused.
-void dlnr_plnr_fast(const NumericVector& rts,
+void dlnr_plnr_fast(const std::vector<double>& rts,
                     const ParamTable& pt,
                     const RaceSpec& spec,
                     const std::vector<int>& idx_win,
@@ -18,7 +18,7 @@ void dlnr_plnr_fast(const NumericVector& rts,
                     double* __restrict__ ll_row,
                     RaceScratch& scratch)
 {
-  const double* __restrict__ rt = rts.begin();
+  const double* __restrict__ rt = rts.data();
   const double* __restrict__ m  = &pt.base(0, spec.col_m);
   const double* __restrict__ s  = &pt.base(0, spec.col_s);
   const double* __restrict__ t0 = &pt.base(0, spec.col_t0);
