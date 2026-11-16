@@ -546,6 +546,23 @@ inline void c_log_likelihood_multinomial_probit(const ParamTable& pt,
   }
 }
 
+// Shared by the native likelihood and the R likelihood/simulator.
+// [[Rcpp::export]]
+std::vector<int> mri_run_starts(DataFrame data) {
+  CharacterVector runs = data.containsElementNamed("run") ?
+    as<CharacterVector>(data["run"]) : CharacterVector();
+  CharacterVector subjects = data.containsElementNamed("subjects") ?
+    as<CharacterVector>(data["subjects"]) : CharacterVector();
+  std::vector<int> starts;
+  for (int i = 0; i < data.nrows(); ++i) {
+    if (i == 0 || (runs.size() && runs[i] != runs[i - 1]) ||
+        (subjects.size() && subjects[i] != subjects[i - 1]))
+      starts.push_back(i);
+  }
+  starts.push_back(data.nrows());
+  return starts;
+}
+
 void c_log_likelihood_MRI_white(const ParamTable& pt,
                                 const MRISpec& spec,
                                 const std::vector<const double*>& mean_cols,
@@ -580,24 +597,25 @@ void c_log_likelihood_MRI_ar1(const ParamTable& pt,
 
   const int nm = spec.n_mean_cols;
 
-  // t = 0: stationary
-  double s_prev = 0.0;
-  for (int j = 0; j < nm; j++) s_prev += mean_cols[j][0];
-  if (is_ok[0]) ll_buf[0] = DNORM(y[0], s_prev, sigma[0]);
+  for (std::size_t run = 0; run + 1 < spec.run_starts.size(); ++run) {
+    const int first = spec.run_starts[run], end = spec.run_starts[run + 1];
+    double s_prev = 0.0;
+    for (int j = 0; j < nm; j++) s_prev += mean_cols[j][first];
+    if (is_ok[first]) ll_buf[first] = DNORM(y[first], s_prev, sigma[first]);
 
-  // t >= 1: AR(1) conditional
-  for (int i = 1; i < n; i++) {
-    double s_curr = 0.0;
-    for (int j = 0; j < nm; j++) s_curr += mean_cols[j][i];
+    for (int i = first + 1; i < end; i++) {
+      double s_curr = 0.0;
+      for (int j = 0; j < nm; j++) s_curr += mean_cols[j][i];
 
-    if (is_ok[i]) {
-      const double rho_i = rho[i];
-      const double cond_sd = sigma[i] * std::sqrt(1.0 - rho_i * rho_i);
-      const double cond_mean = s_curr + rho_i * (y[i - 1] - s_prev);
-      ll_buf[i] = DNORM(y[i], cond_mean, cond_sd);
+      if (is_ok[i]) {
+        const double rho_i = rho[i];
+        const double cond_sd = sigma[i] * std::sqrt(1.0 - rho_i * rho_i);
+        const double cond_mean = s_curr + rho_i * (y[i - 1] - s_prev);
+        ll_buf[i] = DNORM(y[i], cond_mean, cond_sd);
+      }
+      // The next conditional still needs this mean when this row is invalid.
+      s_prev = s_curr;
     }
-    // The next conditional still needs this row's mean when this row is invalid.
-    s_prev = s_curr;
   }
   vec_log(ll_buf, n);
 }
@@ -729,6 +747,7 @@ struct LikelihoodContext::Impl {
       y = y_rcpp.begin();
       // Resolve column indices once — no allocation inside particle loop
       mri = make_mri_spec(ctx.param_table, ctx.keep_names, model == MRI_AR1);
+      if (model == MRI_AR1) mri.run_starts = mri_run_starts(data);
     } else {
       // All choice models — shared read-only data
       expand = data.attr("expand");

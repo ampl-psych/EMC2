@@ -113,6 +113,10 @@ do_transform <- function(pars, transform) {
     .Call(`_EMC2_do_transform`, pars, transform)
 }
 
+mri_run_starts <- function(data) {
+    .Call(`_EMC2_mri_run_starts`, data)
+}
+
 calc_ll <- function(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend = NULL, return_trialwise = FALSE, custom = NULL, pointwise = TRUE) {
     .Call(`_EMC2_calc_ll`, particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, return_trialwise, custom, pointwise)
 }

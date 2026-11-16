@@ -460,6 +460,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// mri_run_starts
+std::vector<int> mri_run_starts(DataFrame data);
+RcppExport SEXP _EMC2_mri_run_starts(SEXP dataSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
+    rcpp_result_gen = Rcpp::wrap(mri_run_starts(data));
+    return rcpp_result_gen;
+END_RCPP
+}
 // calc_ll
 NumericMatrix calc_ll(NumericMatrix particle_matrix, DataFrame data, NumericVector constants, List designs, String type, List bounds, List transforms, List pretransforms, CharacterVector p_types, double min_ll, Rcpp::Nullable<Rcpp::List> trend, bool return_trialwise, SEXP custom, bool pointwise);
 RcppExport SEXP _EMC2_calc_ll(SEXP particle_matrixSEXP, SEXP dataSEXP, SEXP constantsSEXP, SEXP designsSEXP, SEXP typeSEXP, SEXP boundsSEXP, SEXP transformsSEXP, SEXP pretransformsSEXP, SEXP p_typesSEXP, SEXP min_llSEXP, SEXP trendSEXP, SEXP return_trialwiseSEXP, SEXP customSEXP, SEXP pointwiseSEXP) {
@@ -789,6 +800,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_construct_design_matrix", (DL_FUNC) &_EMC2_construct_design_matrix, 13},
     {"_EMC2_custom_likelihood_valid", (DL_FUNC) &_EMC2_custom_likelihood_valid, 1},
     {"_EMC2_do_transform", (DL_FUNC) &_EMC2_do_transform, 2},
+    {"_EMC2_mri_run_starts", (DL_FUNC) &_EMC2_mri_run_starts, 1},
     {"_EMC2_calc_ll", (DL_FUNC) &_EMC2_calc_ll, 14},
     {"_EMC2_calc_ll_multithreaded", (DL_FUNC) &_EMC2_calc_ll_multithreaded, 13},
     {"_EMC2_get_pars_c_wrapper", (DL_FUNC) &_EMC2_get_pars_c_wrapper, 11},
