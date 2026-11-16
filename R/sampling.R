@@ -247,10 +247,17 @@ check_prop_performance <- function(prop_performance, stage, history_proposals = 
 
 calc_ll_manager <- function(proposals, dadm, model, component = NULL, r_cores = 1, return_trialwise=FALSE){
   if(!is.data.frame(dadm)){
-    lls <- log_likelihood_joint(proposals, dadm, model, component)
+    lls <- log_likelihood_joint(proposals, dadm, model, component, return_trialwise)
   } else{
     model <- model()
-    if(is.null(model$c_name)){ # use the R implementation
+    if (identical(model$type, "CUSTOM")) {
+      if (return_trialwise) require_model_capability(model, "pointwise", "Pointwise likelihood")
+      pnames <- names(model$p_types)
+      if (!identical(colnames(proposals), pnames)) proposals <- proposals[, pnames, drop = FALSE]
+      lls <- calc_ll(proposals, dadm, numeric(), list(), "CUSTOM", list(), list(), list(),
+                     names(model$p_types), log(1e-10), return_trialwise = return_trialwise,
+                     custom = model$likelihood_pointer, pointwise = model$pointwise)
+    } else if(is.null(model$c_name)){ # use the R implementation
       lls <- apply(proposals,1, calc_ll_R, model, dadm = dadm)
     } else {
       p_types <- names(model$p_types)

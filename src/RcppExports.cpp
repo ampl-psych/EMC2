@@ -437,6 +437,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// custom_likelihood_valid
+bool custom_likelihood_valid(SEXP pointer);
+RcppExport SEXP _EMC2_custom_likelihood_valid(SEXP pointerSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type pointer(pointerSEXP);
+    rcpp_result_gen = Rcpp::wrap(custom_likelihood_valid(pointer));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_transform
 Rcpp::NumericMatrix do_transform(Rcpp::NumericMatrix pars, Rcpp::List transform);
 RcppExport SEXP _EMC2_do_transform(SEXP parsSEXP, SEXP transformSEXP) {
@@ -450,8 +461,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // calc_ll
-NumericMatrix calc_ll(NumericMatrix particle_matrix, DataFrame data, NumericVector constants, List designs, String type, List bounds, List transforms, List pretransforms, CharacterVector p_types, double min_ll, Rcpp::Nullable<Rcpp::List> trend, bool return_trialwise);
-RcppExport SEXP _EMC2_calc_ll(SEXP particle_matrixSEXP, SEXP dataSEXP, SEXP constantsSEXP, SEXP designsSEXP, SEXP typeSEXP, SEXP boundsSEXP, SEXP transformsSEXP, SEXP pretransformsSEXP, SEXP p_typesSEXP, SEXP min_llSEXP, SEXP trendSEXP, SEXP return_trialwiseSEXP) {
+NumericMatrix calc_ll(NumericMatrix particle_matrix, DataFrame data, NumericVector constants, List designs, String type, List bounds, List transforms, List pretransforms, CharacterVector p_types, double min_ll, Rcpp::Nullable<Rcpp::List> trend, bool return_trialwise, SEXP custom, bool pointwise);
+RcppExport SEXP _EMC2_calc_ll(SEXP particle_matrixSEXP, SEXP dataSEXP, SEXP constantsSEXP, SEXP designsSEXP, SEXP typeSEXP, SEXP boundsSEXP, SEXP transformsSEXP, SEXP pretransformsSEXP, SEXP p_typesSEXP, SEXP min_llSEXP, SEXP trendSEXP, SEXP return_trialwiseSEXP, SEXP customSEXP, SEXP pointwiseSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -467,7 +478,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type min_ll(min_llSEXP);
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type trend(trendSEXP);
     Rcpp::traits::input_parameter< bool >::type return_trialwise(return_trialwiseSEXP);
-    rcpp_result_gen = Rcpp::wrap(calc_ll(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, return_trialwise));
+    Rcpp::traits::input_parameter< SEXP >::type custom(customSEXP);
+    Rcpp::traits::input_parameter< bool >::type pointwise(pointwiseSEXP);
+    rcpp_result_gen = Rcpp::wrap(calc_ll(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, return_trialwise, custom, pointwise));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -774,8 +787,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_compute_time_derivative", (DL_FUNC) &_EMC2_compute_time_derivative, 10},
     {"_EMC2_build_hrf_kernel", (DL_FUNC) &_EMC2_build_hrf_kernel, 10},
     {"_EMC2_construct_design_matrix", (DL_FUNC) &_EMC2_construct_design_matrix, 13},
+    {"_EMC2_custom_likelihood_valid", (DL_FUNC) &_EMC2_custom_likelihood_valid, 1},
     {"_EMC2_do_transform", (DL_FUNC) &_EMC2_do_transform, 2},
-    {"_EMC2_calc_ll", (DL_FUNC) &_EMC2_calc_ll, 12},
+    {"_EMC2_calc_ll", (DL_FUNC) &_EMC2_calc_ll, 14},
     {"_EMC2_calc_ll_multithreaded", (DL_FUNC) &_EMC2_calc_ll_multithreaded, 13},
     {"_EMC2_get_pars_c_wrapper", (DL_FUNC) &_EMC2_get_pars_c_wrapper, 11},
     {"_EMC2_omp_diagnostics", (DL_FUNC) &_EMC2_omp_diagnostics, 1},
@@ -798,7 +812,9 @@ static const R_CallMethodDef CallEntries[] = {
     {NULL, NULL, 0}
 };
 
+void register_wald(DllInfo* dll);
 RcppExport void R_init_EMC2(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
+    register_wald(dll);
 }

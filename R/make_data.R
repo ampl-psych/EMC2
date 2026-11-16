@@ -327,9 +327,6 @@ make_missing <- function(data, LT = NULL, UT = NULL, LC = NULL, UC = NULL,
 make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
                       functions = NULL, TC=NULL, ...)
 {
-  # This handles censoring and truncation where TC is not specified -- first check data, then design as a fallback (need to agree on the accepted order)
-  TC <- check_missing(TC,design=design,data=data)
-
   # #' @param Fcovariates either a data frame of covariate values with the same
   # #' number of rows as the data or a list of functions specifying covariates for
   # #' each trial. Must have names specified in the design Fcovariates argument.
@@ -346,6 +343,14 @@ make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
     parameters <- do.call(rbind, credint(parameters, probs = 0.5, selection = "alpha", by_subject = TRUE))
   }
 
+  if (is_custom_model(design$model)) {
+    if (!is.null(TC) || expand != 1 || !is.null(functions))
+      stop("Custom simulation uses the supplied data template; TC, expand and functions are not supported")
+    return(simulate_custom_model(parameters, design, data, n_trials))
+  }
+
+  TC <- check_missing(TC,design=design,data=data)
+
   # Make sure parameters are in the right format, either matrix or vector
   sampled_p_names <- names(sampled_pars(design))
   if(is.null(dim(parameters))){
@@ -361,14 +366,6 @@ make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
     }
     if(is.null(colnames(parameters))) colnames(parameters) <- sampled_p_names
     rownames(parameters) <- design$Ffactors$subjects
-  }
-
-  if(!is.null(attr(design, "custom_ll"))){
-    data <- list()
-    for(i in 1:nrow(parameters)){
-      data[[i]] <- design$model()$rfun(parameters[i,], n_trials = n_trials, subject = i)
-    }
-    return(do.call(rbind, data))
   }
 
   model <- design$model

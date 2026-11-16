@@ -15,7 +15,8 @@ public:
                     Rcpp::List designs, Rcpp::String type, Rcpp::List bounds,
                     Rcpp::List transforms, Rcpp::List pretransforms,
                     double min_ll, Rcpp::Nullable<Rcpp::List> trend = R_NilValue,
-                    int n_threads = 1);
+                    int n_threads = 1, SEXP custom = R_NilValue,
+                    bool pointwise = true);
   ~LikelihoodContext();
   LikelihoodContext(LikelihoodContext&&) noexcept;
   LikelihoodContext& operator=(LikelihoodContext&&) noexcept;
@@ -31,6 +32,7 @@ public:
                 bool trialwise = false);
   int trial_count() const;
   bool thread_safe() const;
+  bool has_pointwise() const;
 
 private:
   struct Impl;

@@ -571,7 +571,7 @@ get_alphas <- function(mu, var, sub_names = NULL, N = ncol(mu),
     alpha <- array(NA_real_, dim = c(p, n_subs, n_iter))
     has_var_time <- length(dim(var)) == 3
     for (i in 1:n_iter) {
-      sigma_i <- if (has_var_time) var[, , i] else var
+      sigma_i <- if (has_var_time) matrix(var[, , i], p, p) else var
       alpha[, , i] <- t(mvtnorm::rmvnorm(n_subs, mean = mu[, i], sigma = sigma_i))
     }
     dimnames(alpha) <- list(rownames(mu), sub_names, NULL)

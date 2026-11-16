@@ -566,7 +566,8 @@ parameters.emc.prior <- function(x, selection = "mu", N = 1000, covariates = NUL
     selection = selection,
     type = type, covariates = covariates
   ), fix_dots(dots, get_pars)))
-  if (selection == "alpha") samples <- samples[, 1, ]
+  if (selection == "alpha") samples <- matrix(samples[, 1, ], nrow = dim(samples)[1],
+                                               dimnames = list(dimnames(samples)[[1]], NULL))
   return(as.data.frame(t(samples)))
 }
 
@@ -601,16 +602,27 @@ predict.emc.prior <- function(object, data = NULL, n_post = 50, n_cores = 1,
   if (is.data.frame(data)) data <- list(data)
   prior <- object
   design <- get_design(prior)
+  require_model_capability(lapply(design, `[[`, "model"), "simulate", "Prior prediction")
   dots <- add_defaults(list(...), selection = "alpha")
   post_out <- vector("list", length(design))
   for (k in 1:length(design)) {
     subjects <- design[[k]]$Ffactors$subjects
+    if (is_custom_model(design[[k]]$model) && !is.null(data[[k]]))
+      subjects <- design[[k]]$Ffactors$subjects <- unique(as.character(data[[k]]$subjects))
     n_subjects <- length(subjects)
     dots$merge_chains <- TRUE
     dots$by_subject <- TRUE
     samps <- do.call(parameters, c(list(object, N = n_subjects * n_post), dots))
+    if (is_custom_model(design[[k]]$model)) {
+      samps <- as.matrix(samps)
+      rownames(samps) <- NULL
+      if (length(design) > 1L) {
+        samps <- samps[, startsWith(colnames(samps), paste0(names(design)[k], "|")), drop = FALSE]
+        colnames(samps) <- sub(".*[|]", "", colnames(samps))
+      }
+    }
     simDat <- suppressWarnings(mclapply(1:n_post, function(i) {
-      do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), ], design = design[[k]], data = data[[k]], n_trials = n_trials, check_bounds = TRUE), fix_dots(dots, make_data)))
+      do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), , drop = FALSE], design = design[[k]], data = data[[k]], n_trials = n_trials, check_bounds = TRUE), fix_dots(dots, make_data)))
     }, mc.cores = n_cores))
     # These were returned as FALSE since their parameter values fell outside of model bounds
     in_bounds <- !sapply(simDat, is.logical)
@@ -620,7 +632,7 @@ predict.emc.prior <- function(object, data = NULL, n_post = 50, n_cores = 1,
     if (any(!in_bounds)) {
       good_post <- sample(1:n_post, sum(!in_bounds))
       simDat[!in_bounds] <- suppressWarnings(mclapply(good_post, function(i) {
-        do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), ], design = design[[k]], data = data[[k]], n_trials = n_trials), fix_dots(dots, make_data)))
+        do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), , drop = FALSE], design = design[[k]], data = data[[k]], n_trials = n_trials), fix_dots(dots, make_data)))
       }, mc.cores = n_cores))
       post_idx[!in_bounds] <- good_post
     }

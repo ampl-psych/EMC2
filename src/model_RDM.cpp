@@ -2,6 +2,21 @@
 
 using namespace Rcpp;
 
+namespace {
+double wald_log_density(double t, double boundary, double drift) {
+  return digt(t, boundary, drift, 0, true);
+}
+double wald_log_survival(double t, double boundary, double drift) {
+  return pigt(t, boundary, drift, 0, false, true);
+}
+}
+
+// [[Rcpp::init]]
+void register_wald(DllInfo* dll) {
+  R_RegisterCCallable("EMC2", "wald_log_density_v1", reinterpret_cast<DL_FUNC>(wald_log_density));
+  R_RegisterCCallable("EMC2", "wald_log_survival_v1", reinterpret_cast<DL_FUNC>(wald_log_survival));
+}
+
 // ---------------------------------------------------------------------------
 // R-exported scalar functions
 // ---------------------------------------------------------------------------

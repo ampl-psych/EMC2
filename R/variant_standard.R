@@ -233,7 +233,7 @@ get_prior_standard <- function(prior = NULL, n_pars = NULL, sample = TRUE, N = 1
         )
         attempt <- tryCatch(
           {
-            vars[, , i] <- riwish(prior$v + n_pars - 1, 2 * prior$v * diag(1 / a_half))
+            vars[, , i] <- riwish(prior$v + n_pars - 1, 2 * prior$v * diag(1 / a_half, n_pars))
           },
           error = function(e) e,
           warning = function(w) w

@@ -104,10 +104,11 @@ log_likelihood_multinomial <- function(pars, dadm, model, min_ll = log(1e-10)) {
 # Two options:
 # 1) component = NULL in which case we do all likelihoods in one block
 # 2) component = integer, in which case we are blocking the ll and only want that one
-log_likelihood_joint <- function(proposals, dadms, model_list, component = NULL){
+log_likelihood_joint <- function(proposals, dadms, model_list, component = NULL, return_trialwise = FALSE){
   parPreFixs <- unique(gsub("[|].*", "", colnames(proposals)))
   i <- 0
   total_ll <- 0
+  trial_ll <- list()
   for(dadm in dadms){
     i <- i + 1
     if(is.null(component) || component == i){
@@ -123,9 +124,10 @@ log_likelihood_joint <- function(proposals, dadms, model_list, component = NULL)
         columns_to_use <- sapply(strsplit(colnames(proposals), "|", fixed = TRUE), function(x) x == parPrefix)[1,]
         currentPars <- proposals[,columns_to_use, drop = F]
         colnames(currentPars) <- gsub(".*[|]", "", colnames(currentPars))
-        total_ll <- total_ll +  calc_ll_manager(currentPars, dadm, model_list[[i]])
+        ll <- calc_ll_manager(currentPars, dadm, model_list[[i]], return_trialwise = return_trialwise)
+        if (return_trialwise) trial_ll[[length(trial_ll) + 1L]] <- ll else total_ll <- total_ll + ll
       }
     }
   }
-  return(total_ll)
+  if (return_trialwise) do.call(rbind, trial_ll) else total_ll
 }

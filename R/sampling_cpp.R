@@ -31,10 +31,15 @@ native_likelihood_inputs <- function(pmwgs) {
       designs <- attr(dadm, "designs")
       if (is.numeric(designs)) attr(dadm, "designs") <- attr(dadms[[designs]], "designs")
       columns <- which(shared == i)
+      if (identical(model$type, "CUSTOM")) {
+        order <- match(names(model$p_types), sub(".*[|]", "", par_names[columns]))
+        if (anyNA(order)) stop("Sampled parameters do not match the custom model")
+        columns <- columns[order]
+      }
       constants <- attr(dadm, "constants")
       if (is.null(constants)) constants <- NA_real_
       specs[[i]] <- list(data = dadm, model = model, constants = constants,
-        designs = get_designs_expanded(dadm, model), columns = columns,
+        designs = if (identical(model$type, "CUSTOM")) list() else get_designs_expanded(dadm, model), columns = columns,
         component = i, par_names = if (joint) sub(".*[|]", "", par_names[columns]) else par_names[columns])
     }
     Filter(Negate(is.null), specs)

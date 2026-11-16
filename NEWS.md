@@ -1,5 +1,10 @@
 # EMC2 (development)
 
+## Custom models
+
+-   `custom_model()` compiles native C++ likelihoods for hierarchical and joint models, retaining parallel sampling. Data are supplied already coded as numeric columns. Simulators and pointwise likelihoods are optional, with clear errors when prediction or WAIC requires a missing capability.
+-   `EMC2/wald.hpp` exposes native point-start Wald log densities and log survivors for custom likelihoods.
+
 ## Numerical accuracy
 
 -   Improved tail accuracy and fixed truncation and censoring calculations.

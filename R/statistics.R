@@ -64,6 +64,7 @@ compare <- function(sList,stage="sample",filter=NULL,use_best_fit=TRUE,
                         print_summary=TRUE,digits=0,digits_p=3, ...) {
   type <- match.arg(type, c("conditional","joint"))
   if(is(sList, "emc")) sList <- list(sList)
+  if (WAIC) for (emc in sList) require_model_capability(emc[[1]]$model, "pointwise", "WAIC")
   .loo_warn_store$msgs <- character(0)  # clear loo warning store for this run
   getp <- function(IC) {
     IC <- -(IC - min(IC))/2
@@ -416,16 +417,18 @@ get_BayesFactor <- function(MLL1, MLL2){
 #' # Here we just take two times the same model, but normally one would compare
 #' # different models
 #' compare_subject(list(m0 = samples_LNR, m1 = samples_LNR))
+#' @param WAIC Logical. Include WAIC; requires pointwise likelihoods in every component.
 #' @export
 compare_subject <- function(sList,stage="sample",filter=0,use_best_fit=TRUE,
-  print_summary=TRUE,digits=3,return_summary=FALSE,n_cores=1,subject=NULL) {
+  print_summary=TRUE,digits=3,return_summary=FALSE,n_cores=1,subject=NULL,WAIC=TRUE) {
   .loo_warn_store$msgs <- character(0)  # clear loo warning store for this run
 
   compare_one <- function(subject,sList,stage,filter,use_best_fit)
     compare(sList,subject=subject,stage=stage,filter=filter,use_best_fit=use_best_fit,
-            BayesFactor=FALSE,print_summary=FALSE)
+            BayesFactor=FALSE,WAIC=WAIC,print_summary=FALSE)
 
   if(is(sList, "emc")) sList <- list(sList)
+  if (WAIC) for (emc in sList) require_model_capability(emc[[1]]$model, "pointwise", "WAIC")
   subjects <- names(sList[[1]][[1]]$data)
   if (!is.null(subject)) if (is.integer(subject)) subjects <- subjects[subject] else
     if (is.character(subject))
@@ -442,44 +445,25 @@ compare_subject <- function(sList,stage="sample",filter=0,use_best_fit=TRUE,
     for (i in subjects) {
       cat(".")
       out[[i]] <- compare(sList,subject=i,BayesFactor=FALSE,
-        stage=stage,filter=filter,use_best_fit=use_best_fit,print_summary=FALSE)
+        stage=stage,filter=filter,use_best_fit=use_best_fit,WAIC=WAIC,print_summary=FALSE)
      }
   }
 
-  waic_warned <- any(sapply(out, function(x) isTRUE(attr(x, "waic_warned"))))
-  wDIC <- lapply(out,function(x)x["wDIC"])
-  wBPIC <- lapply(out,function(x)x["wBPIC"])
-  wWAIC <- lapply(out,function(x)x["wWAIC"])
-  pDIC <- do.call(rbind,lapply(wDIC,function(x){
-      setNames(data.frame(t(x)),paste("wDIC",rownames(x),sep="_"))}))
-  pBPIC <- do.call(rbind,lapply(wBPIC,function(x){
-      setNames(data.frame(t(x)),paste("wBPIC",rownames(x),sep="_"))}))
-  pWAIC <- do.call(rbind,lapply(wWAIC,function(x){
-    setNames(data.frame(t(x)),paste("wWAIC",rownames(x),sep="_"))}))
-  if (print_summary) {
-    # WILL NEED FORMAT FIXES IF REINCLUDED
-    # if (BayesFactor) {
-    #   pMD <- do.call(rbind,lapply(wMD,function(x){
-    #   setNames(data.frame(t(x)),paste("wMD",rownames(x),sep="_"))}))
-    #   print(round(cbind(pDIC,pBPIC,pMD),digits))
-    #   mnams <- unlist(lapply(strsplit(dimnames(pDIC)[[2]],"_"),function(x){x[[2]]}))
-    #   cat("\nWinners\n")
-    #   print(rbind(DIC=table(mnams[apply(pDIC,1,which.max)]),
-    #               BPIC=table(mnams[apply(pBPIC,1,which.max)]),
-    #               MD=table(mnams[apply(pMD,1,which.max)])))
-    #
-    # } else {
-    print(list(WAIC=round(pWAIC,digits),DIC=round(pDIC,digits),BPIC=round(pBPIC,digits)))
-    mnams <- unlist(lapply(strsplit(dimnames(pDIC)[[2]],"_"),function(x){
-      if (length(x)==2) x[[2]] else paste(x[-1],collapse="_")
+  metrics <- c(if (WAIC) "WAIC", "DIC", "BPIC")
+  weights <- setNames(lapply(metrics, function(metric) {
+    do.call(rbind, lapply(out, function(x) {
+      setNames(data.frame(t(x[paste0("w", metric)])), paste0("w", metric, "_", rownames(x)))
     }))
+  }), metrics)
+  if (print_summary) {
+    print(lapply(weights, round, digits = digits))
     cat("\nWinners\n")
-    print(rbind(WAIC=table(mnams[apply(pWAIC,1,which.max)]),
-                DIC=table(mnams[apply(pDIC,1,which.max)]),
-                BPIC=table(mnams[apply(pBPIC,1,which.max)])))
-    if(waic_warned) message("p_waic produced warnings, use waic_warnings() to inspect")
+    print(do.call(rbind, lapply(weights, function(x)
+      table(rownames(out[[1]])[max.col(as.matrix(x), ties.method = "first")]))))
+    if (any(vapply(out, function(x) isTRUE(attr(x, "waic_warned")), logical(1))))
+      message("p_waic produced warnings, use waic_warnings() to inspect")
   }
-  if (return_summary) out <- list(WAIC=pWAIC,DIC=pDIC,BPIC=pBPIC)
+  if (return_summary) out <- weights
   invisible(out)
 }
 

@@ -20,6 +20,8 @@
 run_sbc <- function(design_in, prior_in, replicates = 250, trials = 100, n_subjects = 30,
                     plot_data = FALSE, verbose = TRUE,
                     fileName = NULL, ...){
+  designs <- if (!is.null(design_in$model)) list(design_in) else design_in
+  require_model_capability(lapply(designs, `[[`, "model"), "simulate", "SBC")
   if(is.null(fileName)) message("Since SBC can take a while it's highly recommended to specify a fileName to save temporary results in case of crashes")
   type <- attr(prior_in, "type")
   if(type == "single"){

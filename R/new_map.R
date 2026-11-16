@@ -144,6 +144,8 @@ do_map <- function(draws, map, by_subject, design,
     cur_idx <- par_idx + seq_len(length(sampled_pars(cur_des)))
     par_idx <- max(cur_idx)
     cur_draws <- draws[cur_idx,,,drop = F]
+    if (is_custom_model(cur_des$model))
+      stop("Parameter mapping is defined inside the custom likelihood; use map = FALSE")
     if(grepl("MRI", cur_des$model()$type)){
       # MRI mapping is rudimentary for now
       all_out[[i]] <- map_MRI(cur_draws)

@@ -752,20 +752,6 @@ make_emc <- function(data,design,model=NULL,
     stop("type must be one of: standard,diagonal,blocked,diagonal-gamma,SEM,infnt_factor,single")
 
   if (is(data, "data.frame")) data <- list(data)
-  data <- lapply(data,function(d){
-    d$subjects <- factor(d$subjects)
-    d <- d[order(d$subjects),]
-    LC <- attr(d,"LC")
-    UC <- attr(d,"UC")
-    LT <- attr(d,"LT")
-    UT <- attr(d,"UT")
-    d <- add_trials(d)
-    attr(d,"LC") <- LC
-    attr(d,"UC") <- UC
-    attr(d,"LT") <- LT
-    attr(d,"UT") <- UT
-    d
-  })
   if (!is.null(names(design)[1]) && names(design)[1]=="Flist"){
     design <- list(design)
   }
@@ -781,6 +767,22 @@ make_emc <- function(data,design,model=NULL,
     model <- list(model)
   if (length(model)!=length(data))
     model <- rep(model,length(data))
+
+  data <- Map(function(d, model){
+    if (is_custom_model(model)) check_custom_data(d)
+    d$subjects <- factor(d$subjects)
+    d <- d[order(d$subjects), , drop = FALSE]
+    LC <- attr(d,"LC")
+    UC <- attr(d,"UC")
+    LT <- attr(d,"LT")
+    UT <- attr(d,"UT")
+    if (!is_custom_model(model)) d <- add_trials(d)
+    attr(d,"LC") <- LC
+    attr(d,"UC") <- UC
+    attr(d,"LT") <- LT
+    attr(d,"UT") <- UT
+    d
+  }, data, model)
 
   ## SM: check for delta rules in trend, and override/turn off compression if the user supplied compress=TRUE.
   compress_passed <- compress
@@ -798,24 +800,12 @@ make_emc <- function(data,design,model=NULL,
   rt_resolution <- rep(rt_resolution,length.out=length(data))
   for (i in 1:length(dadm_list)) {
     message("Processing data set ",i)
-    if(is.null(attr(design[[i]], "custom_ll"))){
-      # Censoring/truncation requested in design(TC = ...) but the data carry no
-      # LT/UT/LC/UC/missingness columns (i.e. make_missing() was not applied,
-      # as for real data): apply it now rather than silently fit without it.
+    if (!is_custom_model(model[[i]]))
       data[[i]] <- apply_design_TC(data[[i]], design[[i]], rt_resolution[i])
-      dadm_list[[i]] <- design_model(data=data[[i]],design=design[[i]],
-                                     compress=compress[[i]],model=model[[i]],rt_resolution=rt_resolution[i],
-                                     memory_saver = memory_saver,
-                                     check_identifiability = TRUE)
-      sampled_p_names <- names(attr(design[[i]],"p_vector"))
-    } else{
-      if (memory_saver) {
-        warning("memory_saver not supported for custom likelihoods; ignored")
-      }
-      dadm_list[[i]] <- design_model_custom_ll(data = data[[i]],
-                                               design = design[[i]],model=model[[i]])
-      sampled_p_names <- attr(design[[i]],"sampled_p_names")
-    }
+    dadm_list[[i]] <- design_model(data = data[[i]], design = design[[i]],
+      compress = compress[[i]], model = model[[i]], rt_resolution = rt_resolution[i],
+      memory_saver = memory_saver, check_identifiability = TRUE)
+    sampled_p_names <- attr(dadm_list[[i]], "sampled_p_names")
     if(length(prior_list) == length(data)){
       if(!is.null(prior_list[[i]])){
         prior_list[[i]] <- check_prior(prior_list[[i]], sampled_p_names, group_design)

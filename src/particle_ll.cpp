@@ -4,8 +4,10 @@
 
 #include <Rcpp.h>
 #include <unordered_map>
+#include <stdexcept>
 #include "LikelihoodContext.h"
 #include "openmp.h"
+#include "EMC2/custom_model.hpp"
 
 // Utilities first — no dependencies on model types
 #include "utility_functions.h"
@@ -30,6 +32,13 @@
 #include "model_SS_RDEX.h"
 #include "ss_fast.h"         // stop-signal: data-only SSSpec + thread-safe per-particle likelihood
 using namespace Rcpp;
+
+// [[Rcpp::export]]
+bool custom_likelihood_valid(SEXP pointer) {
+  return TYPEOF(pointer) == EXTPTRSXP &&
+    R_ExternalPtrTag(pointer) == Rf_install("emc2_custom_likelihood_v1") &&
+    R_ExternalPtrAddr(pointer) != nullptr;
+}
 
 // =============================================================================
 // PipelineCache — pre-computed specs and masks for the parameter pipeline
@@ -602,7 +611,7 @@ namespace emc2 {
 
 struct LikelihoodContext::Impl {
   enum Model { MRI, MRI_AR1, ORDERED_PROBIT, ORDERED_LOGIT, MULTINOMIAL_LOGIT, MULTINOMIAL_PROBIT,
-               SSEXG, SSRDEX, CDM, PSDM, PHSDM, DDM, RACE };
+               SSEXG, SSRDEX, CDM, PSDM, PHSDM, DDM, RACE, CUSTOM };
 
   // Per-thread mutable state
   struct State {
@@ -647,6 +656,32 @@ struct LikelihoodContext::Impl {
   int n_parameters, n_rows, n_lR, n_choice_trials, n_exp, n_threads_used;
   double min_ll;
   bool safe = true;
+  CustomLikelihood custom = nullptr;
+  Mat custom_data;
+  bool pointwise = true;
+
+  Impl(CharacterVector parameter_names, DataFrame data, SEXP pointer, bool pointwise_)
+    : fixed_inputs(List::create(pointer)), model(CUSTOM), model_name("CUSTOM"),
+      n_parameters(parameter_names.size()), n_rows(data.nrow()), n_lR(1),
+      n_choice_trials(n_rows), n_exp(n_rows), n_threads_used(1), min_ll(0),
+      pointwise(pointwise_) {
+    if (!custom_likelihood_valid(pointer)) stop("Invalid custom likelihood pointer");
+    custom = *XPtr<CustomLikelihood>(pointer);
+    if (!custom) stop("Null custom likelihood function");
+    CharacterVector names = data.names();
+    custom_data = Mat(n_rows, data.size() - data.containsElementNamed("subjects"));
+    int column = 0;
+    for (int j = 0; j < data.size(); ++j) {
+      if (names[j] == "subjects") continue;
+      SEXP values = data[j];
+      double* dest = custom_data.colptr(column++);
+      if (TYPEOF(values) == REALSXP) std::copy_n(REAL(values), n_rows, dest);
+      else if (TYPEOF(values) == INTSXP && !Rf_isFactor(values)) {
+        const int* input = INTEGER(values);
+        for (int i = 0; i < n_rows; ++i) dest[i] = input[i] == NA_INTEGER ? NA_REAL : input[i];
+      } else stop("Custom likelihood data must contain numeric or integer columns");
+    }
+  }
 
   Impl(CharacterVector parameter_names, DataFrame data, NumericVector constant_values,
        List designs, String type, List bounds, List transforms,
@@ -758,6 +793,7 @@ struct LikelihoodContext::Impl {
   // Per-thread mutable state — built on the R thread, bound to its own ParamTable
   // ---------------------------------------------------------------------------
   std::vector<std::unique_ptr<State>> make_states() const {
+    if (model == CUSTOM) return {};
     DataFrame data = as<DataFrame>(fixed_inputs[0]);
     String type(model_name);
     std::vector<std::unique_ptr<State>> states;
@@ -907,6 +943,20 @@ struct LikelihoodContext::Impl {
 
   // Column i = particle i's trialwise buffer (contiguous).
   void evaluate(std::vector<std::unique_ptr<State>>& states, const double* particles, int n_particles, double* result, bool trialwise) const {
+    if (model == CUSTOM) {
+      if (trialwise && !pointwise)
+        throw std::invalid_argument("Pointwise likelihood is unavailable for this custom model");
+      const Data data{custom_data.data.data(), static_cast<std::size_t>(n_rows),
+                      static_cast<std::size_t>(custom_data.ncol)};
+      for (int i = 0; i < n_particles; ++i) {
+        const Parameters pars{particles + i, static_cast<std::size_t>(n_parameters), n_particles};
+        const double value = custom(pars, data, trialwise ? result + static_cast<std::size_t>(i) * n_exp : nullptr);
+        if (std::isnan(value) || value == std::numeric_limits<double>::infinity())
+          throw std::domain_error("Custom likelihood returned NaN or positive infinity");
+        if (!trialwise) result[i] = value;
+      }
+      return;
+    }
     if (n_threads_used == 1 || n_particles == 1) {
       for (int i = 0; i < n_particles; ++i) {
         const double sum = evaluate_particle(*states[0], particles, i, n_particles,
@@ -938,8 +988,10 @@ struct LikelihoodContext::Workspace {
 LikelihoodContext::LikelihoodContext(CharacterVector parameter_names, DataFrame data,
                                      NumericVector constants, List designs, String type,
                                      List bounds, List transforms, List pretransforms,
-                                     double min_ll, Nullable<List> trend, int n_threads)
-  : impl_(new Impl(parameter_names, data, constants, designs, type, bounds,
+                                     double min_ll, Nullable<List> trend, int n_threads,
+                                     SEXP custom, bool pointwise)
+  : impl_(type == "CUSTOM" ? new Impl(parameter_names, data, custom, pointwise) :
+          new Impl(parameter_names, data, constants, designs, type, bounds,
                    transforms, pretransforms, min_ll, trend, n_threads)),
     work_(new Workspace(*impl_)) {}
 LikelihoodContext::LikelihoodContext(const LikelihoodContext& other)
@@ -953,6 +1005,7 @@ void LikelihoodContext::evaluate(const double* particles, int n_particles,
 }
 int LikelihoodContext::trial_count() const { return impl_->n_exp; }
 bool LikelihoodContext::thread_safe() const { return impl_->safe; }
+bool LikelihoodContext::has_pointwise() const { return impl_->pointwise; }
 
 } // namespace emc2
 
@@ -960,9 +1013,10 @@ bool LikelihoodContext::thread_safe() const { return impl_->safe; }
 NumericMatrix calc_ll(NumericMatrix particle_matrix, DataFrame data, NumericVector constants,
                       List designs, String type, List bounds, List transforms, List pretransforms,
                       CharacterVector p_types, double min_ll, Rcpp::Nullable<Rcpp::List> trend = R_NilValue,
-                      bool return_trialwise = false) {
+                      bool return_trialwise = false, SEXP custom = R_NilValue,
+                      bool pointwise = true) {
   emc2::LikelihoodContext context(colnames(particle_matrix), data, constants, designs, type,
-                                  bounds, transforms, pretransforms, min_ll, trend);
+                                  bounds, transforms, pretransforms, min_ll, trend, 1, custom, pointwise);
   NumericMatrix result(return_trialwise ? context.trial_count() : 1, particle_matrix.nrow());
   context.evaluate(particle_matrix.begin(), particle_matrix.nrow(), result.begin(), return_trialwise);
   return result;

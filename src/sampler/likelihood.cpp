@@ -37,7 +37,8 @@ struct Likelihoods::Part {
         Rcpp::as<Rcpp::List>(spec["designs"]), model["c_name"],
         optional_list(field(model, "bound")), optional_list(field(model, "transform")),
         optional_list(field(model, "pre_transform")), std::log(1e-10),
-        field(model, "trend")) {
+        field(model, "trend"), 1, field(model, "likelihood_pointer"),
+        !model.containsElementNamed("pointwise") || Rcpp::as<bool>(model["pointwise"])) {
     for (arma::uword j = 0; j < columns.n_elem; ++j) direct = direct && columns[j] == j;
   }
   Part(const Part& other)
@@ -83,6 +84,10 @@ void Likelihoods::one(int subject, const arma::mat& candidates, arma::vec& out, 
 // Trial scores retain the tangent to a curved ridge even away from its maximum.
 arma::mat Likelihoods::score_information(int subject, const arma::vec& centre,
                                         const arma::vec& scale) {
+  // Total-only likelihoods still use finite-difference curvature. Do not
+  // construct an incomplete score matrix for a mixed joint model.
+  for (const auto& part : parts[subject])
+    if (!part->context.has_pointwise()) return {};
   const int p = centre.n_elem;
   arma::mat candidates = arma::repmat(centre.t(), 2 * p, 1);
   for (int j = 0; j < p; ++j) {
