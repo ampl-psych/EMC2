@@ -250,6 +250,10 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
 #' Plots the posterior and prior density for selected parameters of a model.
 #' Full range of samples manipulations described in `get_pars`.
 #'
+#' With `map = TRUE`, group densities describe summaries across the fitted or
+#' simulated participants' mapped parameters, not population moments.
+#' The default is `map = FALSE`. See [get_pars()] for details.
+#'
 #' @param emc An emc object
 #' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.
 #' @param selection A Character string. Indicates which parameter type to use (e.g., `alpha`, `mu`, `sigma2`, `correlation`).
@@ -280,7 +284,7 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
 plot_pars <- function(emc,layout=NA, selection="mu", show_chains = FALSE, plot_prior = TRUE, N = 1e4,
                       use_prior_lim = !all_subjects, lpos = "topright", true_pars = NULL, all_subjects = FALSE,
                       prior_args = list(), true_args = list(), ...)
-{
+withCallingHandlers({
   if(!is(emc, "emc")) stop("input must be an emc object")
   oldpar <- par(no.readonly = TRUE) # code line i
   on.exit(par(oldpar)) # code line i + 1
@@ -413,7 +417,7 @@ plot_pars <- function(emc,layout=NA, selection="mu", show_chains = FALSE, plot_p
     contraction_list[[x_name]] <- cur_contraction
   }
   return(invisible(contraction_list))
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 get_recovery_stats <- function(MCMC, true_MCMC, true_pars, CI){
   quantiles = c(.5 - CI/2, .5, .5 + CI/2)

@@ -31,6 +31,10 @@ A list of summary output.
 Computes quantiles, \code{Rhat} and \code{ESS} for selected model parameters.
 }
 \details{
+With \code{map = TRUE}, group summaries describe the fitted participants'
+mapped parameters, not population moments. The default is \code{map = FALSE}.
+See \code{\link[=get_pars]{get_pars()}} for the interpretation of mapped group summaries.
+
 Note that if \code{selection = alpha} and \code{by_subject = TRUE} (default)
 is used, summary statistics are computed at the individual level.
 to the console but summary statistics for all subjects are returned by the
