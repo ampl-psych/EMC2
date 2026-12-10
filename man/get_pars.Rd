@@ -40,10 +40,12 @@ get_pars(
 up until that integer are removed. If a vector is supplied, the iterations
 within the range are kept.}
 
-\item{map}{Boolean. If \code{TRUE} parameters will be mapped back to the cells of
-the experimental design using the design matrices.
-Otherwise the sampled parameters are returned.
-Only works for \code{selection = mu} or \code{selection = alpha}.}
+\item{map}{Logical, character vector, formula, or list. If \code{TRUE}, participant
+parameters are mapped to the cells of the experimental design. Character
+vectors, formulas, and lists specify aggregation over design variables.
+If \code{FALSE} (default), sampled parameters are returned.
+Mapping applies to \code{selection = "alpha"}, \code{"mu"}, \code{"sigma2"}, \code{"Sigma"},
+\code{"covariance"}, and \code{"correlation"}. See Details for group summaries.}
 
 \item{add_recalculated}{Boolean. If \code{TRUE} will also add recalculated parameters,
 such as b in the LBA (b = B + A; see \code{?LBA}), or z in the DDM z = Z*A (see \code{?DDM})
@@ -89,8 +91,29 @@ Underlying function used in most plotting and object handling functions in
 EMC2. Can for example be used to filter/thin a parameter type
 (i.e, group-level means \code{mu}) and convert to an mcmc.list.
 }
+\details{
+With mapping enabled, \code{selection = "alpha"} returns mapped participant
+parameters. Group summaries are calculated across these participants
+separately at each draw. For \code{selection = "mu"}, the result is their
+arithmetic mean. \code{"Sigma"} returns their sample covariance matrix;
+\code{"sigma2"}, \code{"covariance"}, and \code{"correlation"} return the corresponding
+variances, off-diagonal covariances, and correlations.
+
+These group summaries describe the finite participant sample, not population
+moments on the mapped scale. For fitted objects, their intervals quantify
+uncertainty in statistics of the fitted participants. For prior objects,
+mapped group summaries describe finite sets of simulated participants.
+\code{map = FALSE} returns the sampled group parameters on the sampling scale,
+not population moments on the mapped scale.
+
+This interpretation also applies to character, formula, and list mappings,
+and when \code{add_recalculated = TRUE} enables mapping. An informational message
+accompanies mapped group summaries and can be silenced with
+\code{\link[base:suppressMessages]{base::suppressMessages()}}. Individual-parameter mapping does not produce
+this message.
+}
 \examples{
-# E.g. get the group-level mean parameters mapped back to the design
+# Mean of the fitted participants' mapped parameters at each draw
 get_pars(samples_LNR, stage = "sample", map = TRUE, selection = "mu")
 
 # Or return the flattened correlation, with 10 iterations per chain

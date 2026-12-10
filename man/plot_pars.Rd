@@ -56,6 +56,11 @@ An invisible return of the contraction statistics for the selected parameter typ
 Plots the posterior and prior density for selected parameters of a model.
 Full range of samples manipulations described in \code{get_pars}.
 }
+\details{
+With \code{map = TRUE}, group densities describe summaries across the fitted or
+simulated participants' mapped parameters, not population moments.
+The default is \code{map = FALSE}. See \code{\link[=get_pars]{get_pars()}} for details.
+}
 \examples{
 # Full range of possibilities described in get_pars
 plot_pars(samples_LNR)

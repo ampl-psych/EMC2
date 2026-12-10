@@ -443,6 +443,11 @@ print.emc.prior <- function(x, ...) {
 #'
 #' Takes a prior object and plots the selected implied prior
 #'
+#' The default is `map = TRUE`. For group selections, each draw summarizes a
+#' finite set of simulated participants' mapped parameters, not population
+#' moments. Use `map = FALSE` for the sampled group parameters on the sampling
+#' scale. See [get_pars()] for details.
+#'
 #' @param x An `emc_prior` element
 #' @param do_plot Boolean. If `FALSE` will only return prior samples and omit plotting.
 #' @param covariates dataframe/functions as specified by the design
@@ -472,7 +477,7 @@ print.emc.prior <- function(x, ...) {
 #' prior_DDMaE <- prior(design_DDMaE, mu_mean = p_vector, mu_sd = psd)
 #' # Now we can plot all sorts of (implied) priors
 #' plot(prior_DDMaE, selection = "mu", N = 1e2)
-#' plot(prior_DDMaE, selection = "mu", mapped = FALSE, N = 1e2)
+#' plot(prior_DDMaE, selection = "mu", map = FALSE, N = 1e2)
 #' # We can also plot the implied prior on the participant level effects.
 #' plot(prior_DDMaE, selection = "alpha", col = "green", N = 1e2)
 #' }
@@ -571,6 +576,11 @@ parameters.emc.prior <- function(x, selection = "mu", N = 1000, covariates = NUL
 }
 
 #' @rdname credint
+#' @details
+#' Prior objects default to `map = TRUE`. For group selections, the quantiles
+#' describe statistics of finite sets of simulated participants' mapped
+#' parameters, not population moments. Use `map = FALSE` for the sampled group
+#' parameters on the sampling scale.
 #' @param N An integer. Number of samples to use for the quantile calculation (only for prior.emc objects)
 #' @param covariates A list of covariates to use for the quantile calculation (only for prior.emc objects)
 #' @export

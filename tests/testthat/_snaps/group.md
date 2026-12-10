@@ -33,6 +33,10 @@
 
     Code
       credint(pri, map = TRUE)
+    Message
+      Mapped group summaries are calculated across the fitted or simulated participants at each draw.
+      They describe the finite participant sample, not the population mean, variance, covariance or correlation.
+      See ?get_pars for details.
     Output
       $mu
                     2.5%    50%  97.5%

@@ -18,6 +18,10 @@ print.emc <- function(x, ...){
 #'
 #' Computes quantiles, `Rhat` and `ESS` for selected model parameters.
 #'
+#' With `map = TRUE`, group summaries describe the fitted participants'
+#' mapped parameters, not population moments. The default is `map = FALSE`.
+#' See [get_pars()] for the interpretation of mapped group summaries.
+#'
 #' Note that if `selection = alpha` and `by_subject = TRUE` (default)
 #' is used, summary statistics are computed at the individual level.
 #" Only the first subject's summary output is printed
@@ -37,7 +41,7 @@ print.emc <- function(x, ...){
 #' @return A list of summary output.
 #' @export
 summary.emc <- function(object, selection = c("mu", "sigma2", "alpha"), probs = c(0.025, .5, 0.975),
-                        digits = 3, ...){
+                        digits = 3, ...) withCallingHandlers({
   dots <- list(...)
   dots <- add_defaults(dots, by_subject = TRUE)
   if(object[[1]]$type == "single"){
@@ -72,12 +76,16 @@ summary.emc <- function(object, selection = c("mu", "sigma2", "alpha"), probs = 
     }
   }
   return(invisible(out_list))
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 
 #' Plot Function for emc Objects
 #'
 #' Makes trace plots for model parameters.
+#'
+#' For fitted objects, `map = TRUE` plots group summaries across the fitted
+#' participants' mapped parameters, not population moments. The default is
+#' `map = FALSE`. See [get_pars()] for details.
 #'
 #' If an emc object that has not been run with `fit` yet is supplied
 #' prior plots will be returned.
@@ -101,7 +109,7 @@ summary.emc <- function(object, selection = c("mu", "sigma2", "alpha"), probs = 
 #' plot(samples_LNR, selection = "correlation", col = c("green", "purple", "orange"), lwd = 2)
 
 plot.emc <- function(x, stage = "sample", selection = c("mu", "sigma2", "alpha"),
-                     layout=NA, ...){
+                     layout=NA, ...) withCallingHandlers({
   if(!x[[1]]$init){
     warning("emc object has not been run with `fit` yet, prior plots are returned.")
     plot(get_prior(x))
@@ -113,7 +121,7 @@ plot.emc <- function(x, stage = "sample", selection = c("mu", "sigma2", "alpha")
   for(select in selection){
     plot_mcmc_list(x, stage = stage, selection = select, layout = layout, ...)
   }
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 
 
@@ -263,7 +271,7 @@ To override this behavior, pass `conditional_on_data=TRUE` to predict().')
 #' @rdname check
 #' @export
 check.emc <- function(emc, selection = c('mu', 'sigma2', 'alpha'), digits = 3,
-                      plot_worst = TRUE, ...){
+                      plot_worst = TRUE, ...) withCallingHandlers({
   oldpar <- par(no.readonly = TRUE) # code line i
   on.exit(par(oldpar)) # code line i + 1
   dots <- list(...)
@@ -332,7 +340,7 @@ check.emc <- function(emc, selection = c('mu', 'sigma2', 'alpha'), digits = 3,
     out_list[[select]] <- out
   }
   return(invisible(out_list))
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 #' Convergence Checks for an emc Object
 #'
@@ -415,6 +423,10 @@ parameters.emc <- function(x,selection = "mu", N = NULL, resample = FALSE, ...)
 
 
 #' Return Data Frame of Parameters
+#'
+#' With `map = TRUE`, group summaries describe the finite set of fitted or
+#' simulated participants, not population moments. Both fitted and prior
+#' objects default to `map = FALSE`. See [get_pars()] for details.
 #'
 #' @param x An emc or emc.prior object
 #' @param selection String designating parameter type (e.g. mu, sigma2, correlation, alpha)
@@ -660,7 +672,7 @@ recovery.emc <- function(emc, true_pars,
                           stat = "rmse",
                           digits = 3,
                           CI = .95, ci_plot_args = list(), ...)
-{
+withCallingHandlers({
   dots <- list(...)
   type <- emc[[1]]$type
   if(length(dots$subject) == 1 || emc[[1]]$n_subjects == 1) dots$by_subject <- TRUE
@@ -727,7 +739,7 @@ recovery.emc <- function(emc, true_pars,
     stats_list[[cur_name]] <- stats
   }
   return(invisible(stats_list))
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 
 #' Recovery Plots
@@ -772,7 +784,7 @@ recovery <- function(emc, ...){
 #' @export
 hypothesis.emc <- function(emc, parameter = NULL, H0 = 0, fun = NULL,selection = "mu",
                           do_plot = TRUE, use_prior_lim = TRUE,
-                          N = 1e4, prior_args = list(), ...){
+                          N = 1e4, prior_args = list(), ...) withCallingHandlers({
   dots <- add_defaults(list(...), flatten = TRUE)
   type <- emc[[1]]$type
   if (length(emc[[1]]$data)==1) selection <- "alpha"
@@ -834,7 +846,7 @@ hypothesis.emc <- function(emc, parameter = NULL, H0 = 0, fun = NULL,selection =
     legend("topright", legend = c("posterior", "prior"), pch = c(1, 1), col = c(dots$col, prior_args$col))
   }
   return(pdfun(H0)/post_dfun(H0))
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 #' Within-Model Hypothesis Testing
 #'
@@ -876,7 +888,7 @@ credible.emc <- function(x,x_name=NULL,x_fun=NULL,x_fun_name="fun", selection = 
                    probs = c(0.025,.5,.975),digits=2,p_digits=3,print_table=TRUE,
                    ...)
 
-{
+withCallingHandlers({
 
   dots <- add_defaults(list(...), flatten = TRUE)
   get_effect <- function(x,p_name=NULL,fun=NULL)
@@ -954,7 +966,7 @@ credible.emc <- function(x,x_name=NULL,x_fun=NULL,x_fun_name="fun", selection = 
     print(ptab)
   }
   invisible(tab)
-}
+}, emc_mapped_group_message = mapped_group_message_handler())
 
 #' Posterior Credible Interval Tests
 #'
@@ -1109,6 +1121,10 @@ ess_summary <- function(emc, ...){
 #'
 #' Returns the quantiles of the selected parameter type.
 #' Full range of possible samples manipulations described in `get_pars`.
+#'
+#' For fitted objects, `map = FALSE` is the default. With `map = TRUE`, group
+#' intervals quantify uncertainty in statistics of the fitted participants'
+#' mapped parameters, not population moments. See [get_pars()] for details.
 #'
 #' @inheritParams gd_summary.emc
 #' @param x An emc or emc.prior object
