@@ -50,7 +50,7 @@ mapped_parameters <- function(p, data, model) {
   designs <- BYOM::parameter_designs(get_designs_expanded(data), outputs = names(model$p_types))
   map_parameters(p[, coefficient_names, drop = FALSE], designs,
                  attr(data, "constants"), model$bound, model$transform,
-                 model$pre_transform, max(1L, nlevels(data$lR)))
+                 model$pre_transform, data, .prepare_trend(model$trend), max(1L, nlevels(data$lR)))
 }
 
 verbal_dm <- function(design) {

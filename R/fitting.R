@@ -12,7 +12,7 @@
 #' @param rt_resolution RT bin width in seconds, applied before duplicate
 #'   compression even when `compress = FALSE`. The default `1/60` rounds RTs
 #'   down and approximates the likelihood; `NULL` keeps recorded precision.
-#' @param min_ll Per-observation numerical log-likelihood floor.
+#' @param min_ll Numerical log-likelihood floor per observation. LNR, LBA and RDM also apply it to each competing accumulator contribution.
 #' @export
 make_emc <- function(data, design, prior = NULL, group_design = NULL,
                      covariance_blocks = NULL, chains = 4L, compress = TRUE,
@@ -20,8 +20,6 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
   if (!inherits(design, "emc.design") || !is.data.frame(data))
     stop("Supply one emc.design and its trial data frame.")
   model <- design$model()
-  if (any(model$pre_transform$func != "identity"))
-    stop("Nonidentity coefficient pre_transform is not yet supported by population reporting.")
   if (is.null(model$c_name)) stop("Use a native BYOM likelihood provider for a custom model.")
   data$subjects <- droplevels(factor(data$subjects))
   data <- add_trials(data)
@@ -59,12 +57,14 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
     d
   })
   target_id <- digest::digest(list(identity_data, designs, design$constants,
-    model[c("c_name", "spec", "bound", "transform", "pre_transform")], min_ll), algo = "sha256")
+    model[c("c_name", "spec", "bound", "transform", "pre_transform", "trend")], min_ll), algo = "sha256")
   byom <- BYOM::coefficient_model(designs, reporting[, metadata, drop = FALSE],
     group = "subjects", mean_designs = group_design, prior = prior, covariance_blocks = covariance_blocks,
     constants = design$constants, links = links, offset = offset, multiplier = multiplier,
     target_id = target_id,
-    observation_count = vapply(prepared, .compact_trial_count, integer(1)))
+    observation_count = vapply(prepared, .compact_trial_count, integer(1)),
+    mapping = .emc_mapping_factory(reporting, model,
+      design$constants, coefficients))
   out <- structure(list(model = byom, fit = NULL, design = design,
     data = data, prepared = prepared, prior = prior,
     group_design = group_design, parameter_columns = match(names(sampled_pars(design)), coefficients),
@@ -80,8 +80,9 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
   data <- reporting
   if (!is.null(rt_resolution) && !is.null(data$rt))
     data$rt <- floor(data$rt / rt_resolution) * rt_resolution
-  if (!compress) return(data)
-  columns <- unique(c(names(design$Ffunctions),
+  if (!compress || .trend_ordered(model$trend)) return(data)
+  columns <- unique(c(names(design$Ffunctions), intersect(.trend_columns(model$trend), names(data)),
+                       names(data)[startsWith(names(data), ".trend_coding_")],
                        intersect(model$compression_columns, names(data))))
   out <- compress_dadm(data, designs = attr(data, "designs"),
                        Fcov = design$Fcovariates, Ffun = columns)
@@ -93,21 +94,47 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
 }
 
 # Rebuild native contexts after serialization; setup is outside MCMC evaluation.
-.emc_likelihood <- function(x) {
+.emc_likelihood <- function(x, assessment = FALSE) {
   model <- x$design$model()
   specifications <- lapply(x$prepared, function(data) {
     context <- NULL
     if (identical(model$c_name, "AccumulatR")) {
       context <- attr(data, "AccumulatR_bridge")
       context$native <- model$native_context()
+      context$independent_race <- identical(model$type, "RACE")
     }
     list(designs = get_designs_expanded(data), constants = x$design$constants,
          c_name = model$c_name, bound = model$bound, transform = model$transform,
-         pre_transform = model$pre_transform, p_types = names(model$p_types),
+         pre_transform = model$pre_transform, trend = .prepare_trend(model$trend), p_types = names(model$p_types),
          accumulatr_context = context)
   })
+  subject_rows <- split(seq_len(nrow(x$data)), x$data$subjects)
+  observations <- do.call(rbind, lapply(seq_along(x$prepared), function(f) {
+    d <- x$prepared[[f]]
+    rows <- subject_rows[[names(x$prepared)[f]]]
+    out <- x$data[rows, , drop = FALSE]
+    expansion <- attr(d, "expand")
+    if (is.null(expansion)) expansion <- seq_len(nrow(out))
+    if (length(expansion) != nrow(out)) stop("Trial identities do not match likelihood expansion")
+    out$.factor <- f
+    out$.observation <- expansion
+    out$.id <- rows
+    for (name in intersect(c("R", "R2", "R3", "rt"), names(out)))
+      out[[paste0(".response_", name)]] <- if (is.factor(out[[name]])) as.character(out[[name]]) else out[[name]]
+    if ("rt" %in% names(d)) {
+      stride <- if ("lR" %in% names(d)) length(unique(d$lR)) else 1L
+      out$.response_rt <- d$rt[(expansion - 1L) * stride + 1L]
+    }
+    if (model$c_name %in% c("MRI", "MRI_AR1")) {
+      response <- setdiff(names(out), c("subjects", "run", "time", "trials", ".factor", ".observation", ".id"))[1L]
+      out$.response <- out[[response]]
+    }
+    out
+  }))
+  rownames(observations) <- NULL
+  attr(observations, "ordered") <- .trend_ordered(model$trend) || identical(model$c_name, "MRI_AR1")
   BYOM::native_likelihood(emc_likelihood(x$prepared, specifications,
-    x$model$graph$response_names, x$settings$min_ll))
+    x$model$graph$response_names, x$settings$min_ll, assessment), observations)
 }
 
 #' Estimate a prepared cognitive model
@@ -137,4 +164,29 @@ fit.emc <- function(x, iterations = 2000L, warmup = 1000L, seed = 20260812,
   if (!is.null(bridge)) return(length(bridge$trial_counts))
   if (!is.null(data$lR)) return(as.integer(nrow(data) / length(unique(data$lR))))
   nrow(data)
+}
+
+# The closure retains serializable declarations. Each extraction prepares native
+# plans once; all draws then use BYOM's C++ executor and existing summary weights.
+.emc_mapping_factory <- function(reporting, model, constants, coefficients) {
+  pretransformed <- any(model$pre_transform$func[coefficients] != "identity", na.rm = TRUE)
+  if (!pretransformed && is.null(model$trend)) return(NULL)
+  data <- dm_list(reporting)
+  rows <- split(seq_len(nrow(reporting)), reporting$subjects)[names(data)]
+  specifications <- lapply(data, function(d) list(
+    designs = BYOM::parameter_designs(get_designs_expanded(d), outputs = names(model$p_types)),
+    constants = constants, p_types = names(model$p_types), bound = model$bound,
+    transform = model$transform, pre_transform = model$pre_transform))
+  force(coefficients)
+  trend <- model$trend
+  rm(reporting, model, constants)
+  function(population = FALSE) {
+    if (population) {
+      if (pretransformed)
+        stop("Mapped population moments with nonidentity coefficient pre_transform are not implemented; use scale = 'coefficient' or selection = 'individual'.")
+      return(NULL)
+    }
+    for (i in seq_along(specifications)) specifications[[i]]$trend <- .prepare_trend(trend)
+    emc_mapping(data, specifications, coefficients, rows)
+  }
 }

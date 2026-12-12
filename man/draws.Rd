@@ -4,7 +4,8 @@
 \alias{draws}
 \title{Extract joint BYOM draws}
 \usage{
-draws(x, selection = "individual", scale = "natural", formula = NULL)
+draws(x, selection = "individual", scale = "natural", formula = NULL,
+  regenerate = NULL, seed = 20260812)
 }
 \arguments{
 \item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
@@ -14,6 +15,11 @@ draws(x, selection = "individual", scale = "natural", formula = NULL)
 \item{scale}{One of coefficient, linear or natural.}
 
 \item{formula}{Optional formula retaining conditions to summarize.}
+
+\item{regenerate}{Grouping names to regenerate, for example \code{"subjects"}.
+NULL retains fitted effects. Applies only to \code{selection = "individual"}.}
+
+\item{seed}{Random seed for effect regeneration.}
 }
 \value{
 Structured arrays with joint chain and iteration dimensions.

@@ -35,7 +35,7 @@ make_emc(
 compression even when \code{compress = FALSE}. The default \code{1/60} rounds RTs
 down and approximates the likelihood; \code{NULL} keeps recorded precision.}
 
-\item{min_ll}{Per-observation numerical log-likelihood floor.}
+\item{min_ll}{Numerical log-likelihood floor per observation. LNR, LBA and RDM also apply it to each competing accumulator contribution.}
 }
 \description{
 EMC2 prepares model-specific observations and likelihoods; BYOM constructs the

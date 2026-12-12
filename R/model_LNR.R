@@ -1,40 +1,3 @@
-
-dLNR <- function(rt,pars){
-  rt <- rt - pars[,"t0"]
-  out <- numeric(length(rt))
-  ok <- rt > 0
-  ok[is.na(ok) | is.infinite(rt)] <- FALSE
-  out[ok] <- stats::dlnorm(rt[ok],meanlog=pars[ok,"m"],sdlog=pars[ok,"s"])
-  out
-}
-
-pLNR <- function(rt,pars){
-  rt <- rt - pars[,"t0"]
-  out <- numeric(length(rt))
-  ok <- rt > 0
-  ok[is.na(ok) | is.infinite(rt)] <- FALSE
-  out[ok] <- stats::plnorm(rt[ok],meanlog=pars[ok,"m"],sdlog=pars[ok,"s"])
-  out
-
-}
-
-rLNR <- function(lR,pars,p_types=c("m","s","t0"),ok=rep(TRUE,dim(pars)[1])){
-  if (!all(p_types %in% dimnames(pars)[[2]]))
-    stop("pars must have columns ",paste(p_types,collapse = " "))
-  nr <- length(levels(lR))
-  dt <- matrix(Inf,ncol=nrow(pars)/nr,nrow=nr)
-  t0 <- pars[,"t0"]
-  pars <- pars[ok,]
-  dt[ok] <- stats::rlnorm(dim(pars)[1],meanlog=pars[,"m"],sdlog=pars[,"s"])
-  R <- apply(dt,2,which.min)
-  pick <- cbind(R,1:dim(dt)[2]) # Matrix to pick winner
-  # Any t0 difference with lR due to response production time (no effect on race)
-  rt <- matrix(t0,nrow=nr)[pick] + dt[pick]
-  R <- factor(levels(lR)[R],levels=levels(lR))
-  cbind.data.frame(R=R,rt=rt)
-}
-
-
 #' The Log-Normal Race Model
 #'
 #' Model file to estimate the Log-Normal Race Model (LNR) in EMC2.
@@ -83,26 +46,7 @@ rLNR <- function(lR,pars,p_types=c("m","s","t0"),ok=rep(TRUE,dim(pars)[1])){
 #' # (see Table above).
 #' @export
 #'
-
-
 LNR <- function() {
-  list(
-    type="RACE",
-    c_name = "LNR",
-    p_types=c("m" = 1,"s" = log(1),"t0" = log(0)),
-    transform=list(func=c(m = "identity",s = "exp", t0 = "exp")),
-    bound=list(minmax=cbind(m=c(-Inf,Inf),s = c(0, Inf), t0=c(0.05,Inf))),
-    # Random function for racing accumulators
-    rfun=function(data=NULL,pars) rLNR(data$lR, pars, ok = attr(pars, "ok")),
-    # Density function (PDF) for single accumulator
-    dfun=function(rt,pars) dLNR(rt,pars),
-    # Probability function (CDF) for single accumulator
-    pfun=function(rt,pars) pLNR(rt,pars)
-  )
+  .race_model("lognormal", c(m = 1, s = 0, t0 = -Inf),
+    c(m = -Inf, s = 0, t0 = .05), NULL, "m")
 }
-
-
-
-
-
-

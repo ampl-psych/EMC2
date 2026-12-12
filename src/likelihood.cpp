@@ -3,20 +3,14 @@
 #include <unordered_map>
 #include <memory>
 #include <limits>
-#include "pnorm_utils.h"
 
 #include "ParamTable.h"
-#include "math_utils.h"
 #include "likelihood_bridge.h"
 
-#include "model_LBA.h"
-#include "model_lnr.h"
-#include "model_RDM.h"
 #include "model_DDM.h"
 #include "model_CDM.h"
 #include "model_MRI.h"
 
-#include "RaceSetup.h"
 using namespace Rcpp;
 
 // [[Rcpp::export]]
@@ -26,7 +20,7 @@ bool accumulatr_context_valid(SEXP context) {
 
 AccumulatRBridgePlan prepare_accumulatr_bridge(
     const Rcpp::List& bridge, const ParamTable& parameter_table,
-    const std::vector<BoundSpec>& bounds) {
+    const std::vector<BoundSpec>& bounds, bool bound_all_racers) {
   Rcpp::NumericMatrix runtime = bridge["defaults"];
   Rcpp::CharacterMatrix sources = bridge["source_names"];
   if (sources.nrow() != runtime.nrow() ||
@@ -61,7 +55,8 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
       }
     }
   }
-  // Only parameter cells consumed by this model contribute to bounds.
+  // EMC2's named races bound every option, including inactive ones.
+  if (bound_all_racers) return {std::move(bindings), bounds};
   std::vector<BoundSpec> active_bounds;
   for (const auto& bound : bounds) {
     const int offset = runtime.nrow() * bound.col_idx;
@@ -118,110 +113,17 @@ static double sum_trials(const std::vector<double>& values, const std::vector<in
   return result;
 }
 
-double c_log_likelihood_race(ParamTable& pt,
-                             const RaceModelSetup& setup,
-                             const std::vector<double>& rts,
-                             const std::vector<int>& is_ok,
-                             const std::vector<int>& idx_win,
-                             const std::vector<int>& idx_los,
-                             const std::vector<int>& counts,
-                             double min_ll,
-                             int n_acc,
-                             std::vector<double>& ll_row,
-                             std::vector<double>& ll_trial,
-                             RaceScratch& scratch)
-{
-  const int n_winners = (int)idx_win.size();
-
-  double* ll_row_ptr = ll_row.data();
-  double* ll_ptr  = ll_trial.data();
-  const int* ok_ptr = is_ok.data();
-
-  // 1) Fill log(pdf) for winners and log(1-cdf) for losers into ll_row.
-  //    fill_both stores pdf / (1-cdf); vec_log transforms the whole array
-  //    in one vectorised pass (vvlog on Apple, libmvec on Linux/x86).
-  //    Invalid inputs (<=0, nan) produce -inf or nan, which the clamp below
-  //    catches — no per-element branching needed.
-
-  setup.fill_both(rts, pt, setup.spec, idx_win, idx_los, ll_row_ptr, scratch);
-  vec_log(ll_row_ptr, ll_row.size());  // bulk log over entire ll_row buffer
-
-  // 2) Per-trial log-likelihood into ll_trial.
-  //    ll_row now contains log(pdf) at winner indices, log(1-cdf) at loser indices.
-  //    Clamp to min_ll using !(v > min_ll) which catches -inf and nan.
-  auto clamp = [min_ll](double v) {
-    return (v > min_ll) ? v : min_ll;
-  };
-
-  if (n_acc == 1) {
-    for (int t = 0; t < n_winners; ++t) {
-      const int i_win = idx_win[t];
-      ll_ptr[t] = ok_ptr[i_win] ? clamp(ll_row_ptr[i_win]) : min_ll;
-    }
-  } else {
-    for (int t = 0; t < n_winners; ++t) {
-      const int base = t * n_acc;
-
-      if (!ok_ptr[idx_win[t]]) {
-        // trial_bounds guarantees that ok_ptr are the same value for all accumulators in a trial
-        // so only check here, no need to check for the other accumulators
-        ll_ptr[t] = min_ll;
-        continue;
-      }
-
-      // The current data format guarantees n_acc per trial, so we can just sum now
-      // ll_row_ptr contains either the log-PDF (winners) or log(1-CDF) (losers)
-      // Clamp here. There's a second clamp later on but not really needed probably
-      double ll = 0.0;
-      for (int k = 0; k < n_acc; ++k) {
-        ll += clamp(ll_row_ptr[base + k]);
-      }
-      ll_ptr[t] = ll;
-    }
-  }
-
-  // 3) Weight each unique trial by its observed multiplicity.
-  double sum_ll = 0.0;
-
-#pragma omp simd reduction(+:sum_ll)
-  for (int trial = 0; trial < n_winners; ++trial) {
-    sum_ll += counts[trial] * clamp(ll_ptr[trial]);
-  }
-  return sum_ll;
+template<bool Pointwise>
+using NativeResult = std::conditional_t<Pointwise, std::vector<double>, double>;
+template<bool Pointwise>
+using NativeFunction = std::function<NativeResult<Pointwise>(ParamTable&, std::vector<int>&, bool)>;
+template<bool Pointwise>
+static NativeResult<Pointwise> finish_trials(std::vector<double>& values, const std::vector<int>& counts, double floor) {
+  if constexpr (Pointwise) {
+    for (double& value : values) if (!std::isfinite(value) || value < floor) value = floor;
+    return values;
+  } else return sum_trials(values, counts, floor);
 }
-
-static NativeEvaluator prepare_native_race(const std::string& type, const DataFrame& data,
-                                        const ParamTable& parameters, double min_ll,
-                                        int n_acc, std::vector<int> counts) {
-  NumericVector lR = data["lR"];
-  auto rts = std::make_shared<const std::vector<double>>(as<std::vector<double>>(data["rt"]));
-  LogicalVector winner = data["winner"];
-  std::vector<int> idx_win, idx_los;
-  idx_win.reserve(data.nrows());
-  idx_los.reserve(data.nrows());
-  const bool has_race = data.containsElementNamed("RACE");
-  NumericVector nacc;
-  CharacterVector levels;
-  if (has_race) { nacc = data["RACE"]; levels = nacc.attr("levels"); }
-  for (int row = 0; row < data.nrows(); ++row) {
-    if (winner[row]) idx_win.push_back(row);
-    else if (!has_race || lR[row] <= std::atoi(levels[nacc[row] - 1]))
-      idx_los.push_back(row);
-  }
-  std::vector<double> ll_row(data.nrows()), ll_trial(idx_win.size());
-  RaceScratch scratch;
-  scratch.reserve(std::max(idx_win.size(), idx_los.size()));
-  RaceModelSetup setup = make_race_setup(type, parameters);
-  return [rts, counts = std::move(counts), n_acc, min_ll, setup, idx_win = std::move(idx_win),
-          idx_los = std::move(idx_los), ll_row, ll_trial,
-          scratch = std::move(scratch)](ParamTable& table, std::vector<int>& ok, bool all_valid) mutable {
-    if (!all_valid) trial_bounds(ok, n_acc);
-    std::fill(ll_row.begin(), ll_row.end(), 1.0);
-    return c_log_likelihood_race(table, setup, *rts, ok, idx_win, idx_los,
-                                 counts, min_ll, n_acc, ll_row, ll_trial, scratch);
-  };
-}
-
 
 static double ordered_cdf(double x, double location, double scale, bool probit) {
   if (x == (-std::numeric_limits<double>::infinity())) return 0.0;
@@ -230,7 +132,8 @@ static double ordered_cdf(double x, double location, double scale, bool probit) 
   return probit ? 0.5 * std::erfc(-z / std::sqrt(2.0)) : 1.0 / (1.0 + std::exp(-z));
 }
 
-NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
+template<bool Pointwise>
+static NativeFunction<Pointwise> prepare_native(const std::string& type, const DataFrame& data,
                                          const ParamTable& parameters, double min_ll) {
   const int rows = data.nrows(), columns = parameters.base.ncol();
   if (type == "MRI" || type == "MRI_AR1") {
@@ -238,18 +141,19 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     const bool ar1 = type == "MRI_AR1";
     return [y, y_hat, ll, rows, columns, min_ll, ar1]
       (ParamTable& table, std::vector<int>& valid, bool) mutable {
-      return ar1 ? c_log_likelihood_MRI_white(table.base, y, valid, rows, columns, min_ll, y_hat, ll)
+      const double total = ar1 ? c_log_likelihood_MRI_white(table.base, y, valid, rows, columns, min_ll, y_hat, ll)
                  : c_log_likelihood_MRI(table.base, y, valid, rows, columns, min_ll, y_hat, ll);
+      if constexpr (Pointwise) return ll;
+      else return total;
     };
   }
 
   IntegerVector expand = data.attr("expand");
   if (!expand.size()) stop("Native likelihood data need trial expansion indices");
-  const bool race = type == "LNR" || type == "LBA" || type == "RDM" || type == "RDM-A0";
   const bool ordered = type == "ORDERED_PROBIT" || type == "ORDERED_LOGIT";
   const bool multinomial = type == "MULTINOMIAL_LOGIT";
   int responses = 1;
-  if (race || ordered || multinomial) {
+  if (ordered || multinomial) {
     IntegerVector levels = data["lR"];
     responses = unique(levels).size();
     if (responses < 1 || rows % responses)
@@ -261,7 +165,6 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     if (index < 1 || index > trials) stop("Trial expansion index is out of range");
     ++counts[index - 1];
   }
-  if (race) return prepare_native_race(type, data, parameters, min_ll, responses, std::move(counts));
 
   std::vector<double> ll(trials);
   if (type == "DDM") {
@@ -269,7 +172,7 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     std::vector<int> response = as<std::vector<int>>(data["R"]);
     return [rt, response, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
       d_DDM_Wien(rt, response, table.base, valid, ll);
-      return sum_trials(ll, counts, min_ll);
+      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
 
@@ -303,7 +206,7 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     }
     return [density, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
       density(table.base, valid, ll);
-      return sum_trials(ll, counts, min_ll);
+      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
 
@@ -349,7 +252,7 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
         }
         ll[trial] = value;
       }
-      return sum_trials(ll, counts, min_ll);
+      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
 
@@ -385,8 +288,17 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
         }
         ll[trial] = value;
       }
-      return sum_trials(ll, counts, min_ll);
+      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
   stop("Unsupported native BYOM likelihood '%s'", type.c_str());
+}
+
+NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
+    const ParamTable& parameters, double min_ll) {
+  return prepare_native<false>(type, data, parameters, min_ll);
+}
+NativePointwise prepare_native_pointwise(const std::string& type, const DataFrame& data,
+    const ParamTable& parameters, double min_ll) {
+  return prepare_native<true>(type, data, parameters, min_ll);
 }

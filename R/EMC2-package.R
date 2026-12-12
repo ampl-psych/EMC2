@@ -32,6 +32,7 @@
 #' @importFrom stats median
 #' @importFrom stats pnorm
 #' @importFrom stats predict
+#' @importFrom AccumulatR simulate
 #' @importFrom stats qnorm
 #' @importFrom stats quantile
 #' @importFrom stats reshape

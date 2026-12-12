@@ -37,7 +37,11 @@
 #' the factors argument. These new factors can then be used in `formula`.
 #' @param report_p_vector Boolean. If TRUE (default), it returns the vector of
 #' parameters to be estimated.
-#' @param pre_transform Optional coefficient link declarations before design mapping.
+#' @param trend A trend specification from make_trend().
+#' @param pre_transform Optional coefficient links applied before design mapping.
+#'   The Gaussian prior remains on the untransformed coefficients. Nonidentity
+#'   links support fitting, simulation and individual draws; mapped population
+#'   moments are not implemented for these links.
 #' @param transform A list with custom transformations to be applied to the parameters of the model,
 #' if the conventional transformations aren't desired.
 #' See `DDM()` for an example of such transformations
@@ -99,7 +103,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                    contrasts=NULL,matchfun=NULL,constants=NULL,covariates=NULL,
                    functions=NULL,report_p_vector=TRUE,
                    transform = NULL, bound = NULL, parameter_design=NULL,
-                   pre_transform=NULL){
+                   pre_transform=NULL, trend=NULL){
   model_list <- model()
 
   if(any(names(factors) %in% c("trial", "R", "rt", "lR", "lM"))){
@@ -123,6 +127,18 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
       covariates <- names(nfacs)
       if(length(covariates) == 0) covariates <- NULL
     }
+  }
+
+  if (!is.null(model_list$family) && identical(model_list$type, "RACE")) {
+    model_list <- .bind_race(model_list, Rlevels, factors$RACE %||% sort(unique(data$RACE)))
+    model <- .model_function(model_list)
+  }
+  if (!is.null(trend)) {
+    model_list <- .attach_trend(model_list, trend)
+    present <- vapply(formula, function(f) as.character(f[[2L]]), character(1))
+    for (name in setdiff(get_trend_pnames(trend), present))
+      formula <- c(formula, list(stats::as.formula(paste(name, "~ 1"))))
+    model <- .model_function(model_list)
   }
 
   if(!is.null(parameter_design)) {
@@ -363,7 +379,7 @@ add_accumulators <- function(data,matchfun=NULL,simulate=FALSE, type = "RACE", F
   }
   if (simulate) {
     if(!'rt' %in% Fcovariates && !"rt" %in% names(datar)) {
-      datar$rt <- NA
+      datar$rt <- NA_real_
     }
   } else {
     R <- datar$R
@@ -516,6 +532,8 @@ design_model <- function(data,design,
     da[,i] <- newF
   }
 
+  da <- .trend_data(da, model_info$trend)
+
   out <- mapply(
     function(form, p_name) {
       prepared_dm <- model_prepare_dm(model_info, p_name = p_name, form = form, da = da)
@@ -535,9 +553,10 @@ design_model <- function(data,design,
     out <- c(out, pd_dms)
   }
   if (!is.null(rt_resolution) & !is.null(da$rt)) da$rt <- floor(da$rt/rt_resolution)*rt_resolution
-  if (compress){
+  if (compress && !.trend_ordered(model_info$trend)){
     compression_columns <- unique(c(
-      names(design$Ffunctions),
+      names(design$Ffunctions), intersect(.trend_columns(model_info$trend), names(da)),
+      names(da)[startsWith(names(da), ".trend_coding_")],
       intersect(model_info$compression_columns, names(da))
     ))
     dadm <- compress_dadm(da, designs = out, Fcov = design$Fcovariates,
@@ -581,7 +600,7 @@ design_model <- function(data,design,
   attr(dadm,"model") <- model
   attr(dadm,"constants") <- design$constants
   attr(dadm,"ok_trials") <- if (!is.null(data$rt)) is.finite(data$rt) else rep(TRUE, nrow(data))
-  attr(dadm,"s_data") <- data$subjects
+  attr(dadm,"s_data") <- if (is.null(da$lR)) da$subjects else da$subjects[da$lR == levels(da$lR)[1L]]
   dadm
 }
 
@@ -701,29 +720,27 @@ make_dm <- function(form, da, add_da = FALSE) {
 # data generation
 
 # Used in make_data and make_emc
-add_trials <- function(dat)
-  # Add trials column, 1:n for each subject
-{
-  n <- table(dat$subjects)
-  if (!any(names(dat)=="trials")) dat <- cbind.data.frame(dat,trials=NA)
-  for (i in names(n)) dat$trials[dat$subjects==i] <- 1:n[i]
+add_trials <- function(dat) {
+  dat$trials <- stats::ave(seq_len(nrow(dat)), dat$subjects, FUN = seq_along)
   dat
 }
 
-dm_list <- function(dadm) {
+dm_list <- function(dadm, simulation = FALSE) {
   model <- attr(dadm, "model")()
   designs <- attr(dadm, "designs")
-  subjects <- levels(droplevels(dadm$subjects))
+  subject_rows <- split(seq_len(nrow(dadm)), dadm$subjects, drop = TRUE)
+  subjects <- names(subject_rows)
+  expanded_rows <- split(attr(dadm, "expand"), attr(dadm, "s_data"), drop = TRUE)
   out <- setNames(vector("list", length(subjects)), subjects)
   for (subject in subjects) {
-    rows <- dadm$subjects == subject
+    rows <- subject_rows[[subject]]
     data <- dadm[rows, , drop = FALSE]
     data$subjects <- droplevels(data$subjects)
-    if (identical(model_type(model), "AccumulatR"))
-      data <- .accumulatr_prepare_subject(data, model$spec, model$accumulatr_bridge)
+    if (identical(model$c_name, "AccumulatR"))
+      data <- .accumulatr_prepare_subject(data, model$spec, model$accumulatr_bridge, simulation)
     for (name in c("p_names", "sampled_p_names", "constants"))
       attr(data, name) <- attr(dadm, name)
-    expansion <- attr(dadm, "expand")[attr(dadm, "s_data") == subject]
+    expansion <- expanded_rows[[subject]]
     attr(data, "expand") <- as.integer(expansion - min(expansion) + 1L)
     attr(data, "designs") <- lapply(designs, function(x) {
       expansion <- attr(x, "expand")
@@ -731,7 +748,7 @@ dm_list <- function(dadm) {
       else attr(x, "expand") <- expansion[rows]
       x
     })
-    if (identical(model_type(model), "AccumulatR")) {
+    if (identical(model$c_name, "AccumulatR")) {
       context <- attr(data, "AccumulatR_bridge")
       context$trial_counts <- tabulate(attr(data, "expand"),
         nbins = nrow(data) / length(model$spec$prep$accumulators))
@@ -917,9 +934,8 @@ plot.emc.design <- function(x, p_vector, data = NULL, factors = NULL, plot_facto
   data <- design_model(data, x, compress = FALSE, rt_resolution = 1e-15)
 
   if(is.null(x$model()$c_name)) stop("Current design type not supported for plotting")
-  # if(x$model()$c_name == "LNR") stop("LNR designs not supported for plotting")
-  type <- ifelse(x$model()$c_name == "DDM", "DDM", ifelse(x$model()$c_name == "LNR", "LNR", "race"))
-  within_noise <- ifelse(x$model()$c_name == "LBA", FALSE, TRUE)
+  type <- ifelse(x$model()$c_name == "DDM", "DDM", ifelse(identical(model$family, "lognormal"), "LNR", "race"))
+  within_noise <- !identical(model$family, "LBA")
   # Split only relevant for DDM
   dots <- add_defaults(list(...), split = "R", within_noise = within_noise, plot_legend = TRUE)
   if(type != "DDM"){

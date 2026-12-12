@@ -40,14 +40,13 @@ Imports:
     graphics,
     grDevices,
     methods,
-    msm,
     parallel,
     stats,
     Rcpp,
     RcppParallel,
     utils,
     WienR (>= 0.3-17),
-    AccumulatR
+    AccumulatR (>= 1.0.0.9000)
 LinkingTo: 
     Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, BYOM, AccumulatR
 Depends: 

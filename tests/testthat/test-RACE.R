@@ -22,4 +22,5 @@ dat <- make_data(p_vector,designLBA,data=template)
 test_that("RACE simulation preserves participant and response data", {
   expect_true(all(c("subjects", "R", "rt") %in% names(dat)))
   expect_gt(nrow(dat), 0L)
+  expect_true(all(as.integer(dat$R) <= as.integer(as.character(dat$RACE))))
 })

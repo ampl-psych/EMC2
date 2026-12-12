@@ -1,66 +1,3 @@
-dLBA <- function (rt, pars, posdrift = TRUE)
-  # posdrift = truncated positive normal rates
-  # robust slower, deals with extreme rate values
-{
-  dt <- rt - pars[,"t0"]
-  ok <- (dt>0) & (pars[,"b"] >= pars[,"A"])
-  ok[is.na(ok) | !is.finite(dt)] <- FALSE
-  out <- numeric(length(dt))
-  out[ok] <- dlba(t = dt[ok], A = pars[ok,"A"], b = pars[ok,"b"],
-                         v = pars[ok,"v"], sv = pars[ok,"sv"],
-                         posdrift = posdrift)
-  out
-}
-
-pLBA <- function (rt, pars, posdrift = TRUE)
-  # posdrift = truncated positive normal rates
-  # robust slower, deals with extreme rate values
-{
-  dt <- rt - pars[,"t0"]
-  ok <- (dt>0) & (pars[,"b"] >= pars[,"A"])
-  ok[is.na(ok) | !is.finite(dt)] <- FALSE
-  out <- numeric(length(dt))
-  out[ok] <- plba(t = dt[ok], A = pars[ok,"A"], b = pars[ok,"b"],
-                         v = pars[ok,"v"], sv = pars[ok,"sv"],
-                         posdrift = posdrift)
-  out
-}
-
-
-rLBA <- function(lR,pars,p_types=c("v","sv","b","A","t0"),posdrift = TRUE,
-                 ok=rep(TRUE,length(lR)))
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars is a matrix of corresponding parameter values named as in p_types
-  # pars must be sorted so accumulators and parameter for each trial are in
-  # contiguous rows.
-{
-  bad <- rep(NA, length(lR)/length(levels(lR)))
-  out <- data.frame(R = bad, rt = bad)
-  nr <- length(levels(lR))
-  dt <- matrix(Inf,nrow=nr,ncol=nrow(pars)/nr)
-  t0 <- pars[,"t0"]
-  pars <- pars[ok,]
-  if (!all(p_types %in% dimnames(pars)[[2]]))
-    stop("pars must have columns ",paste(p_types,collapse = " "))
-  dt[ok] <- (pars[,"b"]-pars[,"A"]*runif(dim(pars)[1]))/
-    msm::rtnorm(dim(pars)[1],pars[,"v"],pars[,"sv"],ifelse(posdrift,0,-Inf))
-  dt[dt<0] <- Inf
-  bad <- apply(dt,2,function(x){all(is.infinite(x))})
-  R <- apply(dt,2,which.min)
-  pick <- cbind(R,1:dim(dt)[2]) # Matrix to pick winner
-  # Any t0 difference with lR due to response production time (no effect on race)
-  rt <- matrix(t0,nrow=nr)[pick] + dt[pick]
-  R <- factor(levels(lR)[R],levels=levels(lR))
-  R[bad] <- NA
-  rt[bad] <- Inf
-  ok <- matrix(ok,nrow=length(levels(lR)))[1,]
-  out$R[ok] <- levels(lR)[R][ok]
-  out$R <- factor(out$R,levels=levels(lR))
-  out$rt[ok] <- rt[ok]
-  out
-}
-#### Model functions ----
-
 #' The Linear Ballistic Accumulator model
 #'
 #' Model file to estimate the Linear Ballistic Accumulator (LBA) in EMC2.
@@ -126,30 +63,7 @@ rLBA <- function(lR,pars,p_types=c("v","sv","b","A","t0"),posdrift = TRUE,
 #' # (see Table above).
 #' @export
 #'
-
-LBA <- function(){
-  list(
-    type="RACE",
-    c_name = "LBA",
-    # p_vector transform, sets sv as a scaling parameter
-    p_types=c("v" = 1,"sv" = log(1),"B" = log(1),"A" = log(0),"t0" = log(0)),
-    transform=list(func=c(v = "identity",sv = "exp", B = "exp", A = "exp",t0 = "exp")),
-    bound=list(minmax=cbind(v=c(-Inf,Inf),sv = c(0, Inf), A=c(1e-4,Inf),B=c(0,Inf),t0=c(0.05,Inf)),
-               exception=c(A=0)),
-    # Transform to natural scale
-    # Trial dependent parameter transform
-    Ttransform = function(pars,dadm) {
-      pars <- cbind(pars,b=pars[,"B"] + pars[,"A"])
-      pars
-    },
-    # Random function for racing accumulator
-    rfun=function(data,pars) rLBA(data$lR,pars,posdrift=TRUE,ok = attr(pars, "ok")),
-    # Density function (PDF) for single accumulator
-    dfun=function(rt,pars) dLBA(rt,pars,posdrift = TRUE),
-    # Probability function (CDF) for single accumulator
-    pfun=function(rt,pars) pLBA(rt,pars,posdrift = TRUE)
-  )
+LBA <- function() {
+  .race_model("LBA", c(v = 1, sv = 0, B = 0, A = -Inf, t0 = -Inf),
+    c(v = -Inf, sv = 0, A = 1e-4, B = 0, t0 = .05), c(A = 0), "v")
 }
-
-
-

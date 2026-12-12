@@ -22,8 +22,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // map_parameters
-List map_parameters(NumericMatrix candidates, List designs, SEXP constants, List bounds, List transforms, List pretransforms, int responses);
-RcppExport SEXP _EMC2_map_parameters(SEXP candidatesSEXP, SEXP designsSEXP, SEXP constantsSEXP, SEXP boundsSEXP, SEXP transformsSEXP, SEXP pretransformsSEXP, SEXP responsesSEXP) {
+List map_parameters(NumericMatrix candidates, List designs, SEXP constants, List bounds, List transforms, List pretransforms, DataFrame data, Nullable<List> trend, int responses);
+RcppExport SEXP _EMC2_map_parameters(SEXP candidatesSEXP, SEXP designsSEXP, SEXP constantsSEXP, SEXP boundsSEXP, SEXP transformsSEXP, SEXP pretransformsSEXP, SEXP dataSEXP, SEXP trendSEXP, SEXP responsesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -33,14 +33,16 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< List >::type bounds(boundsSEXP);
     Rcpp::traits::input_parameter< List >::type transforms(transformsSEXP);
     Rcpp::traits::input_parameter< List >::type pretransforms(pretransformsSEXP);
+    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< Nullable<List> >::type trend(trendSEXP);
     Rcpp::traits::input_parameter< int >::type responses(responsesSEXP);
-    rcpp_result_gen = Rcpp::wrap(map_parameters(candidates, designs, constants, bounds, transforms, pretransforms, responses));
+    rcpp_result_gen = Rcpp::wrap(map_parameters(candidates, designs, constants, bounds, transforms, pretransforms, data, trend, responses));
     return rcpp_result_gen;
 END_RCPP
 }
 // emc_likelihood
-SEXP emc_likelihood(List dadm_list, List specifications, CharacterVector coefficient_names, double min_ll);
-RcppExport SEXP _EMC2_emc_likelihood(SEXP dadm_listSEXP, SEXP specificationsSEXP, SEXP coefficient_namesSEXP, SEXP min_llSEXP) {
+SEXP emc_likelihood(List dadm_list, List specifications, CharacterVector coefficient_names, double min_ll, bool assessment);
+RcppExport SEXP _EMC2_emc_likelihood(SEXP dadm_listSEXP, SEXP specificationsSEXP, SEXP coefficient_namesSEXP, SEXP min_llSEXP, SEXP assessmentSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -48,7 +50,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< List >::type specifications(specificationsSEXP);
     Rcpp::traits::input_parameter< CharacterVector >::type coefficient_names(coefficient_namesSEXP);
     Rcpp::traits::input_parameter< double >::type min_ll(min_llSEXP);
-    rcpp_result_gen = Rcpp::wrap(emc_likelihood(dadm_list, specifications, coefficient_names, min_ll));
+    Rcpp::traits::input_parameter< bool >::type assessment(assessmentSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_likelihood(dadm_list, specifications, coefficient_names, min_ll, assessment));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -63,6 +66,37 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// emc_mapping
+SEXP emc_mapping(List data, List specifications, CharacterVector coefficients, List rows);
+RcppExport SEXP _EMC2_emc_mapping(SEXP dataSEXP, SEXP specificationsSEXP, SEXP coefficientsSEXP, SEXP rowsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type specifications(specificationsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type coefficients(coefficientsSEXP);
+    Rcpp::traits::input_parameter< List >::type rows(rowsSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_mapping(data, specifications, coefficients, rows));
+    return rcpp_result_gen;
+END_RCPP
+}
+// simulate_parameters
+List simulate_parameters(NumericMatrix candidates, DataFrame data, List specification, List model, Nullable<List> feedback, int rows_per_trial, bool keep_parameters);
+RcppExport SEXP _EMC2_simulate_parameters(SEXP candidatesSEXP, SEXP dataSEXP, SEXP specificationSEXP, SEXP modelSEXP, SEXP feedbackSEXP, SEXP rows_per_trialSEXP, SEXP keep_parametersSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type candidates(candidatesSEXP);
+    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type specification(specificationSEXP);
+    Rcpp::traits::input_parameter< List >::type model(modelSEXP);
+    Rcpp::traits::input_parameter< Nullable<List> >::type feedback(feedbackSEXP);
+    Rcpp::traits::input_parameter< int >::type rows_per_trial(rows_per_trialSEXP);
+    Rcpp::traits::input_parameter< bool >::type keep_parameters(keep_parametersSEXP);
+    rcpp_result_gen = Rcpp::wrap(simulate_parameters(candidates, data, specification, model, feedback, rows_per_trial, keep_parameters));
+    return rcpp_result_gen;
+END_RCPP
+}
 // accumulatr_context_valid
 bool accumulatr_context_valid(SEXP context);
 RcppExport SEXP _EMC2_accumulatr_context_valid(SEXP contextSEXP) {
@@ -71,68 +105,6 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type context(contextSEXP);
     rcpp_result_gen = Rcpp::wrap(accumulatr_context_valid(context));
-    return rcpp_result_gen;
-END_RCPP
-}
-// dlba
-NumericVector dlba(NumericVector t, NumericVector A, NumericVector b, NumericVector v, NumericVector sv, bool posdrift);
-RcppExport SEXP _EMC2_dlba(SEXP tSEXP, SEXP ASEXP, SEXP bSEXP, SEXP vSEXP, SEXP svSEXP, SEXP posdriftSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type t(tSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type A(ASEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type b(bSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type sv(svSEXP);
-    Rcpp::traits::input_parameter< bool >::type posdrift(posdriftSEXP);
-    rcpp_result_gen = Rcpp::wrap(dlba(t, A, b, v, sv, posdrift));
-    return rcpp_result_gen;
-END_RCPP
-}
-// plba
-NumericVector plba(NumericVector t, NumericVector A, NumericVector b, NumericVector v, NumericVector sv, bool posdrift);
-RcppExport SEXP _EMC2_plba(SEXP tSEXP, SEXP ASEXP, SEXP bSEXP, SEXP vSEXP, SEXP svSEXP, SEXP posdriftSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type t(tSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type A(ASEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type b(bSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type sv(svSEXP);
-    Rcpp::traits::input_parameter< bool >::type posdrift(posdriftSEXP);
-    rcpp_result_gen = Rcpp::wrap(plba(t, A, b, v, sv, posdrift));
-    return rcpp_result_gen;
-END_RCPP
-}
-// dWald
-NumericVector dWald(NumericVector t, NumericVector v, NumericVector B, NumericVector A, NumericVector t0);
-RcppExport SEXP _EMC2_dWald(SEXP tSEXP, SEXP vSEXP, SEXP BSEXP, SEXP ASEXP, SEXP t0SEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type t(tSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type B(BSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type A(ASEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type t0(t0SEXP);
-    rcpp_result_gen = Rcpp::wrap(dWald(t, v, B, A, t0));
-    return rcpp_result_gen;
-END_RCPP
-}
-// pWald
-NumericVector pWald(NumericVector t, NumericVector v, NumericVector B, NumericVector A, NumericVector t0);
-RcppExport SEXP _EMC2_pWald(SEXP tSEXP, SEXP vSEXP, SEXP BSEXP, SEXP ASEXP, SEXP t0SEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericVector >::type t(tSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type v(vSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type B(BSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type A(ASEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type t0(t0SEXP);
-    rcpp_result_gen = Rcpp::wrap(pWald(t, v, B, A, t0));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -323,14 +295,12 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
-    {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 7},
-    {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
+    {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 9},
+    {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 5},
     {"_EMC2_emc_likelihood_valid", (DL_FUNC) &_EMC2_emc_likelihood_valid, 1},
+    {"_EMC2_emc_mapping", (DL_FUNC) &_EMC2_emc_mapping, 4},
+    {"_EMC2_simulate_parameters", (DL_FUNC) &_EMC2_simulate_parameters, 7},
     {"_EMC2_accumulatr_context_valid", (DL_FUNC) &_EMC2_accumulatr_context_valid, 1},
-    {"_EMC2_dlba", (DL_FUNC) &_EMC2_dlba, 6},
-    {"_EMC2_plba", (DL_FUNC) &_EMC2_plba, 6},
-    {"_EMC2_dWald", (DL_FUNC) &_EMC2_dWald, 5},
-    {"_EMC2_pWald", (DL_FUNC) &_EMC2_pWald, 5},
     {"_EMC2_fft_convolve_equiv_cpp", (DL_FUNC) &_EMC2_fft_convolve_equiv_cpp, 3},
     {"_EMC2_compute_gamma_diff_hrf", (DL_FUNC) &_EMC2_compute_gamma_diff_hrf, 9},
     {"_EMC2_compute_hrf", (DL_FUNC) &_EMC2_compute_hrf, 9},

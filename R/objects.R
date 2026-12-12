@@ -4,11 +4,22 @@
 #' @param selection One of individual, mean, variance, covariance or correlation.
 #' @param scale One of coefficient, linear or natural.
 #' @param formula Optional formula retaining conditions to summarize.
+#' @param regenerate Grouping names to regenerate, for example "subjects".
+#'   NULL retains fitted effects. Applies only to selection = "individual".
+#' @param seed Random seed for effect regeneration.
 #' @return Structured arrays with joint chain and iteration dimensions.
 #' @export
-draws <- function(x, selection = "individual", scale = "natural", formula = NULL) {
+draws <- function(x, selection = "individual", scale = "natural", formula = NULL,
+                  regenerate = NULL, seed = 20260812) {
+  if (inherits(x, "byom_average")) {
+    if (!missing(selection) || !missing(scale) || !missing(formula) ||
+        !missing(regenerate) || !missing(seed))
+      stop("Define draw options inside the model average's quantity functions")
+    return(BYOM::draws(x))
+  }
   if (inherits(x, "emc")) x <- .emc_fit(x)
-  BYOM::draws(x, selection = selection, scale = scale, formula = formula)
+  BYOM::draws(x, selection = selection, scale = scale, formula = formula,
+              regenerate = regenerate, seed = seed)
 }
 
 .emc_fit <- function(x) {
@@ -54,8 +65,9 @@ draws <- function(x, selection = "individual", scale = "natural", formula = NULL
 #' @inheritParams draws
 #' @return A posterior::draws_array, ordered iteration, chain, variable.
 #' @export
-parameters <- function(x, selection = "individual", scale = "natural", formula = NULL) {
-  .as_draws_array(draws(x, selection, scale, formula))
+parameters <- function(x, selection = "individual", scale = "natural", formula = NULL,
+                       regenerate = NULL, seed = 20260812) {
+  .as_draws_array(draws(x, selection, scale, formula, regenerate, seed))
 }
 
 #' Rank diagnostics for selected parameters

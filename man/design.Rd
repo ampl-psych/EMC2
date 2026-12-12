@@ -19,7 +19,8 @@ design(
   transform = NULL,
   bound = NULL,
   parameter_design = NULL,
-  pre_transform = NULL
+  pre_transform = NULL,
+  trend = NULL
 )
 }
 \arguments{
@@ -100,7 +101,12 @@ components:
   )
   }}
 
-\item{pre_transform}{Optional coefficient link declarations before design mapping.}
+\item{trend}{A trend specification from \code{make_trend()}.}
+
+\item{pre_transform}{Optional coefficient links applied before design mapping.
+The Gaussian prior remains on the untransformed coefficients. Nonidentity
+links support fitting, simulation and individual draws; mapped population
+moments are not implemented for these links.}
 
 \item{...}{Additional, optional arguments}
 }

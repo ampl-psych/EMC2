@@ -5,36 +5,28 @@
     invisible(.Call(`_EMC2_emc2_build_info`))
 }
 
-map_parameters <- function(candidates, designs, constants, bounds, transforms, pretransforms, responses = 1L) {
-    .Call(`_EMC2_map_parameters`, candidates, designs, constants, bounds, transforms, pretransforms, responses)
+map_parameters <- function(candidates, designs, constants, bounds, transforms, pretransforms, data, trend = NULL, responses = 1L) {
+    .Call(`_EMC2_map_parameters`, candidates, designs, constants, bounds, transforms, pretransforms, data, trend, responses)
 }
 
-emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll) {
-    .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll)
+emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll, assessment = FALSE) {
+    .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll, assessment)
 }
 
 emc_likelihood_valid <- function(pointer) {
     .Call(`_EMC2_emc_likelihood_valid`, pointer)
 }
 
+emc_mapping <- function(data, specifications, coefficients, rows) {
+    .Call(`_EMC2_emc_mapping`, data, specifications, coefficients, rows)
+}
+
+simulate_parameters <- function(candidates, data, specification, model, feedback, rows_per_trial, keep_parameters) {
+    .Call(`_EMC2_simulate_parameters`, candidates, data, specification, model, feedback, rows_per_trial, keep_parameters)
+}
+
 accumulatr_context_valid <- function(context) {
     .Call(`_EMC2_accumulatr_context_valid`, context)
-}
-
-dlba <- function(t, A, b, v, sv, posdrift = TRUE) {
-    .Call(`_EMC2_dlba`, t, A, b, v, sv, posdrift)
-}
-
-plba <- function(t, A, b, v, sv, posdrift = TRUE) {
-    .Call(`_EMC2_plba`, t, A, b, v, sv, posdrift)
-}
-
-dWald <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_dWald`, t, v, B, A, t0)
-}
-
-pWald <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_pWald`, t, v, B, A, t0)
 }
 
 fft_convolve_equiv_cpp <- function(x, y, conj_flag = TRUE) {

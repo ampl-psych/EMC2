@@ -4,7 +4,8 @@
 \alias{parameters}
 \title{Convert parameters to a posterior draws array}
 \usage{
-parameters(x, selection = "individual", scale = "natural", formula = NULL)
+parameters(x, selection = "individual", scale = "natural", formula = NULL,
+  regenerate = NULL, seed = 20260812)
 }
 \arguments{
 \item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
@@ -14,6 +15,11 @@ parameters(x, selection = "individual", scale = "natural", formula = NULL)
 \item{scale}{One of coefficient, linear or natural.}
 
 \item{formula}{Optional formula retaining conditions to summarize.}
+
+\item{regenerate}{Grouping names to regenerate, for example \code{"subjects"}.
+NULL retains fitted effects. Applies only to \code{selection = "individual"}.}
+
+\item{seed}{Random seed for effect regeneration.}
 }
 \value{
 A posterior::draws_array, ordered iteration, chain, variable.

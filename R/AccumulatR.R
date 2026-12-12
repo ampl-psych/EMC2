@@ -1,3 +1,81 @@
+.race_model <- function(family, defaults, lower, exceptions, identity) {
+  bounds <- list(minmax = rbind(unname(lower), Inf))
+  dimnames(bounds$minmax) <- list(NULL, names(lower))
+  bounds$exception <- exceptions
+  links <- setNames(rep("exp", length(defaults)), names(defaults))
+  links[identity] <- "identity"
+  single <- function(rt, pars, cumulative) {
+    # For one racer a lower-censored time is its CDF, an exact time its density.
+    valid <- is.finite(rt) & rt > 0
+    out <- numeric(length(rt))
+    if (cumulative) out[is.infinite(rt) & rt > 0] <- 1
+    if (!any(valid)) return(out)
+    spec <- .race_spec(family, "response")
+    data <- data.frame(R = "response", rt = rt[valid])
+    if (cumulative) {
+      data$LC <- data$rt
+      data$missingness <- 1L
+      data$rt <- NA_real_
+    }
+    runtime <- .race_parameters(spec, pars[valid, , drop = FALSE])
+    values <- AccumulatR::log_likelihood(AccumulatR::make_context(spec),
+      AccumulatR::prepare_data(spec, data), runtime, sum = FALSE, min_ll = -Inf)
+    out[valid] <- exp(values)
+    out
+  }
+  model <- list(type = "RACE", c_name = "AccumulatR", family = family, p_types = defaults,
+    transform = list(func = links), bound = bounds,
+    dfun = function(rt, pars) single(rt, pars, FALSE),
+    pfun = function(rt, pars) single(rt, pars, TRUE),
+    rfun = function(data, pars) {
+      spec <- .race_spec(family, levels(data$lR), levels(data$RACE) %||% sort(unique(data$RACE)))
+      trials <- if (is.null(data$RACE)) NULL else data.frame(component = as.character(data$RACE))
+      out <- AccumulatR::simulate(spec, .race_parameters(spec, pars), trial_df = trials)
+      out$R <- factor(out$R, levels = levels(data$lR))
+      out[c("R", "rt")]
+    })
+  if (family != "lognormal")
+    model$Ttransform <- function(pars, dadm) cbind(pars, b = pars[, "B"] + pars[, "A"])
+  model
+}
+
+# These standalone model functions take natural-scale parameters.
+.race_parameters <- function(spec, pars) {
+  slots <- unname(spec$prep$parameter_lookup)
+  slots <- setdiff(unique(slots), "t0")
+  if ("B" %in% slots && !"B" %in% colnames(pars)) pars <- cbind(pars, B = pars[, "b"] - pars[, "A"])
+  if ("s" %in% slots && !"s" %in% colnames(pars)) pars <- cbind(pars, s = 1)
+  cbind(q = 0, t0 = pars[, "t0"], pars[, slots, drop = FALSE])
+}
+
+# Response levels and variable race sizes are known when the design is built.
+.race_spec <- function(family, responses, sizes = NULL) {
+  responses <- as.character(responses)
+  if (!length(responses)) stop("Race models require response levels")
+  ids <- paste0("acc", seq_along(responses))
+  spec <- AccumulatR::race_spec()
+  for (i in seq_along(ids)) {
+    spec <- AccumulatR::add_accumulator(spec, ids[i], family)
+    spec <- AccumulatR::add_outcome(spec, responses[i], ids[i])
+  }
+  if (length(sizes)) {
+    sizes <- as.character(sizes)
+    counts <- match(sizes, as.character(seq_along(ids)))
+    if (anyNA(counts)) stop("RACE must give the number of active response options")
+    for (i in seq_along(counts))
+      spec <- AccumulatR::add_component(spec, sizes[i], ids[seq_len(counts[i])])
+  }
+  AccumulatR::finalize_model(spec)
+}
+
+.bind_race <- function(model, responses, sizes) {
+  provider <- AccumulatR_model(.race_spec(model$family, responses, sizes))()
+  # Once bound, simulation can reuse the prepared observation mapping.
+  model$rfun <- NULL
+  provider[names(model)] <- model
+  provider
+}
+
 .accumulatr_profile <- function(model, internal) {
   prep <- model$prep
   if (internal %in% names(prep$shared_triggers)) {
@@ -165,9 +243,8 @@
   runtime
 }
 
-.accumulatr_prepare_subject <- function(data, model, bridge) {
-  prepared <- AccumulatR::prepare_data(model, data)
-  prepared$lR <- factor(prepared$racer, levels = names(model$prep$accumulators))
+.accumulatr_prepare_subject <- function(data, model, bridge, simulation) {
+  prepared <- if (simulation) data else AccumulatR::prepare_data(model, data)
   attr(prepared, "AccumulatR_bridge") <- list(
     bridge = .accumulatr_runtime_recipe(model, prepared, bridge)
   )
@@ -200,12 +277,15 @@ AccumulatR_model <- function(model) {
       seq_len(nrow(trial_data) / n_accumulators),
       each = n_accumulators
     )
-    AccumulatR::simulate(
+    out <- AccumulatR::simulate(
       model,
       runtime,
       trial_df = trial_data,
       keep_component = TRUE
     )
+    for (name in grep("^R[0-9]*$", names(out), value = TRUE))
+      out[[name]] <- factor(out[[name]], levels = unique(names(model$prep$outcomes)))
+    out
   }
   ranks <- model$prep$observation$n_outcomes
   ranked_columns <- if (ranks > 1L) {

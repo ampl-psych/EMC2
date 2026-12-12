@@ -9,12 +9,13 @@
   n_post = 50L,
   n_cores = 1L,
   prior = FALSE,
-  new_individuals = FALSE,
+  regenerate = NULL,
   seed = NULL,
   data = NULL,
   expand = 1L,
   functions = NULL,
-  return_trialwise_parameters = FALSE
+  return_trialwise_parameters = FALSE,
+  feedback = NULL
 )
 }
 \arguments{
@@ -26,7 +27,10 @@
 
 \item{prior}{Generate draws from the declared prior instead of the posterior.}
 
-\item{new_individuals}{Generate new random effects conditional on each draw.}
+\item{regenerate}{NULL retains fitted effects. Grouping names regenerate
+only those groups, for example \code{"subjects"}.
+Unselected effects stay aligned with the same posterior draw. With
+\code{prior = TRUE}, all effects are generated from the prior.}
 
 \item{seed}{Optional random seed.}
 
@@ -37,6 +41,8 @@
 \item{functions}{Named functions creating observation covariates.}
 
 \item{return_trialwise_parameters}{Attach mapped observation parameters.}
+
+\item{feedback}{Native post-trial feedback from \code{register_feedback()}.}
 }
 \value{
 Simulated data with postn and attributes pars and draw_indices.
@@ -45,4 +51,9 @@ Simulated data with postn and attributes pars and draw_indices.
 Each replicated data set uses one joint draw for every participant.
 New individuals regenerate Gaussian effects conditional on that population
 draw at the model's existing grouping identities and covariates.
+}
+\details{
+Sequential feedback follows \code{make_data()}. Trend state resets for every
+participant and replicated data set. \code{n_cores} distributes participants
+across independent processes; trials within a participant run in order.
 }

@@ -62,11 +62,26 @@ model_expand_rows <- function(data, model, matchfun = NULL, simulate = FALSE,
     }
     return(data)
   }
-  add_accumulators(
+  race <- identical(model_list$type, "RACE") && !is.null(model_list$spec)
+  if (race) {
+    labels <- names(model_list$spec$prep$outcomes)
+    if (!identical(levels(data$R), labels)) {
+      if (any(!is.na(data$R) & !data$R %in% labels))
+        stop("Observed response outside the design's response levels")
+      data$R <- factor(data$R, levels = labels)
+    }
+  }
+  data <- add_accumulators(
     data,
     matchfun = matchfun,
     simulate = simulate,
     type = model_type(model_list),
     Fcovariates = covariates
   )
+  if (race) {
+    ids <- names(model_list$spec$prep$accumulators)
+    data$racer <- factor(ids[as.integer(data$lR)], levels = ids)
+    if (!is.null(data$RACE)) data$component <- as.character(data$RACE)
+  }
+  data
 }

@@ -12,7 +12,8 @@ make_data(
   expand = 1L,
   functions = NULL,
   covariates = NULL,
-  return_trialwise_parameters = FALSE
+  return_trialwise_parameters = FALSE,
+  feedback = NULL
 )
 }
 \arguments{
@@ -32,6 +33,8 @@ or a fitted EMC2 object whose posterior medians are used.}
 \item{covariates}{Covariate values for a balanced simulation grid.}
 
 \item{return_trialwise_parameters}{Attach mapped observation parameters.}
+
+\item{feedback}{Native post-trial feedback from \code{register_feedback()}.}
 }
 \value{
 A data frame of simulated observations.
@@ -40,4 +43,12 @@ A data frame of simulated observations.
 Uses the observation design in data, or a balanced grid with n_trials per
 cell. Coefficient mapping and links are evaluated by BYOM; the cognitive
 model supplies the random generator.
+}
+\details{
+Trends using \code{R}, \code{rt} or higher-rank response/time columns automatically
+use generated outcomes. Supply \code{feedback} for derived outcomes such as
+rewards. Sequential simulation supports DDM, LNR, LBA, RDM, multinomial logit,
+ordered probit/logit and AccumulatR models. State resets for each participant.
+With \code{return_trialwise_parameters = TRUE}, \code{trialwise_feedback} also
+retains feedback on the expanded accumulator rows.
 }

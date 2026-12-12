@@ -25,7 +25,7 @@ plot.emc <- function(x, ...) plot_pars(x, ...)
 .joint_draws <- function(fit, n) {
   shape <- dim(fit$draws$fixed)
   indices <- sample.int(shape[1L] * shape[2L], n, replace = TRUE)
-  fit$draws <- lapply(fit$draws, function(a) {
+  fit$draws <- lapply(fit$draws[c("fixed", "effects", "covariance")], function(a) {
     if (is.null(a)) return(NULL)
     dimensions <- dim(a)
     labels <- dimnames(a)
@@ -59,15 +59,18 @@ plot.emc <- function(x, ...) plot_pars(x, ...)
 #' @param n_post Number of replicated data sets.
 #' @param n_cores Number of simulation processes.
 #' @param prior Generate draws from the declared prior instead of the posterior.
-#' @param new_individuals Generate new random effects conditional on each draw.
+#' @param regenerate NULL retains fitted effects. Grouping names regenerate
+#'   only those groups, for example "subjects".
+#'   Unselected effects stay aligned with the same posterior draw. With
+#'   prior = TRUE, all effects are generated from the prior.
 #' @param seed Optional random seed.
 #' @param data Optional simulation data, with the model's participant identities.
 #' @inheritParams make_data
 #' @return Simulated data with postn and attributes pars and draw_indices.
 #' @export
 predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
-                        new_individuals = FALSE, seed = NULL, data = NULL,
-                        expand = 1L, functions = NULL, return_trialwise_parameters = FALSE) {
+                        regenerate = NULL, seed = NULL, data = NULL,
+                        expand = 1L, functions = NULL, return_trialwise_parameters = FALSE, feedback = NULL) {
   if (length(n_post) != 1L || !is.finite(n_post) || n_post < 1 || n_post != floor(n_post))
     stop("n_post must be a positive integer")
   if (!is.null(seed)) set.seed(seed)
@@ -75,27 +78,32 @@ predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
     selected <- list(fit = BYOM::sample_prior(object$model, n_post, seed = sample.int(.Machine$integer.max, 1L)),
                      indices = data.frame(.chain = 1L, .iteration = seq_len(n_post)))
   } else selected <- .joint_draws(.emc_fit(object), n_post)
-  if (new_individuals && !prior)
-    selected$fit <- BYOM::new_individuals(selected$fit, seed = sample.int(.Machine$integer.max, 1L))
-  alpha <- BYOM::coefficient_draws(selected$fit)
+  if (prior) regenerate <- NULL
+  alpha <- BYOM::coefficient_draws(selected$fit, regenerate = regenerate,
+    seed = if (is.null(regenerate)) 0 else sample.int(.Machine$integer.max, 1L))
   if (is.null(data)) data <- object$data
   subjects <- dimnames(alpha)[[3L]]
   model <- object$design$model()
+  if (.feedback_mode(model, feedback)) {
+    .check_feedback(object$design, feedback)
+    model$trend <- .prepare_trend(model$trend)
+    if (!is.null(feedback)) .native_pointer(feedback$source, "feedback_pointer")
+  }
   prepared <- .prepare_simulation(object$design, model, data, subjects,
                                    expand = expand, functions = functions)
   columns <- object$parameter_columns
   coefficient_names <- names(sampled_pars(object$design))
+  simulated_subjects <- unique(as.character(data$subjects))
   pars <- lapply(seq_len(n_post), function(i) {
     out <- matrix(alpha[1L, i, , columns, drop = FALSE], length(subjects), length(columns),
                   dimnames = list(subjects, coefficient_names))
-    out[unique(as.character(data$subjects)), , drop = FALSE]
+    out[simulated_subjects, , drop = FALSE]
   })
   simulate <- function(subject) {
     candidates <- matrix(alpha[1L, , subject, columns, drop = FALSE], n_post, length(columns),
                           dimnames = list(NULL, coefficient_names))
     rows <- prepared[[subject]]
-    mapped <- mapped_parameters(candidates, rows, model)
-    lapply(mapped, function(p) .simulate_subject(rows, p, model, return_trialwise_parameters))
+    .simulate_candidates(candidates, rows, model, return_trialwise_parameters, feedback)
   }
   simulated <- auto_mclapply(names(prepared), simulate, mc.cores = n_cores)
   failed <- vapply(simulated, inherits, logical(1L), "try-error")
@@ -108,6 +116,9 @@ predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
   if (return_trialwise_parameters)
     attr(result, "trialwise_parameters") <- lapply(seq_len(n_post), function(i)
       do.call(rbind, lapply(simulated, function(s) attr(s[[i]], "trialwise_parameters"))))
+  if (return_trialwise_parameters && .feedback_mode(model, feedback))
+    attr(result, "trialwise_feedback") <- lapply(seq_len(n_post), function(i)
+      do.call(rbind, lapply(simulated, function(s) attr(s[[i]], "trialwise_feedback"))))
   result
 }
 
