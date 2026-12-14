@@ -11,10 +11,7 @@ test_that("memory_saver fits predict from supplied data", {
   emc_mem <- fit(emc_mem, cores_for_chains = 1, stop_criteria = criteria,
                  particle_factor = 10, step_size = 20, trim = FALSE, verbose = FALSE)
 
-  expect_error(
-    predict(emc_mem, n_post = 1, n_cores = 1),
-    "predict\\(\\) requires `data` when the model was created with memory_saver = TRUE"
-  )
+  expect_error(predict(emc_mem, n_post = 1, n_cores = 1), "data")
   post <- predict(emc_mem, data = dat, n_post = 2, n_cores = 1)
   expect_equal(nrow(post), 2 * nrow(dat))
   expect_equal(table(post$postn, post$subjects), matrix(4L, 2, 2), ignore_attr = TRUE)

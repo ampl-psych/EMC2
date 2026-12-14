@@ -1,6 +1,3 @@
-RNGkind("L'Ecuyer-CMRG")
-set.seed(123)
-
 test_that("information criteria and model weights agree with fixed likelihoods", {
   y <- c(-1.2, -.7, -.3, .4, .6)
   dat <- data.frame(subjects = factor(c("a", "a", "b", "b", "b")),
@@ -50,10 +47,15 @@ test_that("information criteria and model weights agree with fixed likelihoods",
   }
 })
 
-test_that("savage-dickey", {
-  expect_snapshot(
-    round(hypothesis(samples_LNR, parameter = "m", do_plot = F, H0 = -1), 2))
-  expect_snapshot(
-    round(hypothesis(samples_LNR, fun = function(d) d["m"] - d["m_lMd"],
-                  H0 = -0.5, do_plot = F), 2))
+test_that("Savage-Dickey ratios use the prior and posterior of the requested effect", {
+  withr::local_seed(123)
+  mu <- get_pars(samples_LNR, selection = "mu", merge_chains = TRUE, return_mcmc = FALSE)
+  # Independent N(0,1) priors give a difference with variance 2. Allow for
+  # Monte Carlo error in the estimated prior density used by hypothesis().
+  ratio <- function(x, h0, sd) dnorm(h0, sd = sd) / approxfun(density(x))(h0)
+  direct <- hypothesis(samples_LNR, parameter = "m", H0 = -1, do_plot = FALSE)
+  contrast <- hypothesis(samples_LNR, fun = function(d) d["m"] - d["m_lMd"],
+                         H0 = -.5, do_plot = FALSE)
+  expect_lt(abs(direct / ratio(mu["m", ], -1, 1) - 1), .15)
+  expect_lt(abs(contrast / ratio(mu["m", ] - mu["m_lMd", ], -.5, sqrt(2)) - 1), .15)
 })

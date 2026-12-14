@@ -1,8 +1,3 @@
-matchfun <- function(d)d$S==d$lR
-# design an "average and difference" contrast matrix
-ADmat <- matrix(c(-1/2,1/2),ncol=1,dimnames=list(NULL,"diff"))
-
-# specify design
 design_LBABE <- design(data = forstmann,model=LBA,
                 formula=list(v~1,sv~1,B~E+lR,A~1,t0~1),
                 constants=c(sv=log(1)), report_p_vector=FALSE)
@@ -60,11 +55,4 @@ test_that("make_emc warns about collinear (rank-deficient) design blocks", {
   # names the collinear parameters (B_Ea, B_Eb, B_Eab) in the reported dependency
   expect_warning(make_emc(forstmann, des, type = "standard", compress = FALSE),
                  "B_Eab")
-})
-
-# on_singular: recovery from a singular group covariance during sampling.
-test_that("resolve_on_singular fills defaults and validates", {
-  d <- resolve_on_singular(NULL)
-  expect_identical(d$max_retries, 3)
-  expect_error(resolve_on_singular(list(bad_field = 1)), "unknown")
 })

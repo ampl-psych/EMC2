@@ -39,8 +39,7 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr
 Suggests: 
-    testthat (>= 3.0.0),
-    vdiffr,
+    testthat (>= 3.1.7),
     withr,
     knitr,
     rmarkdown,

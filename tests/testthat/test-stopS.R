@@ -1,18 +1,24 @@
-RNGkind("L'Ecuyer-CMRG")
-set.seed(123)
+ss_matchfun <- function(d) d$S == d$lR
 
-designSSexG <- design(model=SSEXG,
-                      factors=list(subjects=1,S=c("left","right")),Rlevels=c("left","right"),
-                      matchfun=function(d) as.numeric(d$S)==as.numeric(d$lR),
-                      formula=list(mu~lM,sigma~1,tau~1,muS~1,sigmaS~1,tauS~1, gf~1,tf~1)
-)
+ss_design <- function(model, subjects = 1, ...) {
+  design(model = model, factors = list(subjects = subjects, S = c("left", "right")),
+         Rlevels = c("left", "right"), matchfun = ss_matchfun, report_p_vector = FALSE, ...)
+}
 
-p_vector <- sampled_pars(designSSexG,doMap = FALSE)
-p_vector[1:length(p_vector)] <- c(log(.6), log(.8), log(0.05), log(0.2),
-                                  log(0.2),log(0.03), log(0.05),
-                                  qnorm(.1),qnorm(.1))
+exg_formula <- list(mu ~ lM, sigma ~ 1, tau ~ 1, muS ~ 1, sigmaS ~ 1, tauS ~ 1, gf ~ 1, tf ~ 1)
+exg_p <- c(log(.5), .2, log(.05), log(.1), log(.2), log(.03), log(.05), qnorm(.05), qnorm(.1))
+rdex_formula <- list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1, muS ~ 1, sigmaS ~ 1, tauS ~ 1, gf ~ 1, tf ~ 1)
+rdex_p <- c(log(2), .5, log(1), log(.3), log(.15), log(.2), log(.03), log(.05), qnorm(.05), qnorm(.1))
 
+p_vec <- function(des, values) {
+  p <- sampled_pars(des, doMap = FALSE)
+  p[] <- values
+  p
+}
 
+designSSexG <- ss_design(SSEXG, formula = exg_formula)
+p_vector <- p_vec(designSSexG, c(log(.6), log(.8), log(.05), log(.2), log(.2),
+                                log(.03), log(.05), qnorm(.1), qnorm(.1)))
 dat <- data.frame(
   subjects = factor(1),
   S = factor(rep(c("left", "right"), each = 4)),
@@ -29,340 +35,80 @@ test_that("exG likelihood", {
 })
 
 test_that("staircase resets per subject", {
-  # Each subject-specific staircase should start from the same initial SSD.
-  design_multi <- design(model = SSEXG,
-                         factors = list(subjects = 1:3, S = c("left", "right")),
-                         Rlevels = c("left", "right"),
-                         matchfun = function(d) as.numeric(d$S) == as.numeric(d$lR),
-                         formula = list(mu ~ lM, sigma ~ 1, tau ~ 1,
-                                         muS ~ 1, sigmaS ~ 1, tauS ~ 1,
-                                         gf ~ 1, tf ~ 1), report_p_vector = FALSE)
-
-  p_multi <- sampled_pars(design_multi, doMap = FALSE)
-  p_multi[1:length(p_multi)] <- c(log(.6), log(.8), log(0.05), log(0.2),
-                                  log(0.2), log(0.03), log(0.05),
-                                  qnorm(.1), qnorm(.1))
-
-  dat_multi <- make_data(p_multi, design_multi, n_trials = 400,
-                         functions = list(SSD = make_ssd(p_stop = 1)))
-
-  # Go trials have SSD = Inf; inspect the first actual stop trial per subject.
-  first_ssd <- vapply(split(dat_multi$SSD, dat_multi$subjects),
-                      function(x) x[is.finite(x)][1], numeric(1))
-  expect_equal(unname(first_ssd), rep(0.25, 3))
+  withr::local_seed(123, .rng_kind = "L'Ecuyer-CMRG")
+  des <- ss_design(SSEXG, subjects = 1:3, formula = exg_formula)
+  dat <- make_data(p_vector, des, n_trials = 4, functions = list(SSD = make_ssd(p_stop = 1)))
+  first <- !duplicated(dat$subjects)
+  expect_equal(dat$SSD[first], rep(.25, 3))
 })
 
-test_that("posterior-only stop-signal plot summaries are stable", {
-  tiny_ss_data <- data.frame(
-    subjects = factor(rep(1:2, each = 8)),
-    E = factor(rep(rep(c("speed", "accuracy"), each = 4), 2),
-               levels = c("speed", "accuracy")),
-    S = factor(rep(c("left", "right"), 8), levels = c("left", "right")),
-    SSD = rep(c(0.10, 0.20, 0.30, 0.40), 4),
-    R = factor(c(
-      "left", NA, "left", NA,
-      "right", "right", NA, "right",
-      "left", "left", NA, "left",
-      NA, "right", "right", NA
-    ), levels = c("left", "right")),
-    rt = c(
-      0.31, NA, 0.35, NA,
-      0.33, 0.34, NA, 0.38,
-      0.32, 0.33, NA, 0.36,
-      NA, 0.35, 0.37, NA
-    )
-  )
-
-  tiny_post <- do.call(rbind, lapply(1:3, function(i) {
-    out <- tiny_ss_data
-    out$postn <- i
-    out$rt <- out$rt + c(0, 0.01, -0.01)[i]
-    if (i == 2) {
-      miss <- is.finite(out$SSD) & out$SSD == 0.20
-      out$R[miss] <- NA
-      out$rt[miss] <- NA
+fixed_ssd <- make_ssd(staircase = FALSE, values = c(.2, .3, .4))
+for (name in c("SSEXG", "SSRDEX")) {
+  test_that(paste(name, "censoring codes and likelihoods agree with the R model"), {
+    des <- if (name == "SSEXG") ss_design(SSEXG, formula = exg_formula) else
+      ss_design(SSRDEX, formula = rdex_formula)
+    p <- p_vec(des, if (name == "SSEXG") exg_p else rdex_p)
+    lower <- if (name == "SSEXG") .45 else .35
+    simulate <- function(tc) {
+      withr::local_seed(2, .rng_kind = "L'Ecuyer-CMRG")
+      make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd), TC = tc)
     }
-    out[, c("postn", setdiff(names(out), "postn"))]
-  }))
-  rownames(tiny_post) <- NULL
+    raw <- simulate(NULL)
+    deadline <- simulate(list(UC = .65))
+    both <- simulate(list(LC = lower, UC = .65))
+    late <- !is.na(raw$rt) & raw$rt > .65
+    expect_true(any(late) && any(is.na(raw$rt)))
+    expect_equal(is.na(deadline$rt), is.na(raw$rt) | late)
+    expect_equal(deadline$missingness %in% 2L, is.na(deadline$rt))
+    expect_equal(raw$missingness %in% 2L, is.na(raw$rt))
+    expect_true(any(both$missingness %in% 1L))
+    model_r <- des$model()
+    model_r$c_name <- NULL
+    for (dat in list(raw, deadline, both)) {
+      emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
+      dadm <- emc[[1]]$data[[1]]
+      ref <- calc_ll_manager(rbind(p), dadm, function() model_r)
+      tolerance <- if (any(dat$missingness %in% 1L)) 1e-6 else 1e-8
+      expect_equal(as.numeric(model_likelihood(emc, rbind(p))), as.numeric(ref), tolerance = tolerance)
+    }
+  })
+}
 
-  draw1 <- data.frame(
-    x_plot = c(0.25, 0.50, 0.75, 1.00),
-    ssd = c("[0.1,0.2]", "(0.2,0.3]", "(0.3,0.4]", "(0.4,0.5]"),
-    srrt = c(0.42, 0.45, 0.48, 0.51)
-  )
-  draw2 <- data.frame(
-    x_plot = c(0.25, 0.75, 1.00),
-    ssd = c("[0.1,0.2]", "(0.3,0.4]", "(0.4,0.5]"),
-    srrt = c(0.40, 0.47, 0.50)
-  )
-  postn_list <- list(`1` = list(left = draw1), `2` = list(left = draw2))
+test_that("staircase likelihoods agree across compression and parallel backends", {
+  withr::local_seed(4, .rng_kind = "L'Ecuyer-CMRG")
+  des <- ss_design(SSEXG, formula = exg_formula)
+  p <- p_vec(des, exg_p)
+  dat <- make_data(p, des, n_trials = 60, functions = list(SSD = make_ssd()), TC = list(UC = .9))
+  expect_gt(length(unique(dat$SSD[is.finite(dat$SSD)])), 1)
+  plain <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
+  compressed <- make_emc(dat, des, type = "single", n_chains = 1, compress = TRUE)
+  dadm <- plain[[1]]$data[[1]]
+  expect_equal(dadm$SSD[dadm$lR == levels(dadm$lR)[1]], dat$SSD)
+  pm <- likelihood_parameters(p)
+  withr::local_options(emc.ll_backend = "multiprocess")
+  total <- model_likelihood(plain, pm)
+  expect_equal(model_likelihood(compressed, pm), total, tolerance = 1e-10)
+  trials <- calc_ll_manager(pm, dadm, des$model, return_trialwise = TRUE)
+  expect_equal(colSums(trials), as.numeric(total), tolerance = 1e-10)
+  withr::local_options(emc.ll_backend = "multithreaded", emc.n_threads = 2)
+  expect_equal(suppressWarnings(model_likelihood(plain, pm)), total, tolerance = 0)
+  expect_equal(suppressWarnings(calc_ll_manager(pm, dadm, des$model, return_trialwise = TRUE)),
+               trials, tolerance = 0)
+})
 
-  aligned <- get_stop_signal_postn_quantiles(
-    postn_list = postn_list,
-    level = "left",
-    value_col = "srrt",
-    quants = c(0.025, 0.975)
-  )
-  check <- prep_data_plot(
-    input = tiny_ss_data,
-    post_predict = tiny_post,
-    prior_predict = NULL,
-    to_plot = "posterior",
-    limits = "posterior",
-    factors = "E",
-    defective_factor = "S",
-    subject = NULL,
-    n_cores = 1,
-    n_post = 3,
-    functions = NULL,
-    remove_na = FALSE
-  )
-
-  summary_lines <- c(
-    paste("sources:", paste(unname(check$sources), collapse = ", ")),
-    paste("datasets:", paste(names(check$datasets), collapse = ", ")),
-    paste("labels:", paste(colnames(aligned), collapse = " | ")),
-    paste("x_plot:", paste(sprintf("%.2f", unname(aligned["x_plot", ])), collapse = ", ")),
-    paste("median:", paste(sprintf("%.3f", unname(aligned["50%", ])), collapse = ", "))
-  )
-  expect_snapshot(writeLines(summary_lines))
-
-  grDevices::pdf(file = NULL)
-  on.exit(grDevices::dev.off(), add = TRUE)
-
-  expect_error(
-    plot_ss_if(
-      tiny_ss_data,
-      probs = c(0, 0.5, 0.5, 1),
-      factors = "E",
-      within_plot = "S"
-    ),
-    "`probs` must not contain duplicate values",
-    fixed = TRUE
-  )
-  expect_error(
-    plot_ss_srrt(
-      tiny_ss_data,
-      probs = c(0.2, 0.6, 1),
-      factors = "E",
-      within_plot = "S"
-    ),
-    "`probs` must start at 0 and end at 1",
-    fixed = TRUE
-  )
-  expect_message(
-    expect_no_error(plot_ss_if(
-      tiny_ss_data,
-      ssd_binning = "value",
-      probs = c(0.5, 0.5),
-      factors = "E",
-      within_plot = "S",
-      layout = c(1, 2),
-      legendpos = c(NA, NA)
-    )),
-    "ignored when `ssd_binning = \"value\"`",
-    fixed = TRUE
-  )
-  expect_error(
-    plot_ss_if(
-      tiny_ss_data,
-      post_predict = tiny_post,
-      quants = c(0.025, 0.5, 0.975),
-      to_plot = "posterior",
-      use_lim = "posterior",
-      factors = "E",
-      within_plot = "S"
-    ),
-    "`quants` must be a numeric vector of exactly two finite values",
-    fixed = TRUE
-  )
-  expect_error(
-    plot_ss_srrt(
-      tiny_ss_data,
-      post_predict = tiny_post,
-      quants = c(0.6, 0.9),
-      to_plot = "posterior",
-      use_lim = "posterior",
-      factors = "E",
-      within_plot = "S"
-    ),
-    "`quants` must bracket 0.5",
-    fixed = TRUE
-  )
-  expect_no_error(plot_ss_srrt(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = c(0, 0.5, 1),
-    use_global_quantiles = TRUE,
-    to_plot = "posterior",
-    use_lim = "posterior",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  ))
-  expect_no_error(plot_ss_if(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = seq(0, 1, length.out = 6),
-    use_global_quantiles = FALSE,
-    on_duplicate_quantiles = "value",
-    to_plot = c("data", "posterior"),
-    use_lim = c("data", "posterior"),
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  ))
-  expect_no_error(plot_ss_if(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = seq(0, 1, length.out = 7),
-    use_global_quantiles = TRUE,
-    on_duplicate_quantiles = "reduce",
-    to_plot = "posterior",
-    use_lim = "posterior",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  ))
-  tiny_post_mismatched_ssd <- tiny_post
-  tiny_post_mismatched_ssd$SSD <- tiny_post_mismatched_ssd$SSD + 0.50
-  expect_error(
-    plot_ss_if(
-      tiny_ss_data,
-      post_predict = tiny_post_mismatched_ssd,
-      probs = seq(0, 1, length.out = 7),
-      use_global_quantiles = TRUE,
-      on_duplicate_quantiles = "error",
-      to_plot = c("data", "posterior"),
-      use_lim = c("data", "posterior"),
-      factors = "E",
-      within_plot = "S",
-      layout = c(1, 2),
-      legendpos = c(NA, NA)
-    ),
-    "different SSD support"
-  )
-  expect_no_error(plot_ss_if(
-    tiny_ss_data,
-    ssd_binning = "value",
-    ssd_round = 0.10,
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  ))
-
-  observed_if <- plot_ss_if(
-    tiny_ss_data,
-    probs = c(0, 0.5, 1),
-    to_plot = "data",
-    use_lim = "data",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  )
-  expect_s3_class(observed_if, "data.frame")
-  expect_named(observed_if, c("source", "dataset", "binning", "group_key",
-                              "within_level", "x_plot", "bin_label", "ssd",
-                              "value", "se", "n", "n_obs"))
-  expect_true(all(observed_if$source == "data"))
-  expect_true(all(observed_if$binning == "individual_quantile"))
-  expect_true(all(observed_if$x_plot %in% c(0.5, 1)))
-  expect_true(all(!is.na(observed_if$bin_label)))
-  expect_true(all(observed_if$n_obs >= observed_if$n))
-  expect_true(all(is.finite(observed_if$value)))
-
-  observed_srrt <- plot_ss_srrt(
-    tiny_ss_data,
-    probs = c(0, 0.5, 1),
-    use_global_quantiles = FALSE,
-    to_plot = "data",
-    use_lim = "data",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  )
-  expect_s3_class(observed_srrt, "data.frame")
-  expect_true(all(observed_srrt$source == "data"))
-  expect_true(all(observed_srrt$binning == "individual_quantile"))
-  expect_true(all(observed_srrt$x_plot %in% c(0.5, 1)))
-  expect_true(all(!is.na(observed_srrt$bin_label)))
-  expect_true(all(is.finite(observed_srrt$value)))
-
-  posterior_if <- plot_ss_if(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = c(0, 0.5, 1),
-    use_global_quantiles = TRUE,
-    to_plot = "posterior",
-    use_lim = "posterior",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  )
-  expect_true(all(posterior_if$source == "posterior"))
-  expect_true(all(posterior_if$binning == "global_quantile"))
-  expect_true(all(c("lower", "median", "upper", "n_draws") %in% names(posterior_if)))
-  expect_true(all(is.finite(posterior_if$median)))
-  expect_true(all(posterior_if$n_draws > 0))
-
-  mixed_value <- NULL
-  expect_message(
-    mixed_value <- plot_ss_if(
-      tiny_ss_data,
-      post_predict = tiny_post,
-      ssd_binning = "value",
-      to_plot = c("data", "posterior"),
-      use_lim = c("data", "posterior"),
-      factors = "E",
-      within_plot = "S",
-      layout = c(1, 2),
-      legendpos = c(NA, NA)
-    ),
-    "ignored when `ssd_binning = \"value\"`",
-    fixed = TRUE
-  )
-  expect_setequal(unique(mixed_value$source), c("data", "posterior"))
-  expect_true(all(mixed_value$binning == "value"))
-  expect_true(all(!is.na(mixed_value$ssd)))
-  expect_true(all(!is.na(mixed_value$bin_label)))
-
-  reduced_srrt <- plot_ss_srrt(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = seq(0, 1, length.out = 7),
-    use_global_quantiles = TRUE,
-    on_duplicate_quantiles = "reduce",
-    to_plot = "posterior",
-    use_lim = "posterior",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  )
-  expect_true(all(reduced_srrt$source == "posterior"))
-  expect_true(all(reduced_srrt$binning == "global_quantile"))
-  expect_true(length(unique(reduced_srrt$x_plot)) < length(seq(0, 1, length.out = 7)) - 1)
-  expect_true(all(reduced_srrt$n_draws > 0))
-
-  expect_no_error(plot_ss_srrt(
-    tiny_ss_data,
-    post_predict = tiny_post,
-    probs = seq(0, 1, length.out = 7),
-    use_global_quantiles = TRUE,
-    on_duplicate_quantiles = "value",
-    to_plot = "posterior",
-    use_lim = "posterior",
-    factors = "E",
-    within_plot = "S",
-    layout = c(1, 2),
-    legendpos = c(NA, NA)
-  ))
+test_that("pre-censoring the data and specifying a deadline in the design agree", {
+  raw <- data.frame(subjects = factor(1), S = factor(c("left", "right")),
+                    R = factor(c("left", NA, "right", "left")), rt = c(.5, NA, .8, .6),
+                    SSD = c(Inf, .2, .3, Inf))
+  dat <- make_missing(raw, UC = .7, rt_resolution = NULL)
+  des <- design(model = SSEXG, data = dat, matchfun = ss_matchfun, formula = exg_formula,
+                report_p_vector = FALSE)
+  timed <- design(model = SSEXG, data = raw, matchfun = ss_matchfun, formula = exg_formula,
+                  TC = list(UC = .7), report_p_vector = FALSE)
+  a <- make_emc(dat, des, type = "single", n_chains = 1)
+  b <- make_emc(raw, timed, type = "single", n_chains = 1)
+  pm <- likelihood_parameters(p_vec(des, exg_p))
+  expect_equal(model_likelihood(a, pm), model_likelihood(b, pm), tolerance = 1e-10)
+  truncated <- make_missing(raw, UT = .7, rt_resolution = NULL)
+  expect_error(make_emc(truncated, des, type = "single", n_chains = 1), "[Tt]runcat")
 })

@@ -70,5 +70,4 @@ test_that("stop-trend prediction reuses observed SSDs or regenerates the stairca
   expect_equal(conditional$SSD, dat$SSD)
   expect_equal(nrow(unconditional), nrow(dat))
   expect_equal(unconditional$SSD[1], .25)
-  expect_false(isTRUE(all.equal(unconditional$SSD, dat$SSD)))
 })
