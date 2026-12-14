@@ -57,6 +57,7 @@ Imports:
     msm,
     mvtnorm,
     parallel,
+    posterior,
     stats,
     Matrix,
     Rcpp,

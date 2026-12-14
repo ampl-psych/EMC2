@@ -465,10 +465,11 @@ concat_emc <- function(emc1, emc2, step_size, stage){
   for(i in 1:length(emc1)){
     sampled_objects <- list(emc1[[i]]$samples, emc2[[i]]$samples)
     keys <- unique(unlist(lapply(sampled_objects, names)))
-    sampled_objects <- do.call(mapply, c(abind, lapply(sampled_objects, '[', keys)))
+    sampled_objects <- setNames(do.call(mapply, c(abind, lapply(sampled_objects, '[', keys))), keys)
     sampled_objects$idx <- sum(sampled_objects$idx)
     attr(sampled_objects, "pm_settings") <- attr(emc2[[i]]$samples, "pm_settings")
     attr(sampled_objects, "scale_move") <- attr(emc2[[i]]$samples, "scale_move")
+    attr(sampled_objects, "extra_moves") <- attr(emc2[[i]]$samples, "extra_moves")
     attr(sampled_objects, "rng") <- attr(emc2[[i]]$samples, "rng")
     out_samples[[i]]$samples <- sampled_objects
     out_samples[[i]]$samples$last_theta_var_inv <- emc2[[i]]$samples$last_theta_var_inv

@@ -564,6 +564,14 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #' or 1000 iterations are reached. ``options(emc.adapt_converge = FALSE)`` disables
 #' this extra condition. The ``sample`` proposals are then built and fixed.
 #'
+#' If mixing is poor, ``adapt`` compares coupled subject proposals and covariance
+#' rotations in two rounds of 50 iterations per schedule. Each round measures
+#' multi-chain ESS and mean squared jump distance per second. Squared jumps
+#' are divided by each parameter's variance over the previous 250 adaptation
+#' draws per chain. The lowest rate across parameters is used for each measure.
+#' A more expensive schedule must improve both rates beyond a 5% tolerance.
+#' Move counts and scales are fixed before ``sample`` and preserved on continuation.
+#'
 #' ``min_es`` (integer): The minimum number of effective samples across all parameters in the selection
 #'
 #' ``omit_mpsrf`` (Boolean): Whether to include the multivariate point-scale reduction factor in the Gelman-Rubin diagnostic. Default is ``FALSE``.

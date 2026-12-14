@@ -114,6 +114,12 @@ run_emc <- function(emc, stage, stop_criteria,
   progress <- check_progress(emc, stage, iter, stop_criteria, max_tries, step_size, cores_per_chain*cores_for_chains, verbose)
   emc <- progress$emc
   progress <- progress[!names(progress) == 'emc']
+  if(stage == "adapt" && get_last_stage(emc) != "adapt") {
+    emc[[1]]$move_tuning <- NULL
+    for(i in seq_along(emc)) attr(emc[[i]]$samples, "extra_moves") <- NULL
+  }
+  if(stage == "adapt" && !is.null(emc[[1]]$move_tuning) &&
+     !is.null(emc[[1]]$sample_kernel)) progress$done <- TRUE
   # We need to multiply step_size by thin to make an accurate guess for good step_size.
   cur_thin <- ifelse(is.numeric(thin), thin, 1)
   while(!progress$done){
@@ -135,12 +141,11 @@ run_emc <- function(emc, stage, stop_criteria,
     }
     t0 <- Sys.time()
     # Actual sampling
-    sub_emc <- run_native_chains(sub_emc, stage = stage, iter= progress$step_size*max(1,cur_thin),
+    sub_emc <- run_native_chains(sub_emc, stage = stage, iter = progress$step_size * max(1, cur_thin),
                              verbose=verbose,  verboseProgress = verboseProgress,
                              particle_factor=particle_factor,search_width=search_width,
                              n_cores=cores_per_chain, cores_for_chains = cores_for_chains,
                              on_singular = on_singular, context = .context)
-
     class(sub_emc) <- "emc"
     if(stage != 'preburn'){
       if(is.numeric(thin)){
@@ -203,6 +208,9 @@ run_emc <- function(emc, stage, stop_criteria,
                               cores_per_chain = cores_per_chain, cores_for_chains = cores_for_chains,
                               n_blocks = n_blocks, on_singular = on_singular, context = .context)
   }
+  if(stage == "adapt" && !is.null(emc[[1]]$move_tuning))
+    emc <- select_moves(emc, verbose, fileName, particle_factor, search_width,
+                        cores_per_chain, cores_for_chains, on_singular, .context)
   if(stage == "adapt" && progress$met && verbose) message("Adaptation complete")
 
   emc <- strip_duplicates(emc)
@@ -234,6 +242,7 @@ tune_sample_kernel <- function(emc, verbose, verboseProgress, fileName, particle
   if(verbose || verboseProgress) message("Final adaptation tuning (100 iterations)")
   n_cores <- cores_per_chain*cores_for_chains
   emc <- add_proposals(emc, "sample", n_cores, n_blocks, window = kernel_window)
+  emc <- prepare_move_tuning(emc, n_cores)
   emc <- map_pm_settings(emc, function(x){
     x <- reset_acc_counts(x); x$iter <- 25
     x$local_uses <- x$log_eps_sum <- x$log_ess_sum <- x$log_ess_n <- 0
@@ -264,10 +273,10 @@ tune_sample_kernel <- function(emc, verbose, verboseProgress, fileName, particle
     history <- create_chain_proposals(emc, do_block = FALSE)
     for(i in seq_along(emc)){
       emc[[i]]$history <- history[[i]]$history
-      emc[[1]]$sample_kernel$chains[[i]]$history <- history[[i]]$history
     }
   }
-  map_scale_move(emc, scale_move_freeze)
+  emc <- map_scale_move(emc, scale_move_freeze)
+  store_sample_kernel(emc)
 }
 
 # f applied to every component of every subject's particle settings, or to
