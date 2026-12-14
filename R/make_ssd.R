@@ -91,30 +91,7 @@
 #'   )
 #' )
 #'
-#' # Complex paradigms with stop-triggered responses -----------------
-#'
-#' # By default `staircase_up = NA` and `staircase_down = NULL`, replicating
-#' # the classic rule in which an `NA` response indicates successful inhibition
-#' # (increase SSD) and any finite response indicates failure (decrease SSD).
-#'
-#' # You can override these rules to accommodate stop-triggered accumulators.
-#' # For example, in a stop-change paradigm, the stop-triggered responses are
-#' # recorded as "down" or "up", and the original go responses remain
-#' # "left"/"right". The following applies the staircase rules accordingly:
-#'
-#' ssd_change <- EMC2:::make_ssd(
-#'   staircase_up   = c("down", "up"),
-#'   staircase_down = c("left", "right")
-#' )
-#'
-#' # A mixture of NA (complete inhibition) and stop-triggered wins can be
-#' # handled by listing both the NA marker and the relevant response labels:
-#'
-#' ssd_sel <- EMC2:::make_ssd(
-#'   staircase_up   = c(NA, "ST_left", "ST_right"),
-#'   staircase_down = c("left", "right")
-#' )
-#'
+
 make_ssd <- function(values = NULL,
                      p = NULL,
                      staircase = TRUE,
