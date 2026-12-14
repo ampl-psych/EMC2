@@ -457,7 +457,8 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
   }
 
   stop_criteria <- stop_criteria[stages_names]
-  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria, MoreArgs = list(type = emc[[1]]$type))
+  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria,
+                          MoreArgs = list(type = emc[[1]]$type), SIMPLIFY = FALSE)
   if(is.null(stop_criteria[["sample"]]$iter)) stop_criteria[["sample"]]$iter <- iter
   names(stop_criteria) <- stages_names
   if (is.character(emc)) {
