@@ -23,14 +23,14 @@ Rcpp::List optional_list(SEXP x) {
 struct Likelihoods::Part {
   int component;
   arma::uvec columns;
-  bool direct;
+  bool contiguous;
   LikelihoodContext context;
   arma::mat coefficients;
   arma::vec values;
   Part(const Rcpp::List& spec, const Rcpp::List& model)
     : component(Rcpp::as<int>(spec["component"])),
       columns(Rcpp::as<arma::uvec>(spec["columns"]) - 1),
-      direct(true),
+      contiguous(columns.n_elem > 0),
       context(Rcpp::as<Rcpp::CharacterVector>(spec["par_names"]),
         Rcpp::as<Rcpp::DataFrame>(spec["data"]),
         Rcpp::as<Rcpp::NumericVector>(spec["constants"]),
@@ -39,17 +39,20 @@ struct Likelihoods::Part {
         optional_list(field(model, "pre_transform")), std::log(1e-10),
         field(model, "trend"), 1, field(model, "likelihood_pointer"),
         !model.containsElementNamed("pointwise") || Rcpp::as<bool>(model["pointwise"])) {
-    for (arma::uword j = 0; j < columns.n_elem; ++j) direct = direct && columns[j] == j;
+    for (arma::uword j = 1; j < columns.n_elem; ++j)
+      if (columns[j] != columns[0] + j) { contiguous = false; break; }
   }
   Part(const Part& other)
-    : component(other.component), columns(other.columns), direct(other.direct), context(other.context) {}
+    : component(other.component), columns(other.columns), contiguous(other.contiguous), context(other.context) {}
+  const double* parameters(const arma::mat& candidates) {
+    // A contiguous component is already a column-major matrix with the same stride.
+    if (contiguous && columns.back() < candidates.n_cols) return candidates.colptr(columns[0]);
+    coefficients = candidates.cols(columns);
+    return coefficients.memptr();
+  }
   void evaluate(const arma::mat& candidates, arma::vec& out) {
-    // Most models use all columns in order; avoid a copy in that case.
-    const double* input;
-    if (direct && columns.n_elem == candidates.n_cols) input = candidates.memptr();
-    else { coefficients = candidates.cols(columns); input = coefficients.memptr(); }
     values.set_size(candidates.n_rows);
-    context.evaluate(input, candidates.n_rows, values.memptr());
+    context.evaluate(parameters(candidates), candidates.n_rows, values.memptr());
     out += values;
   }
 };
@@ -96,9 +99,8 @@ arma::mat Likelihoods::score_information(int subject, const arma::vec& centre,
   }
   arma::mat information(p, p, arma::fill::zeros);
   for (auto& part : parts[subject]) {
-    part->coefficients = candidates.cols(part->columns);
     arma::mat values(part->context.trial_count(), 2 * p);
-    part->context.evaluate(part->coefficients.memptr(), 2 * p, values.memptr(), true);
+    part->context.evaluate(part->parameters(candidates), 2 * p, values.memptr(), true);
     const arma::mat score = (values.cols(0, p - 1) - values.cols(p, 2 * p - 1)) / 2e-4;
     information += score.t() * score;
   }

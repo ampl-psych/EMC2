@@ -938,6 +938,8 @@ struct LikelihoodContext::Impl {
       c_log_likelihood_race(s.pt_local, setup, rts_ptr, idx_win, idx_los, n_lR,
                             s.ll_row.data(), n_rows, s.ll_buf.data(), s.scratch, s.is_ok, s.trunc.any());
       break;
+    case CUSTOM:
+      break; // evaluate() handles the entire custom batch before reaching this switch.
     }
 
     // 3) Handle truncation, censoring. Needs to be in this order!
