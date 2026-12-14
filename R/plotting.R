@@ -250,6 +250,10 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
 #' Plots the posterior and prior density for selected parameters of a model.
 #' Full range of samples manipulations described in `get_pars`.
 #'
+#' With `map = TRUE`, group densities describe summaries across the fitted or
+#' simulated participants' mapped parameters, not population moments.
+#' The default is `map = FALSE`. See [get_pars()] for details.
+#'
 #' @param emc An emc object
 #' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.
 #' @param selection A Character string. Indicates which parameter type to use (e.g., `alpha`, `mu`, `sigma2`, `correlation`).

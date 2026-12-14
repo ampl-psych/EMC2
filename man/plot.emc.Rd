@@ -32,6 +32,10 @@ A trace/acf plot of the selected MCMC chains
 Makes trace plots for model parameters.
 }
 \details{
+For fitted objects, \code{map = TRUE} plots group summaries across the fitted
+participants' mapped parameters, not population moments. The default is
+\code{map = FALSE}. See \code{\link[=get_pars]{get_pars()}} for details.
+
 If an emc object that has not been run with \code{fit} yet is supplied
 prior plots will be returned.
 }

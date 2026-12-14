@@ -30,7 +30,9 @@ A data frame with one row for each sample
 (with a subjects column if selection = "alpha" and using draws from the posterior)
 }
 \description{
-Return Data Frame of Parameters
+With \code{map = TRUE}, group summaries describe the finite set of fitted or
+simulated participants, not population moments. Both fitted and prior
+objects default to \code{map = FALSE}. See \code{\link[=get_pars]{get_pars()}} for details.
 }
 \examples{
 # For prior inference:

@@ -18,6 +18,10 @@ print.emc <- function(x, ...){
 #'
 #' Computes quantiles, `Rhat` and `ESS` for selected model parameters.
 #'
+#' With `map = TRUE`, group summaries describe the fitted participants'
+#' mapped parameters, not population moments. The default is `map = FALSE`.
+#' See [get_pars()] for the interpretation of mapped group summaries.
+#'
 #' Note that if `selection = alpha` and `by_subject = TRUE` (default)
 #' is used, summary statistics are computed at the individual level.
 #" Only the first subject's summary output is printed
@@ -78,6 +82,10 @@ summary.emc <- function(object, selection = c("mu", "sigma2", "alpha"), probs = 
 #' Plot Function for emc Objects
 #'
 #' Makes trace plots for model parameters.
+#'
+#' For fitted objects, `map = TRUE` plots group summaries across the fitted
+#' participants' mapped parameters, not population moments. The default is
+#' `map = FALSE`. See [get_pars()] for details.
 #'
 #' If an emc object that has not been run with `fit` yet is supplied
 #' prior plots will be returned.
@@ -416,6 +424,10 @@ parameters.emc <- function(x,selection = "mu", N = NULL, resample = FALSE, ...)
 
 
 #' Return Data Frame of Parameters
+#'
+#' With `map = TRUE`, group summaries describe the finite set of fitted or
+#' simulated participants, not population moments. Both fitted and prior
+#' objects default to `map = FALSE`. See [get_pars()] for details.
 #'
 #' @param x An emc or emc.prior object
 #' @param selection String designating parameter type (e.g. mu, sigma2, correlation, alpha)
@@ -1110,6 +1122,10 @@ ess_summary <- function(emc, ...){
 #'
 #' Returns the quantiles of the selected parameter type.
 #' Full range of possible samples manipulations described in `get_pars`.
+#'
+#' For fitted objects, `map = FALSE` is the default. With `map = TRUE`, group
+#' intervals quantify uncertainty in statistics of the fitted participants'
+#' mapped parameters, not population moments. See [get_pars()] for details.
 #'
 #' @inheritParams gd_summary.emc
 #' @param x An emc or emc.prior object
