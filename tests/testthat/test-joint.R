@@ -1,18 +1,14 @@
-design_in <- get_design(samples_LNR)[[1]]
-data_in <- get_data(samples_LNR)
-joint <- make_emc(list(data_in, data_in), list(a = design_in, b = design_in),
-                  type = "single", n_chains = 1)
-
-test_that("joint likelihood sums its components", {
-  centre <- c(m = -1, m_lMd = 2, s = log(.5), t0 = log(.2))
-  parameters <- likelihood_parameters(setNames(rep(centre, 2),
-    c(paste0("a|", names(centre)), paste0("b|", names(centre)))))
-  ll <- model_likelihood(joint, parameters)
-  a <- make_emc(data_in, design_in, type = "single", n_chains = 1)
-  b <- make_emc(data_in, design_in, type = "single", n_chains = 1)
-  pa <- parameters[, paste0("a|", names(centre))]
-  pb <- parameters[, paste0("b|", names(centre))]
-  colnames(pa) <- colnames(pb) <- names(centre)
-  expect_equal(ll, model_likelihood(a, pa) + model_likelihood(b, pb))
-  expect_snapshot(round(ll, 6))
+test_that("joint likelihood applies each task's coefficients to its own trials", {
+  a <- data.frame(subjects = factor(1:2), R = factor(1), rt = c(.4, .7))
+  b <- transform(a, rt = c(1.1, .5))
+  des <- design(data = a, model = LNR, formula = list(m ~ 1),
+                constants = c(s = log(.5), t0 = log(.2)), report_p_vector = FALSE)
+  joint <- make_emc(list(a = a, b = b), list(a = des, b = des), type = "single",
+                    n_chains = 1, rt_resolution = 1e-12)
+  pars <- likelihood_parameters(c("a|m" = -1.1, "b|m" = -.4))
+  expected <- vapply(1:2, function(i) {
+    dlnorm(a$rt[i] - .2, pars[, "a|m"], .5, log = TRUE) +
+      dlnorm(b$rt[i] - .2, pars[, "b|m"], .5, log = TRUE)
+  }, numeric(nrow(pars)))
+  expect_equal(unname(model_likelihood(joint, pars)), expected, tolerance = 1e-8)
 })

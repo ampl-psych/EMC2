@@ -20,27 +20,32 @@ native_likelihood_inputs <- function(pmwgs) {
     stop("Sampling requires a compiled likelihood")
   par_names <- pmwgs$par_names
   shared <- shared_likelihood_index(pmwgs, models)
-  joint <- length(models) > 1L
+  if (length(models) > 1L) par_names <- sub(".*[|]", "", par_names)
+  # Parameter order is shared by all participants in a component.
+  components <- lapply(seq_along(models), function(i) {
+    model <- models[[i]]
+    columns <- which(shared == i)
+    if (identical(model$type, "CUSTOM")) {
+      order <- match(names(model$p_types), par_names[columns])
+      if (anyNA(order)) stop("Sampled parameters do not match the custom model")
+      columns <- columns[order]
+    }
+    list(model = model, columns = columns, component = i, par_names = par_names[columns])
+  })
   lapply(pmwgs$data, function(data) {
     dadms <- if (is.data.frame(data)) list(data) else data
     specs <- vector("list", length(dadms))
     for (i in seq_along(dadms)) {
       dadm <- dadms[[i]]
       if (!is.data.frame(dadm)) next
-      model <- models[[i]]
+      spec <- components[[i]]
       designs <- attr(dadm, "designs")
       if (is.numeric(designs)) attr(dadm, "designs") <- attr(dadms[[designs]], "designs")
-      columns <- which(shared == i)
-      if (identical(model$type, "CUSTOM")) {
-        order <- match(names(model$p_types), sub(".*[|]", "", par_names[columns]))
-        if (anyNA(order)) stop("Sampled parameters do not match the custom model")
-        columns <- columns[order]
-      }
-      constants <- attr(dadm, "constants")
-      if (is.null(constants)) constants <- NA_real_
-      specs[[i]] <- list(data = dadm, model = model, constants = constants,
-        designs = if (identical(model$type, "CUSTOM")) list() else get_designs_expanded(dadm, model), columns = columns,
-        component = i, par_names = if (joint) sub(".*[|]", "", par_names[columns]) else par_names[columns])
+      spec$data <- dadm
+      spec$constants <- attr(dadm, "constants")
+      if (is.null(spec$constants)) spec$constants <- NA_real_
+      spec$designs <- if (identical(spec$model$type, "CUSTOM")) list() else get_designs_expanded(dadm, spec$model)
+      specs[[i]] <- spec
     }
     Filter(Negate(is.null), specs)
   })

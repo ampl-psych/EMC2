@@ -37,6 +37,7 @@ class GroupSampler {
   arma::mat subject_means(const GroupState& state) const;
   double affine(GroupState& state, arma::uword j, double log_scale, double shift) const;
   bool location_move() const { return location_; }
+  const std::vector<arma::uvec>& covariance_blocks() const { return blocks_; }
 
   int parameters() const { return p_; }
   bool single() const { return single_; }

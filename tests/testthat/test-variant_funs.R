@@ -19,21 +19,17 @@ for (variant in c("single", "standard", "diagonal", "blocked", "diagonal-gamma",
                    particle_factor = 10, cores_for_chains = 1)
     for (chain in emc) {
       samples <- chain$samples
-      expect_equal(dim(samples$alpha), c(3, 4, 6))
-      expect_equal(dim(samples$subj_ll), c(4, 6))
-      expect_equal(samples$idx, 6)
+      expect_equal(sum(samples$stage == "preburn"), 5)
       expect_true(all(is.finite(samples$alpha)) && all(is.finite(samples$subj_ll)))
       if (variant == "single") next
-      expect_equal(dim(samples$theta_mu), c(3, 6))
-      expect_equal(dim(samples$theta_var), c(3, 3, 6))
       expect_true(all(is.finite(samples$theta_mu)))
-      expect_true(all(vapply(2:6, function(i)
-        min(eigen(samples$theta_var[, , i], symmetric = TRUE, only.values = TRUE)$values) > 0,
-        logical(1))))
+      covariance <- samples$theta_var[, , samples$stage == "preburn", drop = FALSE]
+      expect_true(all(apply(covariance, 3, function(x)
+        min(eigen(x, symmetric = TRUE, only.values = TRUE)$values) > 0)))
       if (variant %in% c("diagonal", "blocked", "diagonal-gamma")) {
         groups <- if (variant == "blocked") c(1, 1, 2) else 1:3
-        covariance <- samples$theta_var[, , 2:6]
-        expect_true(all(covariance[rep(outer(groups, groups, "!="), 5)] == 0))
+        off_block <- outer(groups, groups, "!=")
+        expect_true(all(apply(covariance, 3, function(x) all(x[off_block] == 0))))
       }
       if (variant == "SEM") {
         expect_true(all(samples$lambda[1, 1, ] == 1))

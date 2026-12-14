@@ -1,4 +1,6 @@
 #include "runner.h"
+#include "moves.h"
+#include <chrono>
 #include "likelihood.h"
 #include "group.h"
 #include "particle.h"
@@ -417,6 +419,14 @@ class Chain {
   Likelihoods& likelihood;
   ParticleSampler particle;
   std::unique_ptr<JointMoves> joint;
+  std::unique_ptr<CoupledMove> coupled;
+  std::unique_ptr<CovarianceMove> rotation;
+  Rcpp::List extra;
+  double extra_step = .3, extra_uses = 0, extra_log_step = 0;
+  int coupled_count = 0, rotation_count = 0;
+  bool measure_moves = false, tune_moves = false;
+  double move_seconds[3] = {};
+  using Clock = std::chrono::steady_clock;
   int start, retries;
   bool frozen;
   arma::mat alpha, component_ll;
@@ -442,17 +452,51 @@ class Chain {
     ll = store.likelihood(n);
     values.resize(n);
     component_ll.zeros(n, particle.block_count());
+    SEXP extra_settings = store.data.attr("extra_moves");
+    if (!Rf_isNull(extra_settings)) {
+      extra = Rcpp::clone(Rcpp::as<Rcpp::List>(extra_settings));
+      const Rcpp::IntegerVector counts = extra["counts"];
+      coupled_count = counts[0]; rotation_count = counts[1];
+      if (coupled_count) coupled.reset(new CoupledMove(sampler, extra));
+      if (rotation_count) rotation.reset(new CovarianceMove(pop.main, n));
+      extra_step = Rcpp::as<double>(extra["step"]);
+      extra_uses = Rcpp::as<double>(extra["uses"]);
+      extra_log_step = Rcpp::as<double>(extra["log_step_sum"]);
+      measure_moves = present(extra, "measure") && Rcpp::as<bool>(extra["measure"]);
+      tune_moves = !frozen;
+    }
+  }
+  void adapt_rotation(double accepted) {
+    if (!tune_moves) return;
+    extra_step = std::clamp(extra_step * std::exp((accepted - .3) /
+      std::sqrt(++extra_uses + 10)), .001, 1.0);
+    if (extra_uses > 20) extra_log_step += std::log(extra_step);
   }
   void advance(int end) {
     while (iteration < end) {
       ++iteration;
-      for (int attempt = 0; ; ++attempt) {
-        try { pop.main.draw(rng, alpha, pop.state); break; }
-        catch (const std::runtime_error& e) {
-          if (attempt >= retries || std::string(e.what()).find("singular") == std::string::npos) throw;
+      for (int sweep = 0; sweep < std::max(1, std::max(coupled_count, rotation_count)); ++sweep) {
+        Clock::time_point started;
+        if (measure_moves) started = Clock::now();
+        for (int attempt = 0; ; ++attempt) {
+          try { pop.main.draw(rng, alpha, pop.state); break; }
+          catch (const std::runtime_error& e) {
+            if (attempt >= retries || std::string(e.what()).find("singular") == std::string::npos) throw;
+          }
+        }
+        if (measure_moves) move_seconds[0] += std::chrono::duration<double>(Clock::now() - started).count();
+        if (sweep == 0 && joint) joint->draw(rng, pop, alpha, ll, likelihood, frozen);
+        if (sweep < coupled_count) {
+          if (measure_moves) started = Clock::now();
+          coupled->draw(rng, pop.state, alpha, ll, likelihood);
+          if (measure_moves) move_seconds[1] += std::chrono::duration<double>(Clock::now() - started).count();
+        }
+        if (sweep < rotation_count) {
+          if (measure_moves) started = Clock::now();
+          adapt_rotation(rotation->draw(rng, pop.state, alpha, ll, likelihood, extra_step));
+          if (measure_moves) move_seconds[2] += std::chrono::duration<double>(Clock::now() - started).count();
         }
       }
-      if (joint) joint->draw(rng, pop, alpha, ll, likelihood, frozen);
 
       particle.begin_iteration(pop.state.tvar);
       component_ll.zeros();
@@ -475,10 +519,17 @@ class Chain {
     }
   }
   Rcpp::List finish() {
+    attach_samples(sampler, store, pop, start + iteration);
+    if (extra.size()) {
+      extra["step"] = extra_step;
+      extra["uses"] = extra_uses;
+      extra["log_step_sum"] = extra_log_step;
+      if (measure_moves) extra["seconds"] = Rcpp::NumericVector(move_seconds, move_seconds + 3);
+      store.data.attr("extra_moves") = extra;
+    }
     store.data.attr("pm_settings") = particle.settings();
     if (joint) store.data.attr("scale_move") = joint->finish();
     store.data.attr("rng") = rng.state();
-    attach_samples(sampler, store, pop, start + iteration);
     return sampler;
   }
 };

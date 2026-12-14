@@ -469,7 +469,8 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
   }
 
   stop_criteria <- stop_criteria[stages_names]
-  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria, MoreArgs = list(type = emc[[1]]$type))
+  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria,
+                          MoreArgs = list(type = emc[[1]]$type), SIMPLIFY = FALSE)
   if(is.null(stop_criteria[["sample"]]$iter)) stop_criteria[["sample"]]$iter <- iter
   names(stop_criteria) <- stages_names
   if (is.character(emc)) {
@@ -574,6 +575,14 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #' 250 ``adapt`` iterations to fall below 1.2, unless three checks show no improvement
 #' or 1000 iterations are reached. ``options(emc.adapt_converge = FALSE)`` disables
 #' this extra condition. The ``sample`` proposals are then built and fixed.
+#'
+#' If mixing is poor, ``adapt`` compares coupled subject proposals and covariance
+#' rotations in two rounds of 50 iterations per schedule. Each round measures
+#' multi-chain ESS and mean squared jump distance per second. Squared jumps
+#' are divided by each parameter's variance over the previous 250 adaptation
+#' draws per chain. The lowest rate across parameters is used for each measure.
+#' A more expensive schedule must improve both rates beyond a 5% tolerance.
+#' Move counts and scales are fixed before ``sample`` and preserved on continuation.
 #'
 #' ``min_es`` (integer): The minimum number of effective samples across all parameters in the selection
 #'

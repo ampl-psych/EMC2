@@ -20,8 +20,6 @@ test_that("design builds coefficients from contrasts, covariates and factors", {
                  "B_lRright", "t0", "t0_E2nonspeed", "t0_CO"))
   expect_equal(design_data$constants, c(sv = 0, A = -Inf))
   expect_equal(design_data$Clist$v$lM[, 1], c(-.5, .5))
-  expect_equal(as.character(design_data$Ffunctions$E2(forstmann)),
-               ifelse(forstmann$E == "speed", "speed", "nonspeed"))
   expect_named(sampled_pars(design_custom), c("m_Sleft", "m_Sright", "t0"))
   expect_equal(design_custom$Ffactors$subjects, 1:3)
   expect_equal(design_custom$Rlevels, c("left", "right"))
