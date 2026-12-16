@@ -23,8 +23,6 @@ An object of class \code{emc2_trend} with components:
 and \code{transforms} slots.}
 \item{\code{bases}}{List of \code{emc2_base} objects, each with finalised
 \code{pnames} and \code{transforms} slots.}
-\item{\code{sequential}}{Logical; \code{TRUE} if any kernel is from the delta
-family and requires trial-by-trial sequential updating.}
 }
 }
 \description{
@@ -43,7 +41,7 @@ the kernel's generic parameter names (e.g. \code{q0}, \code{alpha} → \code{v.q
 }
 \examples{
 # Simple trend on v with a delta kernel
-k <- make_kernel(cov_names = "reward", type="delta", )
+k <- make_kernel(cov_names = "reward", type = "delta")
 b <- make_base(target_parameter = "v", type="lin", kernel = k)
 trend <- make_trend(b)
 get_trend_pnames(trend)

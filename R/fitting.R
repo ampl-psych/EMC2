@@ -795,15 +795,14 @@ make_emc <- function(data,design,model=NULL,
     d
   }, data, model)
 
-  ## SM: check for delta rules in trend, and override/turn off compression if the user supplied compress=TRUE.
-  compress_passed <- compress
-  compress <- rep(compress, length(model))
-  has_delta_rule <- sapply(model, has_delta_rules)
-  compress[has_delta_rule] <- FALSE
-  if(compress_passed & any(has_delta_rule)) {
-    if(length(model) == 1) message('Because the model contains a delta rule, data will not be compressed.')
-    else message(paste0('Models ', which(has_delta_rule), ' contain a delta rule; the corresponding data will not be compressed.'))
-    rt_resolution <- 0.001   # no need to downsample resolution when not compressing
+  # Sequential kernels need the full trial history.
+  sequential <- vapply(model, has_sequential_kernel, logical(1))
+  compress <- rep(compress, length.out = length(model))
+  if (any(compress & sequential)) {
+    message("Disabling compression for models with sequential kernels: ",
+            paste(which(compress & sequential), collapse = ", "))
+    compress[sequential] <- FALSE
+    rt_resolution <- 0.001
   }
   is_stop_signal <- vapply(model, function(m) is_stop_signal_model(m()), logical(1))
   if (any(compress & is_stop_signal)) {

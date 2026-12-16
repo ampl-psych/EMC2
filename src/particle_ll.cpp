@@ -314,7 +314,7 @@ NumericMatrix get_covariate_matrix(ParamTable& param_table,
                                    const std::vector<int>& kernel_output_codes)
 {
   if (!trend_runtime) {
-    Rcpp::stop("return_kernel_matrix/return_covariate_matrix requested but no trend was provided");
+    Rcpp::stop("return_kernel_matrix requested but no trend was provided");
   }
   std::vector<int> codes = kernel_output_codes;
   if (codes.empty()) codes.push_back(1);  // default: main trajectory

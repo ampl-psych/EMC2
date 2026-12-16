@@ -20,7 +20,7 @@
   max_tries = 20,
   thin = FALSE,
   on_singular = NULL,
-  history_proposals = FALSE,
+  history_proposals = TRUE,
   ...
 )
 
@@ -72,8 +72,8 @@ group step, then an error.
 A list may set \code{max_retries} (integer, re-draw the group step on failure).}
 
 \item{history_proposals}{Logical. Add a mixture of per-chain history proposals
-during burn, adaptation and sampling. Defaults to \code{FALSE} for new fits;
-omitted on continuation, retains the saved choice. Changing it after adaptation
+during burn, adaptation and sampling. Defaults to \code{TRUE} for new fits.
+Resumed fits keep the saved setting. Changing it after adaptation
 uses the previous draws as warmup history and restarts adaptation. Mixture weights
 are learned during warmup. History is refreshed after the final warmup block,
 then proposals and tuning are fixed during sampling.}

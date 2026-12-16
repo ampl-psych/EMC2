@@ -45,7 +45,6 @@ enum class KernelType {
   SimpleDelta,
   Delta2Kernel,
   DeltaDecoupled,
-  // Delta2Kernel2,
   Delta2LR,
   LinIncr,
   LinDecr,
@@ -183,16 +182,6 @@ public:
     return ko;
   }
 
-  // // single-stream getter, code=1 for main trajectory by default. code=2 for pes in delta, code=3 for xx in new kernels
-  // virtual Rcpp::NumericVector get_output_stream(int code) const {
-  //   using namespace Rcpp;
-  //   if (code != 1) {
-  //     stop("BaseKernel::get_output_stream: unsupported code %d (only 1)", code);
-  //   }
-  //   // out_ is already full-length at this point
-  //   return wrap(out_);  // copies to NumericVector
-  // }
-
   // Optional: name for each stream
   virtual std::string output_stream_name(int code) const {
     if (code == 1) return "covariate";
@@ -209,7 +198,7 @@ private:
   Rcpp::XPtr<userfun_t> fun_;
 
 public:
-  // funptrSEXP is the external pointer stored in trend$custom_ptr
+  // funptrSEXP is the external pointer stored in kernel$kernel_pointer
   CustomKernel(SEXP funptrSEXP) : fun_(funptrSEXP) {
     if (fun_.get() == nullptr) {
       Rcpp::stop("CustomKernel: null function pointer.");
@@ -1267,83 +1256,6 @@ public:
   }
 };
 
-
-// // 2kernel adjusted
-// struct Delta2Kernel2 : Delta2Kernel {
-//   double qFast_ = NA_REAL;
-//   double qSlow_ = NA_REAL;
-//   double q_     = NA_REAL;
-//
-//   Delta2Kernel2() {}
-//
-//   void run(const KernelParsView& kernel_pars,
-//            const Rcpp::NumericMatrix& covariate,
-//            const std::vector<int>& comp_idx) override {
-//              if (kernel_pars.cols.size() != 4) {
-//                Rcpp::stop("Delta2Kernel expects 4 parameter columns, got %d",
-//                           (int)kernel_pars.cols.size());
-//              }
-//
-//              int n_comp = comp_idx.size();
-//              out_.assign(n_comp, NA_REAL);
-//              q_fast_.assign(n_comp, NA_REAL);
-//              q_slow_.assign(n_comp, NA_REAL);
-//              pes_fast_.assign(n_comp, NA_REAL);
-//              pes_slow_.assign(n_comp, NA_REAL);
-//
-//              const double* q0_col        = kernel_pars.cols[0];
-//              const double* alphaFast_col = kernel_pars.cols[1];
-//              const double* propSlow_col  = kernel_pars.cols[2];
-//              const double* dSwitch_col   = kernel_pars.cols[3];
-//
-//              int row0 = comp_idx[0];
-//              out_[0] = qFast_ = qSlow_ = q_ = q0_col[row0];
-//              int current_kernel = 0; // 0 = fast, 1 = slow
-//
-//              for (int j = 0; j < n_comp - 1; ++j) {
-//                int r = comp_idx[j];
-//                double x = covariate(r,0);
-//                double peFast = NA_REAL;
-//                double peSlow = NA_REAL;
-//
-//                if (!ISNAN(x)) {
-//                  double alphaFast = alphaFast_col[r];
-//                  double propSlow  = propSlow_col[r];
-//                  double dSwitch   = dSwitch_col[r];
-//                  double alphaSlow = propSlow * alphaFast;
-//
-//                  peFast = x - qFast_;
-//                  peSlow = x - qSlow_;
-//
-//                  qFast_ += alphaFast * peFast;
-//                  qSlow_ += alphaSlow * peSlow;
-//
-//                  double diff = std::abs(qFast_ - qSlow_);
-//                  if(diff > dSwitch) {
-//                    current_kernel = 0; // fast kernel
-//                    q_ = qFast_;
-//                  } else {
-//                    if(current_kernel == 0) {
-//                      // was in fast mode, now moving to slow mode. Override Q-value of slow
-//                      qSlow_ = qFast_;
-//                    }
-//                    current_kernel = 1;
-//                    q_ = qSlow_;
-//                  }
-//                  // q_ = (diff > dSwitch) ? qFast_ : qSlow_;
-//                }
-//
-//                q_fast_[j+1] = qFast_;  // compressed index
-//                q_slow_[j+1] = qSlow_;
-//
-//                pes_fast_[j] = peFast;  // compressed index
-//                pes_slow_[j] = peSlow;
-//                out_[j + 1] = q_;
-//              }
-//
-//              mark_run_complete();
-//            }
-// };
 
 // =============================================================================
 // DBMBaseKernel

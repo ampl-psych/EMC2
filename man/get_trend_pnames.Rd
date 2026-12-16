@@ -19,8 +19,8 @@ the names at \code{make_trend()} time, so no post-hoc substitution is needed.
 Get parameter names from a trend object
 }
 \examples{
-k <- make_kernel("exp_incr", cov_names = "trial")
-b <- make_base("lin", target_parameter = "v", kernel = k)
+k <- make_kernel("trial", "exp_incr")
+b <- make_base("v", "lin", k)
 trend <- make_trend(b)
 get_trend_pnames(trend)
 }

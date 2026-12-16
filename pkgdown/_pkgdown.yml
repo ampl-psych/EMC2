@@ -12,7 +12,17 @@ reference:
   - LBA
   - LNR
   - RDM
-  - SDT
+  - CDM
+  - HSDM
+  - PHSDM
+  - PSDM
+  - REXG
+  - SDM
+  - multinomial_logit
+  - multinomial_probit
+  - ordered_logit
+  - ordered_probit
+  - custom_model
 - title: Stop-signal models
 - contents:
   - stop_signal
@@ -31,10 +41,14 @@ reference:
   - plot.emc.design
   - summary.emc.design
   - get_design
+  - has_random
 
 - title: Latent Variable Modelling
 - contents:
   - align_loadings
+  - cut_factors
+  - factor_diagram
+  - graphical_model
   - rotate_loadings
   - make_SEM_diagram
   - make_sem_structure
@@ -55,10 +69,17 @@ reference:
   - credint.emc.prior
 - title: Trends
 - contents:
+  - make_kernel
+  - register_kernel
+  - make_base
   - make_trend
   - trend_help
   - get_trend_pnames
-  - register_trend
+  - apply_kernel
+  - fix_custom_kernel_pointers
+  - get_custom_kernel_pointers
+  - set_custom_kernel_pointers
+  - plot_trend
 - title: Estimation
 - contents:
   - init_chains
@@ -75,6 +96,8 @@ reference:
   - gd_summary
   - chain_n
   - plot.emc
+  - get_power_spectra
+  - plot_spectrum
   - pairs_posterior
 - title: Posterior Inference
 - contents:
@@ -93,7 +116,7 @@ reference:
   - recovery
   - make_data
   - make_random_effects
-  - recovery
+  - make_missing
   - get_data
   - get_data.emc
   - profile_plot
@@ -104,7 +127,7 @@ reference:
   - plot_stat
   - plot_caf
   - plot_delta
-  - plot_trend
+  - plot_fit_choice
   - plot_design
   - plot.emc.design
   - plot.emc.prior
@@ -116,6 +139,8 @@ reference:
 - title: Model Comparison
 - contents:
   - compare
+  - waic_warnings
+  - add_ICs_MLL
   - compare_subject
   - model_averaging
   - run_bridge_sampling
@@ -143,24 +168,9 @@ reference:
   - reshape_events
   - split_timeseries
 
-- title: trend modelling
-- contents:
-  - make_trend
-  - trend_help
-  - get_trend_pnames
-  - apply_kernel
-  - fix_custom_kernel_pointers
-  - get_custom_kernel_pointers
-  - set_custom_kernel_pointers
-  - get_power_spectra
-  - plot_spectrum
-- title: Latent variable modelling
-- contents:
-  - align_loadings
-  - cut_factors
-  - factor_diagram
 - title: miscellaneous
 - contents:
+  - emc2_build_info
   - update2version
 - title: Included data
 - contents:

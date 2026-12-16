@@ -73,11 +73,11 @@ A kernel is defined using the `make_kernel()` function which takes the main argu
 Let's take the following example:
 
 ```{r}
-lin_decr_kernel <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
-lin_base <- make_base(target_parameter = "v", type = "lin", kernel = lin_decr_kernel)
-trend_lin_decr <- make_trend(lin_base)
+lin_incr_kernel <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
+lin_base <- make_base(target_parameter = "v", type = "lin", kernel = lin_incr_kernel)
+trend_lin_incr <- make_trend(lin_base)
 ```
-This trend applies a linear increasing kernel to `v` using `trial` as input. This captures a hypothesis that the drift rate (`v`) increases over trials. To see how the trend is formulated use `trend_help()`.
+This trend applies a linear increasing kernel to `v` using `trial_nr` as input. This captures a hypothesis that the drift rate (`v`) increases over trials. To see how the trend is formulated use `trend_help()`.
 
 ```{r}
 trend_help(kernel = "lin_incr")
@@ -88,12 +88,12 @@ The function tells us how the kernel maps the covariate to the kernel `k`. In th
 ```{r}
 trend_help(base = "lin")
 ```
-Together these specify how the trend affects the model parameter. With base `lin`, the mapping is `v <- v + B0 * k`, where `B0` is the base parameter and `k` comes from the kernel (here `k = c`, the covariate). Although this separation may seem verbose for simple cases, it makes more complex specifications clear and composable.
+Together these specify how the trend affects the model parameter. With base `lin`, the mapping is `v <- v + w * k`, where `v.w` is the base parameter and `k` comes from the kernel (here `k = c`, the covariate). Although this separation may seem verbose for simple cases, it makes more complex specifications clear and composable.
 
 EMC2 automatically creates parameter names for the trend, which can be accessed using the `get_trend_pnames()` function.
 
 ```{r}
-get_trend_pnames(trend_lin_decr)
+get_trend_pnames(trend_lin_incr)
 ```
 These parameter names are now included in the parameter types of the model. 
 
@@ -107,7 +107,7 @@ EMC2 provides several kernel functions for modeling how cognitive model paramete
 kernel_decr <- make_kernel(cov_names = "trial_nr", type = "lin_decr")
 
 # Linear increasing kernel
-kernel_decr <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
+kernel_incr <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
 ```
 
 Linear trends model straight‑line relationships between parameters and covariates. They are often a good starting point. You could encode linear effects via `design()` covariates, but bundling them into a trend enables shared control via bases and phases and keeps specifications local to parameters.
@@ -167,7 +167,7 @@ kernel_delta <- make_kernel(cov_names = "trial_nr", type = "delta")
 kernel_delta2lr <- make_kernel(cov_names = "trial_nr", type = "delta2lr")
 ```
 
-Delta rules are useful for modelling learning processes. The standard delta rule updates each trial based on prediction error. The dual‑kernel rule uses fast and slow learning rates, switching between them based on discrepancies.
+Delta rules are useful for modelling learning processes. The standard delta rule updates each trial based on prediction error. The `delta2lr` kernel uses separate learning rates for positive and negative prediction errors.
 
 Each kernel has supported bases. Changing bases can reflect different interpretations of how `k` enters the parameter. 
 
@@ -213,16 +213,14 @@ Sometimes multiple trend entries should use the same parameter(s). For example, 
 kernel1 <- make_kernel("trial_nr", "exp_incr")
 base1 <- make_base("v", type="lin", kernel=kernel1)
 base2 <- make_base("a", type="lin", kernel=kernel1)
-trend_shared <- make_trend(base1, base2, shared=list(intercept = list("v.w", "a.w")))
+trend_shared <- make_trend(base1, base2, shared = list(weight = c("v.w", "a.w")))
 ```
 
-This shares `w` between `v` and `a` trends. Instead of two `w` parameters, there is one named `intercept`. Use `get_trend_pnames()` to inspect the generated names:
+Both bases use the same `weight`. Reusing `kernel1` also gives them a single rate parameter, `v.d_ei`, named after the first target.
 
 ```{r}
 get_trend_pnames(trend_shared)
 ```
-
-We can also specify multiple shared parameters, for example `shared = list(intercept = list("v.w", "a.w"), slope = list("v.d_ei", "a.d_ei"))`. 
 
 ## Phases
 
@@ -263,7 +261,7 @@ Phases change how trends interact with mapping and transformations. For example,
 
 ## Parameter Inputs (`par_input`)
 
-Trends can also depend on other parameters via `par_input`. For example, use `t0` as an input to a trend on `m`:
+Trends can also depend on other parameters via `par_input`. For example, use `t0` as an input to a trend on `v`:
 
 ```{r}
 kernel_par_input <- make_kernel(cov_names=NULL, type="lin_incr", par_input="t0")
@@ -307,7 +305,7 @@ base1 <- make_base("m", "lin", kernel=kernel1)
 base2 <- make_base("s", "lin", kernel=kernel2)
 
 trend_shared_kernel <- make_trend(base1, base2, 
-                                  shared = list(shrd = list("m.d1", "s.d1"))
+                                  shared = list(shrd = c("m.d1", "s.d1"))
 )
 ```
 
@@ -317,14 +315,6 @@ After sharing, `get_trend_pnames()` will include the shared name once (here `shr
 For sequential kernels (learning rules), when a covariate value is `NA` on trial t, the last-known updated covariate value is carried over (in delta rules, this may be the `q0` value if no update has taken place yet). Non-sequential kernels (`lin`, `exp`, `pow`, `poly`) do not allow `NA`-values - we cannot know whether they should contribute 0 or some other value (e.g., the mean of the covariate?).
 
 In custom kernels, the user needs to handle `NA` values (e.g., it is good practice to check for `ISNAN()` on each trial) themselves. EMC2 cannot know whether the last-known value should be carried forward, or whether the covariate should be set to 0 or some other value.
-
-
-<!-- Trend kernels ignore rows where any input used by the kernel is `NA`. For those rows, the kernel contributes zero. This applies to both built‑in and custom kernels. In effect: -->
-
-<!-- - Built‑in kernels evaluate only on “good” rows and expand results back; NA rows contribute 0. -->
-<!-- - Custom kernels receive only the subset of non‑NA rows; any `NA` in their outputs is coerced to 0 before being expanded back. -->
-
-<!-- This behavior makes trends robust when covariates are intermittently missing (as exercised in tests that set some covariate entries to `NA`). -->
 
 ### Trial‑wise evaluation and conditional covariates
 - Delta‑rule kernels (`delta`, `delta2lr`) are sequential by construction; they update across trials within a subject.
@@ -354,8 +344,6 @@ design_delta <- design(
 # str(attr(res, "trialwise_parameters"))
 ```
 
-<!-- Column names in the returned trial‑wise matrix are formed as `parameter_inputName`, where `inputName` comes from `cov_names` followed by any `par_input` names. -->
-
 ### Vary trend parameters via the design formula
 Trend parameters (base and kernel parameters) can vary by experimental factors using the `formula` argument of `design()`. Use `get_trend_pnames(trend)` to get the full names to place on the left-hand side of a formula. Names follow:
 
@@ -368,12 +356,12 @@ Premap example: vary a kernel parameter (`d1`) by `lR`
 kernel1 <- make_kernel("covariate1", "exp_incr")
 kernel2 <- make_kernel("covariate2", "poly2")
 trend_premap <- make_trend(make_base("m", "lin", kernel1),
-                           make_base("lMd", "lin", kernel2))
+                           make_base("s", "add", kernel2))
 
 design_premap <- design(
   data     = data,                   
   trend    = trend_premap,
-  formula  = list(m ~ 1, s ~ 1, t0 ~ 1, lMd.d1 ~ lR),
+  formula  = list(m ~ 1, s ~ 1, t0 ~ 1, s.d1 ~ lR),
   model    = LNR
 )
 # mapped_pars(design_premap)  # inspect mapped parameter structure
@@ -486,7 +474,7 @@ load('./emc_samples_with_custom_trend.RData')
 emc <- fix_custom_kernel_pointers(emc, trend_custom)
 ```
 
-Interpretation: the base controls how the custom kernel’s output enters the parameter (e.g., `add` means additive). The `transforms` declared in `register_trend()` are attached to the model so custom kernel parameters can be estimated under appropriate constraints.
+Here `register_kernel()` assigns the `pnorm` transform to `b`. The `add` base adds the kernel output to `m` before the model transforms `m`.
 
 ## Tips for Choosing Trends
 
@@ -499,8 +487,8 @@ Interpretation: the base controls how the custom kernel’s output enters the pa
 
 ## Interpreting Bases and Transforms
 
-- `lin`: additive on the parameter scale (`θ <- θ + B0 * k`)
-- `centered`: centers `k` at 0.5 before scaling (`θ <- θ + B0*(k - 0.5)`)
+- `lin`: additive on the parameter scale (`θ <- θ + w * k`)
+- `centered`: centers `k` at 0.5 before scaling (`θ <- θ + w*(k - 0.5)`)
 - `add`: parameter is `θ <- θ + k` (no base parameter)
 - `identity`: parameter is `θ <- k` (no base parameter)
 

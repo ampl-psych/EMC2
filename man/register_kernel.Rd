@@ -19,8 +19,8 @@ Length must match \code{kernel_parameters}. If unnamed but the correct length,
 the order is assumed to match \code{kernel_parameters}.}
 }
 \value{
-An object to pass to \code{make_base(custom_kernel=...)}, carrying the
-pointer, parameter names, default base, and optional transform mapping.
+An \code{emc2_custom_kernel} object. Pass it to \code{\link[=make_kernel]{make_kernel()}} as
+\code{custom_kernel} with \code{type = "custom"}. Choose the base with \code{\link[=make_base]{make_base()}}.
 }
 \description{
 Compiles and registers a user-provided C++ function that maps per-trial

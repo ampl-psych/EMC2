@@ -1,5 +1,9 @@
 # EMC2 (development)
 
+## Trends
+
+-   Build trends with `make_kernel()` and `make_base()`, then pass the bases to `make_trend()`. Register custom C++ kernels with `register_kernel()`.
+
 ## Custom models
 
 -   `custom_model()` compiles native C++ likelihoods for hierarchical and joint models, retaining parallel sampling. Data are supplied already coded as numeric columns. Simulators and pointwise likelihoods are optional, with clear errors when prediction or WAIC requires a missing capability.
@@ -14,7 +18,7 @@
 
 -   `burn`, `adapt` and `sample` use exact ensemble and importance-resampling kernels, fixing biased posterior spreads and stuck chains. Burn and adaptation share proposal machinery; `preburn` retains the search kernel.
 -   Curvature is estimated within each chain. Joint updates automatically learn multiple weak directions and include a broad prior-scale translation, without additional sampler arguments.
--   `history_proposals = TRUE` adds a mixture of per-chain histories. History is refreshed after the final warmup block and then frozen. History remains off by default.
+-   New fits use a mixture of per-chain history proposals by default. History is refreshed after the final warmup block and then frozen. Set `history_proposals = FALSE` to disable it.
 -   Independent particle draws now follow their mixture probabilities without forcing a draw from every component. Parameter blocks update sequentially, and shared likelihoods are counted once.
 -   Forked sampling now advances L'Ecuyer-CMRG streams between batches and uses separate participant substreams.
 -   Sample proposals are built from `adapt`, tuned for 100 more adapt iterations, then fixed. Hierarchical adaptation checks subject-level Rhat over the last 250 draws (target 1.2; stops after three checks without improvement or 1000 iterations). Disable this check with `options(emc.adapt_converge = FALSE)`.

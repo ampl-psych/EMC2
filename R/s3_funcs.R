@@ -450,7 +450,7 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
                     search_width = 1, step_size = 100, verbose = TRUE, fileName = NULL,
                     particle_factor=50, cores_per_chain = 1,
                     cores_for_chains = length(emc), max_tries = 20,
-                    thin = FALSE, on_singular = NULL, history_proposals = FALSE,
+                    thin = FALSE, on_singular = NULL, history_proposals = TRUE,
                     ...){
 
   dots <- add_defaults(list(...), n_blocks = 1, verboseProgress = FALSE,
@@ -483,7 +483,7 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
   } else{
     last_stage <- stage
   }
-  previous_history <- isTRUE(emc[[1]]$history_proposals)
+  previous_history <- emc[[1]]$history_proposals %||% history_proposals
   if(missing(history_proposals)) history_proposals <- previous_history
   if(!is.logical(history_proposals) || length(history_proposals) != 1 || is.na(history_proposals))
     stop("history_proposals must be TRUE or FALSE")
@@ -636,8 +636,8 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #' group step, then an error.
 #' A list may set `max_retries` (integer, re-draw the group step on failure).
 #' @param history_proposals Logical. Add a mixture of per-chain history proposals
-#' during burn, adaptation and sampling. Defaults to `FALSE` for new fits;
-#' omitted on continuation, retains the saved choice. Changing it after adaptation
+#' during burn, adaptation and sampling. Defaults to `TRUE` for new fits.
+#' Resumed fits keep the saved setting. Changing it after adaptation
 #' uses the previous draws as warmup history and restarts adaptation. Mixture weights
 #' are learned during warmup. History is refreshed after the final warmup block,
 #' then proposals and tuning are fixed during sampling.

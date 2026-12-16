@@ -69,7 +69,7 @@ the factors argument. These new factors can then be used in \code{formula}.}
 \item{report_p_vector}{Boolean. If TRUE (default), it returns the vector of
 parameters to be estimated.}
 
-\item{trend}{A trend list, as made by \code{\link{make_trend}}}
+\item{trend}{An \code{emc2_trend} object created by \code{\link[=make_trend]{make_trend()}}.}
 
 \item{transform}{A list with custom transformations to be applied to the parameters of the model,
 if the conventional transformations aren't desired.

@@ -1,24 +1,17 @@
 default_memory_columns <- function() {
-  c("subjects", "trials", "rt", "R", "lR", "winner", "lM", "RACE", "TIMEOUT", "Rgo",
+  c("subjects", "trials", "rt", "R", "lR", "winner", "lM", "RACE",
     # censoring/truncation and stop-signal columns read by the likelihood
     "LT", "UT", "LC", "UC", "missingness", "SSD", "lI")
 }
 
 resolve_memory_columns <- function(dadm, model) {
   keep <- default_memory_columns()
-  if (!is.null(model) && !is.function(model) && !is.null(model$trend)) {
-    trend <- model$trend
-    covs <- unique(unlist(lapply(trend, function(x) x$covariate)))
-    ats <- unique(unlist(lapply(trend, function(x) x$at)))
-    covs <- covs[!is.na(covs)]
-    ats <- ats[!is.na(ats)]
-    keep <- c(keep, covs, ats)
+  for (kernel in model$trend$kernels) {
+    keep <- c(keep, kernel$cov_names, kernel$at,
+              kernel$kernel_args$q_reset_column, kernel$kernel_args$belief_reset_column)
   }
-  keep <- unique(keep)
   intersect(names(dadm), keep)
 }
-
-# SM: moved has_trend_map to trend.R
 
 build_design_pool <- function(dadm, designs) {
   if (is.null(designs)) return(NULL)

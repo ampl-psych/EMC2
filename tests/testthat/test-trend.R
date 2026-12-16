@@ -40,7 +40,7 @@ test_that("shared trend weights act on the requested scale", {
     trend <- make_trend(
       make_base("m", "lin", make_kernel("x", "lin_incr"), phase = phase),
       make_base("s", "lin", make_kernel("y", "lin_incr"), phase = phase),
-      shared = list(weight = list("m.w", "s.w")))
+      shared = list(weight = c("m.w", "s.w")))
     s <- if (phase == "premap") .5 * exp(.2 * dat$y) else .5 + .2 * dat$y
     check_trend(trend, c(weight = .2), m = -.6 + .2 * dat$x, s = s)
   }

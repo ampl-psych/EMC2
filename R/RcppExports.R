@@ -5,10 +5,6 @@
     invisible(.Call(`_EMC2_emc2_build_info`))
 }
 
-EMC2_call_custom_trend <- function(trend_pars, input, funptrSEXP) {
-    .Call(`_EMC2_EMC2_call_custom_trend`, trend_pars, input, funptrSEXP)
-}
-
 sp_new <- function(iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm) {
     .Call(`_EMC2_sp_new`, iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm)
 }

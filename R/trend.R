@@ -37,14 +37,14 @@
 #'       reset to `q0` before the prediction error is computed.
 #'       `TRUE`/`1` triggers a reset; `FALSE`/`0` does not.}
 #'     \item{`belief_reset_column`}{For DBM-family kernels (`"beta_binomial"`,
-#'       `"beta_binomial_decay"`, `"beta_binomial_window"`, `"DBM"`, `"TPM"`)
+#'       `"beta_binomial_decay"`, `"beta_binomial_window"`, `"dbm"`, `"tpm"`)
 #'       only. Name of a logical or integer column in `data` indicating trials
 #'       on which the predictive distribution should be re-initialised, that is,
 #'       all preceding observations should be forgotten.
-#'       `TRUE`/`1` triggers a reset; `FALSE`/`0` does not.}#'
+#'       `TRUE`/`1` triggers a reset; `FALSE`/`0` does not.}
 #'   }
 #' @param custom_kernel A custom kernel registered with [register_kernel()].
-#'   Required when `kernel = "custom"`.
+#'   Required when `type = "custom"`.
 #' @param at If `NULL`, the kernel is applied to every row in `dadm`. If a
 #'   factor column name (e.g. `"lR"`), the kernel is applied only to entries
 #'   corresponding to the first level of that factor and fed forward to the
@@ -77,12 +77,13 @@ make_kernel <- function(cov_names,
                         at_mode            = "filter") {
 
   # ---- validate kernel type ----
-  known <- names(trend_help(type, return_types = TRUE)$kernels)
-  if (!type %in% known)
+  kernels <- get_kernels()
+  if (!type %in% names(kernels))
     stop("Kernel type '", type, "' not recognised. See trend_help().")
+  kinfo <- kernels[[type]]
 
-  if (identical(type, "custom") && is.null(custom_kernel))
-    stop("custom_kernel must be provided when type = 'custom'.")
+  if (type == "custom" && !inherits(custom_kernel, "emc2_custom_kernel"))
+    stop("For type = 'custom', supply a custom_kernel created by register_kernel().")
 
   # validate at_mode
   if (!at_mode %in% c("filter", "push"))
@@ -95,16 +96,15 @@ make_kernel <- function(cov_names,
   if (is.null(par_input)) par_input <- character(0)
 
   # ---- validate / normalise kernel_args ----
-  delta_kernels <- .sequential_kernels()
   if (!is.null(kernel_args)) {
     if (!is.list(kernel_args))
       stop("kernel_args must be NULL or a named list.")
-    if (!is.null(kernel_args$q_reset_column) && !type %in% delta_kernels) {
+    if (!is.null(kernel_args$q_reset_column) && !kinfo$sequential) {
       warning("kernel_args$q_reset_column is only meaningful for delta-family ",
               "kernels; ignored for kernel '", type, "'.")
       kernel_args$q_reset_column <- NULL
     }
-    if (!is.null(kernel_args$belief_reset_column) && !type %in% delta_kernels) {
+    if (!is.null(kernel_args$belief_reset_column) && !kinfo$sequential) {
       warning("kernel_args$belief_reset_column is only meaningful for DBM-family ",
               "kernels; ignored for kernel '", type, "'.")
       kernel_args$belief_reset_column <- NULL
@@ -112,39 +112,27 @@ make_kernel <- function(cov_names,
   }
 
   # ---- generic parameter names and transforms (no prefix yet) ----
-  if (identical(type, "custom")) {
-    ck <- custom_kernel
-    if (!inherits(ck, "emc2_custom_kernel")) stop("custom_kenrel must be created by register_kernel().")
-    generic_pnames     <- ck$kernel_pnames
-    # custom transforms: named character vector or NULL
-    ckf <- ck$transforms
-    generic_transforms <- if (!is.null(ckf)) {
-      stats::setNames(as.character(ckf), ck$kernel_pnames)
-    } else {
-      stats::setNames(rep("identity", length(generic_pnames)), generic_pnames)
-    }
+  if (type == "custom") {
+    generic_pnames <- custom_kernel$kernel_pnames
+    generic_transforms <- custom_kernel$transforms
   } else {
-    kinfo              <- trend_help(type, do_return = TRUE, show_experimental=TRUE)
-    generic_pnames     <- kinfo$default_pars %||% character(0)
-    raw_tf             <- kinfo$transforms$func %||% list()
-    generic_transforms <- stats::setNames(
-      as.character(unlist(raw_tf)),
-      names(raw_tf)
-    )
+    generic_pnames <- kinfo$default_pars
+    generic_transforms <- stats::setNames(as.character(unlist(kinfo$transforms$func)),
+                                          generic_pnames)
   }
 
   tmp_id <- paste0("k_tmp_", sample.int(1e9, 1))
   structure(
     list(
       kernel_id          = tmp_id,
-      type        = type,
+      type               = type,
       cov_names          = cov_names,
       par_input          = par_input,
       kernel_args        = kernel_args,
-      kernel_pointer     = if (!is.null(custom_kernel)) custom_kernel$kernel_pointer else NULL,
+      kernel_pointer     = if (type == "custom") custom_kernel$kernel_pointer,
       at                 = at,
       at_mode            = at_mode,
-      sequential         = type %in% .sequential_kernels(),
+      sequential         = kinfo$sequential,
       # generic (unprefixed) — finalised to prefixed in make_trend()
       generic_pnames     = generic_pnames,
       generic_transforms = generic_transforms
@@ -281,8 +269,8 @@ make_base <- function(target_parameter,
   if (!inherits(kernel, "emc2_kernel"))
     stop("kernel must be an emc2_kernel object created by make_kernel().")
 
-  known_bases <- names(trend_help(return_types = TRUE)$bases)
-  if (!type %in% known_bases)
+  bases <- get_bases()
+  if (!type %in% names(bases))
     stop("base type '", type, "' not recognised. See trend_help().")
 
   if (!phase %in% c("premap", "pretransform", "posttransform"))
@@ -302,13 +290,12 @@ make_base <- function(target_parameter,
   }
 
   # ---- generic base parameter names and transforms (no prefix yet) ----
-  binfo              <- trend_help(base = type, do_return = TRUE, coding = coding)
-  generic_pnames     <- binfo$default_pars %||% character(0)
-  raw_tf             <- binfo$transforms$func %||% list()
-  generic_transforms <- stats::setNames(
-    as.character(unlist(raw_tf)),
-    names(raw_tf)
-  )
+  binfo <- bases[[type]]
+  generic_pnames <- binfo$default_pars
+  if (length(generic_pnames) && !is.null(coding))
+    generic_pnames <- paste0(generic_pnames, "_", names(coding))
+  generic_transforms <- stats::setNames(as.character(unlist(binfo$transforms$func)),
+                                        generic_pnames)
 
   structure(
     list(
@@ -348,8 +335,6 @@ make_base <- function(target_parameter,
 #'       and `transforms` slots.}
 #'     \item{`bases`}{List of `emc2_base` objects, each with finalised
 #'       `pnames` and `transforms` slots.}
-#'     \item{`sequential`}{Logical; `TRUE` if any kernel is from the delta
-#'       family and requires trial-by-trial sequential updating.}
 #'   }
 #'
 #' @details
@@ -363,7 +348,7 @@ make_base <- function(target_parameter,
 #'
 #' @examples
 #' # Simple trend on v with a delta kernel
-#' k <- make_kernel(cov_names = "reward", type="delta", )
+#' k <- make_kernel(cov_names = "reward", type = "delta")
 #' b <- make_base(target_parameter = "v", type="lin", kernel = k)
 #' trend <- make_trend(b)
 #' get_trend_pnames(trend)
@@ -390,7 +375,6 @@ make_trend <- function(..., shared = NULL) {
 
   # ------------------------------------------------------------------
   # Step 1: collect unique kernels by temporary id (order of first appearance).
-  # Must happen before any demotion so .kernel_obj is still accessible.
   # ------------------------------------------------------------------
   kernels_list <- list()
   first_target <- list()
@@ -438,7 +422,6 @@ make_trend <- function(..., shared = NULL) {
       paste0(prefix, ".", k$generic_pnames)
     else
       character(0)
-    #pnames <- paste0(prefix, ".", k$generic_pnames)
 
     transforms <- if (length(k$generic_transforms)) {
       stats::setNames(as.character(k$generic_transforms), pnames)
@@ -446,8 +429,6 @@ make_trend <- function(..., shared = NULL) {
       NULL
     }
 
-    # attr(kernels_list[[kid]], "generic_pnames")     <- k$generic_pnames
-    # attr(kernels_list[[kid]], "generic_transforms") <- k$generic_transforms
     kernels_list[[kid]]$generic_pnames     <- NULL
     kernels_list[[kid]]$generic_transforms <- NULL
 
@@ -471,7 +452,7 @@ make_trend <- function(..., shared = NULL) {
 
   # ------------------------------------------------------------------
   # Step 4: finalise bases — prefix pnames + transforms,
-  #         demote generic fields and .kernel_obj to attributes
+  #         remove temporary fields
   # ------------------------------------------------------------------
   seen_base_pnames <- character(0)
 
@@ -564,8 +545,7 @@ make_trend <- function(..., shared = NULL) {
 #' @param kernel Character string specifying the kernel type to get information about
 #' @param base Character string specifying the base type to get information about
 #' @param show_experimental Boolean, if TRUE, will also show information on experimental kernels. These could produce unexpected results or crash. Use at your own risk.
-#' @param ... Additional arguments
-#' @return Formatted trend information
+#' @return Prints the requested information and returns `NULL` invisibly.
 #' @export
 #' @examples
 #' # Get information about exponential increasing kernel
@@ -576,16 +556,9 @@ make_trend <- function(..., shared = NULL) {
 #'
 #' # Return available kernel and base types
 #' trend_help()
-trend_help <- function(kernel = NULL, base = NULL, show_experimental=FALSE, ...){
-  dots <- add_defaults(list(...), do_return = FALSE, return_types = FALSE)
+trend_help <- function(kernel = NULL, base = NULL, show_experimental = FALSE) {
   bases <- get_bases()
-  n_pars <- sapply(lapply(bases, '[[', 'default_pars'),length)
-  base_2p <- names(n_pars)[n_pars==1] #names(bases)[1:3]
-  base_1p <- names(n_pars)[n_pars==0] #names(bases)[4:5]
   kernels <- get_kernels()
-  if(dots$return_types){
-    return(list(kernels = kernels, bases = bases))
-  }
 
   # don't print experimental kernels
   if (!show_experimental) {
@@ -613,7 +586,6 @@ trend_help <- function(kernel = NULL, base = NULL, show_experimental=FALSE, ...)
     cat("                 then trend is applied.\n")
   } else {
     if (!is.null(kernel)) {
-      if(dots$do_return) return(kernels[[kernel]])
       if (kernel %in% names(kernels)) {
         cat("Description: \n")
         cat(kernels[[kernel]]$description, "\n \n")
@@ -621,7 +593,8 @@ trend_help <- function(kernel = NULL, base = NULL, show_experimental=FALSE, ...)
           cat("Default transformations (in order): \n")
           cat(paste0(kernels[[kernel]]$transforms, "\n \n"))
         }
-        cat("Available bases, first is the default: \n")
+        cat("Output streams:", kernels[[kernel]]$n_outputs, "\n")
+        cat("Suggested bases: \n")
         cat(paste0(kernels[[kernel]]$bases, collapse = ", "), "\n \n")
       } else {
         cat(paste0("Kernel '", kernel, "' is not recognized.\n"))
@@ -629,45 +602,6 @@ trend_help <- function(kernel = NULL, base = NULL, show_experimental=FALSE, ...)
       }
     }
     if (!is.null(base)) {
-      if(dots$do_return) {
-        if(!is.null(dots$coding) & base != 'add') {
-          # Update default parameters
-          old_base_pars <- bases[[base]]$default_pars
-          suffixes <- names(dots$coding)
-          new_base_pars <- paste0(old_base_pars, "_", suffixes)
-
-          bases[[base]]$default_pars <- new_base_pars
-
-          # Update transforms
-          transforms <- bases[[base]]$transforms
-          new_transforms <- list()
-
-          updated <- FALSE
-          for (arg in c("func", "lower", "upper")) {
-
-            # Skip if this transform component doesn't exist
-            if (!arg %in% names(transforms)) next
-
-            tr_arg <- transforms[[arg]]
-            new_tr_arg <- list()
-
-            # Only keep old parameters that actually exist in the transform list
-            valid_pars <- intersect(old_base_pars, names(tr_arg))
-
-            # Replicate each old transform value across all new parameter names
-            for (p in valid_pars) {
-              for (p_new in new_base_pars) {
-                new_tr_arg[[p_new]] <- tr_arg[[p]]
-                if(!updated) updated <- TRUE
-              }
-            }
-
-            new_transforms[[arg]] <- new_tr_arg
-          }
-          if(updated) bases[[base]]$transforms <- new_transforms
-        }
-        return(bases[[base]])
-      }
       if (base %in% names(bases)) {
         cat("Description: \n")
         cat(bases[[base]]$description, "\n \n")
@@ -689,14 +623,17 @@ trend_help <- function(kernel = NULL, base = NULL, show_experimental=FALSE, ...)
 #' Check and update formula list for trend parameters
 #'
 #' @param trend An `emc2_trend` object created by [make_trend()].
-#' @param covariates Character vector of covariate column names in the data.
 #' @param model A model function, or NULL.
 #' @param formula List of formulas, or NULL.
 #' @param parameter_design A parameter_design list, or NULL.
 #' @return Updated formula list with intercept formulas added for missing trend
 #'   parameters.
-check_trend <- function(trend, covariates = NULL, model = NULL,
+#' @noRd
+check_trend <- function(trend, model = NULL,
                         formula = NULL, parameter_design = NULL) {
+
+  if (!inherits(trend, "emc2_trend"))
+    stop("trend must be created by make_trend().")
 
   # ---- non-premap bases must target existing model parameters ----
   # (premap bases may also target sampled parameters or design columns)
@@ -754,6 +691,7 @@ check_trend <- function(trend, covariates = NULL, model = NULL,
 #' @param trend An `emc2_trend` object created by [make_trend()].
 #' @param model A model function.
 #' @return An updated model function.
+#' @noRd
 update_model_trend <- function(trend, model) {
   model_list <- model()
 
@@ -787,31 +725,7 @@ update_model_trend <- function(trend, model) {
   model_list$p_types        <- model_list$p_types[!duplicated(names(model_list$p_types))]
 
   model_list$trend <- trend
-  model <- function() model_list
-  model
-  #   model_list <- model()
-  #
-  #   for (k in trend$kernels) {
-  #     if (!is.null(k$transforms))
-  #       model_list$transform$func <- c(model_list$transform$func, k$transforms)
-  #     model_list$p_types <- c(
-  #       model_list$p_types,
-  #       stats::setNames(numeric(length(k$pnames)), k$pnames)
-  #     )
-  #   }
-  #
-  #   for (b in trend$bases) {
-  #     if (!is.null(b$transforms))
-  #       model_list$transform$func <- c(model_list$transform$func, b$transforms)
-  #     model_list$p_types <- c(
-  #       model_list$p_types,
-  #       stats::setNames(numeric(length(b$pnames)), b$pnames)
-  #     )
-  #   }
-  #
-  #   model_list$trend <- trend
-  #   model <- function() model_list
-  #   model
+  function() model_list
 }
 
 ##' Register a custom C++ trend kernel
@@ -830,64 +744,41 @@ update_model_trend <- function(trend, model) {
 ##'   kernel parameter name to a transform name (e.g., "identity", "exp", "pnorm").
 ##'   Length must match `kernel_parameters`. If unnamed but the correct length,
 ##'   the order is assumed to match `kernel_parameters`.
-##' @return An object to pass to `make_base(custom_kernel=...)`, carrying the
-##'   pointer, parameter names, default base, and optional transform mapping.
+##' @return An `emc2_custom_kernel` object. Pass it to [make_kernel()] as
+##'   `custom_kernel` with `type = "custom"`. Choose the base with [make_base()].
 ##' @export
 register_kernel <- function(kernel_parameters, file, transforms = NULL){
   if (!is.character(kernel_parameters) || length(kernel_parameters) == 0)
     stop("kernel_parameters must be a non-empty character vector")
   if (!file.exists(file)) stop("C++ file not found: ", file)
 
-  # Normalize transforms to a character vector in the order of kernel_parameters
-  trf_vec <- NULL
-  if (!is.null(transforms)) {
-    if (is.list(transforms)) transforms <- unlist(transforms, recursive = FALSE, use.names = TRUE)
-    transforms <- unlist(transforms, use.names = TRUE)
-    if (length(transforms) != length(kernel_parameters)) {
+  if (is.null(transforms)) {
+    transforms <- rep("identity", length(kernel_parameters))
+  } else {
+    transforms <- unlist(transforms)
+    if (length(transforms) != length(kernel_parameters))
       stop("length(transforms) must match length(kernel_parameters)")
-    }
-    if (is.null(names(transforms))) {
-      trf_vec <- as.character(transforms)
-      names(trf_vec) <- kernel_parameters
-    } else {
-      # Reorder to match kernel_parameters
-      if (!all(sort(names(transforms)) == sort(kernel_parameters))) {
+    if (!is.null(names(transforms))) {
+      if (!all(sort(names(transforms)) == sort(kernel_parameters)))
         stop("names(transforms) must match kernel_parameters if names are supplied")
-      }
-      trf_vec <- as.character(transforms[kernel_parameters])
+      transforms <- transforms[kernel_parameters]
     }
   }
 
-  # Compile and load user code
-  Rcpp::sourceCpp(file)
-  maker <- "EMC2_make_custom_trend_ptr"
-  if (!exists(maker, mode = "function", inherits = TRUE)) {
-    # Try to derive maker name from macro usage in the file
-    lines <- tryCatch(readLines(file), error = function(e) character(0))
-    m <- regmatches(lines, regexpr("EMC2_MAKE_PTR\\(([^)]+)\\)", lines))
-    if (length(m) == 1) {
-      sym <- sub(".*EMC2_MAKE_PTR\\(([^)]+)\\).*", "\\1", m)
-      cand <- paste0("EMC2_make_", sym, "_ptr")
-      if (exists(cand, mode = "function", inherits = TRUE)) maker <- cand
-    }
-  }
-  if (!exists(maker, mode = "function", inherits = TRUE)) {
-    stop("Could not find exported pointer maker function. Expected '", maker,
-         "' or a function generated by EMC2_MAKE_PTR(name).")
-  }
-  ptr <- do.call(maker, list())
+  compiled <- new.env(parent = baseenv())
+  Rcpp::sourceCpp(file, env = compiled)
+  maker <- ls(compiled, pattern = "^EMC2_make_.+_ptr$")
+  if (length(maker) != 1L)
+    stop("Export one kernel pointer with EMC2_MAKE_PTR(name).")
+  ptr <- compiled[[maker]]()
 
   obj <- list(kernel_pnames = as.character(kernel_parameters),
               maker = maker,
               file = normalizePath(file),
               kernel_pointer = ptr,
-              transforms = trf_vec)
+              transforms = stats::setNames(as.character(transforms), kernel_parameters))
   class(obj) <- "emc2_custom_kernel"
   obj
-}
-
-.sequential_kernels <- function() {
-  names(Filter(function(k) isTRUE(k$sequential), get_kernels()))
 }
 
 #' Get parameter names from a trend object
@@ -899,32 +790,14 @@ register_kernel <- function(kernel_parameters, file, transforms = NULL){
 #'   the names at `make_trend()` time, so no post-hoc substitution is needed.
 #' @export
 #' @examples
-#' k <- make_kernel("exp_incr", cov_names = "trial")
-#' b <- make_base("lin", target_parameter = "v", kernel = k)
+#' k <- make_kernel("trial", "exp_incr")
+#' b <- make_base("v", "lin", k)
 #' trend <- make_trend(b)
 #' get_trend_pnames(trend)
 get_trend_pnames <- function(trend) {
   kernel_pnames <- unlist(lapply(trend$kernels, `[[`, "pnames"), use.names = FALSE)
   base_pnames   <- unlist(lapply(trend$bases,   `[[`, "pnames"), use.names = FALSE)
   unique(c(kernel_pnames, base_pnames))
-
-  # BELOW CODE IS ONLY USEFUL FOR CHECKING AGAINST OLD UNIT TESTS, WHICH ASSUMED A DIFFERENT PARAMETER ORDER
-  # seen_kernel_ids <- character(0)
-  # pnames <- character(0)
-  #
-  # for (b in trend$bases) {
-  #   pnames <- c(pnames, b$pnames)
-  #
-  #   kid <- b$kernel_id
-  #   if (!kid %in% seen_kernel_ids) {
-  #     pnames <- c(pnames, trend$kernels[[kid]]$pnames)
-  #     seen_kernel_ids <- c(seen_kernel_ids, kid)
-  #   }
-  # }
-  #
-  # shared_names <- names(trend$shared)
-  # non_shared   <- unique(pnames[!pnames %in% shared_names])
-  # c(non_shared, shared_names)
 }
 
 has_trend_coding <- function(model) {
@@ -968,12 +841,12 @@ get_kernels <- function() {
   base_1p <- names(n_pars)[n_pars==0]
 
   kernels <- list(
-    custom = list(description = "Custom C++ kernel: provided via register_trend().",
+    custom = list(description = "Custom C++ kernel registered with register_kernel().",
                   transforms = NULL,
                   default_pars = character(0),
                   bases = names(bases),
-                  sequential = TRUE,          # User decides
-                  n_outputs  = NA_integer_,   # determined by the user's C++ implementation
+                  sequential = TRUE,
+                  n_outputs  = 1L,
                   NA_allowed = TRUE
                   ),
     lin_decr = list(description = "Decreasing linear kernel: k = -c",
@@ -1124,6 +997,8 @@ get_kernels <- function() {
               transforms = list(func = list("q0" = "identity", "alphaFast" = "pnorm",
                                             "propSlow" = "pnorm", "dSwitch" = "pnorm")),
               bases = base_2p,
+              sequential = TRUE,
+              n_outputs = 5L,
               experimental=TRUE,
               NA_allowed=TRUE),
   beta_binomial = list(
@@ -1220,123 +1095,55 @@ get_kernels <- function() {
     n_outputs    = 4L,
     experimental = TRUE,
     NA_allowed=TRUE)
-  # delta2kernel2 = list(description = paste(
-  #               "Steven fucking around with the delta2kernel. You shouldn't see this! Dual kernel delta rule: k = q[i].\n",
-  #               "         Combines fast and slow learning rates\n",
-  #               "         and switches between them based on dSwitch.\n",
-  #               "         Parameters: q0 (initial value), alphaFast (fast learning rate),\n",
-  #               "         propSlow (alphaSlow = propSlow * alphaFast), dSwitch (switch threshold)."
-  #             ),
-  #             default_pars = c("q0", "alphaFast", "propSlow", "dSwitch"),
-  #             transforms = list(func = list("q0" = "identity", "alphaFast" = "pnorm",
-  #                                           "propSlow" = "pnorm", "dSwitch" = "pnorm")),
-  #             bases = base_2p),
               )
   kernels
 }
 
 
-format_kernel <- function(kernel, kernel_pars=NULL) {
-  kernels <- get_kernels()
-  eq_string <- kernels[[kernel]]$description
-  eq_string <- strsplit(eq_string, ': k = ')[[1]][[2]]
-  if(kernel %in% .sequential_kernels()) eq_string <- strsplit(eq_string, '\\.')[[1]][[1]]
-  if(kernel %in% c('exp_incr', 'pow_incr', 'slin_incr', 'slin_decr', 'poly1', 'poly2', 'poly3', 'poly4')) eq_string <- paste0('(', eq_string, ')')
-
-  # add placeholders
-  if(!is.null(kernel_pars)) {
-    for(kernel_par_n in 1:length(kernel_pars)) {
-      old_name <- kernels[[kernel]]$default_pars[kernel_par_n]
-      eq_string <- gsub(old_name, kernel_pars[kernel_par_n], eq_string)
-    }
+format_kernel <- function(kernel, output) {
+  inputs <- c(kernel$cov_names, kernel$par_input)
+  if (kernel$type == "custom") inputs <- paste(inputs, collapse = ", ")
+  if (kernel$sequential) {
+    return(vapply(inputs, function(input) {
+      args <- paste(c(input, kernel$pnames), collapse = ", ")
+      suffix <- if (output == 1L) "" else paste0("[", output, "]")
+      paste0(kernel$type, "(", args, ")", suffix)
+    }, character(1)))
   }
 
-  eq_string
+  info <- get_kernels()[[kernel$type]]
+  equation <- sub("^.*: k = ", "", info$description)
+  if (kernel$type %in% c("exp_incr", "pow_incr", "slin_incr", "slin_decr", "poly2", "poly3", "poly4"))
+    equation <- paste0("(", equation, ")")
+  for (i in seq_along(kernel$pnames))
+    equation <- gsub(info$default_pars[i], kernel$pnames[i], equation, fixed = TRUE)
+  vapply(inputs, function(input) gsub("\\bc\\b", input, equation), character(1))
 }
 
-format_base <- function(base) {
-  bases <- get_bases()
-  eq_string <- bases[[base]]$description
-  eq_string <- strsplit(eq_string, ': ')[[1]][[2]]
-  eq_string
+verbal_trend <- function(trend) {
+  if (!length(trend$bases)) return(NULL)
+  targets <- vapply(trend$bases, `[[`, character(1), "target_parameter")
+  premap <- vapply(trend$bases, function(b) b$phase == "premap", logical(1))
+  labels <- make.unique(paste0(targets, "_t"), sep = "_")
+  equations <- vapply(seq_along(trend$bases), function(i) {
+    base <- trend$bases[[i]]
+    k <- format_kernel(trend$kernels[[base$kernel_id]], base$kernel_output)
+    if (base$type == "centered") k <- paste0("(", k, " - 0.5)")
+    if (length(base$pnames)) {
+      if (length(base$coding))
+        k <- paste0(names(base$coding), "[", seq_along(k), "] * ", k)
+      k <- paste0(base$pnames, " * ", k)
+    }
+    if (base$type == "identity") {
+      k <- k[length(k)]
+    } else if (base$phase == "premap") {
+      previous <- which(premap & targets == targets[i] & seq_along(targets) < i)
+      k <- c(if (length(previous)) labels[max(previous)] else targets[i], k)
+    }
+    paste(labels[i], "=", paste(k, collapse = " + "))
+  }, character(1))
+  stats::setNames(equations, labels)
 }
-
-
-verbal_trend <- function(design_matrix, trend) {
-  dm_cn <- colnames(design_matrix)
-  bases <- trend$bases
-  trend_str <- c()
-  trend_par_names <- c()
-
-  for(base in bases) {
-    base_type <- base$type
-    trend_par_name <- base$target_parameter
-    kernel <- trend$kernels[[base$kernel_id]]
-    kernel_type <- kernel$type
-    covariate <- kernel$cov_names
-    base_pars <- base$pnames
-    kernel_pars <- if (length(kernel$pnames) > 0) kernel$pnames else NULL
-
-    # Only emit a string for bases whose target parameter appears in the design matrix
-    if (!trend_par_name %in% dm_cn) next
-
-    # format kernel and base
-    kernel_formatted <- format_kernel(kernel_type, kernel_pars=kernel_pars)
-    base_formatted <- format_base(base_type)
-    plain_par_name <- sub("_t$", "", base$target_parameter)  # always strip, safe if no _t
-    display_name <- paste0(plain_par_name, "_t")              # LHS always gets _t
-    base_formatted <- paste0(display_name, " = ", base_formatted)
-
-    # replace all in one go, use placeholders to prevent cascading replacements
-    w_par <- if (length(base_pars) > 0) base_pars[1] else NULL
-    replacements <- c('k'=gsub('c', covariate[1], kernel_formatted), 'w'=w_par, 'parameter'=plain_par_name)
-    if(base$phase != 'premap') replacements['parameter + '] <- ''
-
-    patterns <- names(replacements)
-    placeholders <- paste0("___PLACEHOLDER", seq_along(patterns), "___")
-    for (i in seq_along(patterns)) {
-      base_formatted <- gsub(patterns[i], placeholders[i], base_formatted, fixed = TRUE)
-    }
-    for (i in seq_along(placeholders)) {
-      base_formatted <- gsub(placeholders[i], replacements[i], base_formatted, fixed = TRUE)
-    }
-
-    # Add additional covariates
-    if(length(covariate) > 1) {
-      for(cov_n in 2:length(covariate)) {
-        kernel_formatted <- format_kernel(kernel_type, kernel_pars=kernel_pars)
-        additional_base <- format_base(base_type)
-
-        w_par <- if (length(base_pars) > 0) base_pars[1] else NULL
-        replacements <- c('k'=gsub('c', covariate[cov_n], kernel_formatted), 'w'=w_par, 'parameter + ' = '')
-        patterns <- names(replacements)
-        placeholders <- paste0("___PLACEHOLDER", seq_along(patterns), "___")
-        for (i in seq_along(patterns)) {
-          additional_base <- gsub(patterns[i], placeholders[i], additional_base, fixed = TRUE)
-        }
-        for (i in seq_along(placeholders)) {
-          additional_base <- gsub(placeholders[i], replacements[i], additional_base, fixed = TRUE)
-        }
-
-        base_formatted <- paste0(base_formatted, ' + ', additional_base)
-      }
-    }
-    trend_str <- c(trend_str, base_formatted)
-    trend_par_names <- c(trend_par_names, trend_par_name)
-
-  }
-  if(length(trend_str) > 0) {
-    trend_str <- setNames(trend_str, trend_par_names)
-  }
-  trend_str
-}
-
-
-
-
-
-
-## Functions for working with custom kernels
 
 ##' Extract pointers of custom C++ trend kernels from trend list or emc object
 ##'
@@ -1356,14 +1163,12 @@ get_custom_kernel_pointers <- function(input_data) {
       trend <- list(input_data[[1]]$model()$trend)
     }
   } else {
-    # raw trend list — wrap for uniform structure
+    # One emc2_trend object for a single model
     trend <- list(input_data)
   }
 
   if(all(sapply(trend, is.null))) return(NULL)
 
-  # make list
-  # ptr_list <- lapply(trend, function(x) lapply(x, function(y) attr(y, 'custom_ptr')))
   ptr_list <- lapply(trend, function(t) {
     if (!inherits(t, "emc2_trend")) return(NULL)
     lapply(t$kernels, function(k) k$kernel_pointer)
@@ -1433,17 +1238,6 @@ set_custom_kernel_pointers <- function(emc, ptrs) {
   return(emc)
 }
 
-
-# pointer_reset_wrapper <- function(sub_emc, emc){
-#   # TO FIX, make custom kernel pointers work with joint models
-#   # for now just return no updates
-#   if(is.list(emc[[1]]$model)){ # Joint model!!
-#     return(sub_emc)
-#   } else{
-#     return(set_custom_kernel_pointers(sub_emc, get_custom_kernel_pointers(emc)))
-#   }
-# }
-
 ##' Reset pointers of custom C++ trend kernels to an emc object
 ##'
 ##' When an emc object is loaded from disk, or returned by forked processes, the pointers to custom kernels
@@ -1452,14 +1246,14 @@ set_custom_kernel_pointers <- function(emc, ptrs) {
 ##' @param emc A target emc object with missing pointers
 ##' @param pointer_source Either an `emc2_trend` object with valid pointers, or
 ##'   an emc object with valid pointers.
-##' @param model_number If `pointer_source` is a raw trend list and `emc` is a joint model, specifies
+##' @param model_number If `pointer_source` is an `emc2_trend` object and `emc` is a joint model, specifies
 ##'   which model the trend belongs to. Defaults to 1.
 ##' @return An emc object with the custom pointers re-instated.
 ##' @export
 fix_custom_kernel_pointers <- function(emc, pointer_source, model_number = 1) {
   ptrs <- get_custom_kernel_pointers(pointer_source)
   if(!inherits(pointer_source, 'emc') && is.list(emc[[1]]$model)) {
-    # raw trend list + joint model: slot pointers into the correct position
+    # Place the supplied trend in the corresponding joint model.
     n_models <- length(emc[[1]]$model)
     ptrs_joint <- vector('list', n_models)
     ptrs_joint[[model_number]] <- ptrs[[1]]
@@ -1864,61 +1658,41 @@ make_data_unconditional <- function(data, pars, design, model,
   list(data = dadm_full, trialwise_parameters = trialwise_parameters)
 }
 
-has_delta_rules <- function(model) {
-  trend <- model()$trend
-  if(is.null(trend)) return(FALSE)
-
-  for(kernel_id in seq_along(trend$kernels)) {
-    if(trend$kernels[[kernel_id]]$type %in% .sequential_kernels()) return(TRUE)
-  }
-  return(FALSE)
+has_sequential_kernel <- function(model) {
+  any(vapply(model()$trend$kernels, `[[`, logical(1), "sequential"))
 }
 
-
-#' Apply a kernel implied in an emc object
+#' Apply a single kernel to one subject's data
 #'
-#' Applies the trend-specific kernel associated with an `emc` model to the
-#' a subject's data and returns the resulting kernel matrix.
-#'
-#' @description
-#' This function extracts the appropriate trend, and applies its implied kernel
-#' using either the pure R implementation or the Rcpp version.
-#' When `mode = "compare"`, the function checks whether the
-#' two implementations produce identical output.
-#'
-#' @param kernel_pars A named vector of kernel parameters on the natural scale.
+#' @param kernel_pars A named vector of kernel parameters on the sampled scale.
 #'   Use `NULL` for kernels that do not require parameters.
 #'
 #' @param emc An `emc`.
 #'
 #' @param subject Subject index for which to apply the kernel. Defaults to `1`.
 #'
-#' @param input_pars Optional parameter matrix containing externally supplied
-#'   parameter values (e.g., trend parameters). Only needed for custom kernels.
+#' @param input_pars Optional matrix with named columns for parameters used as
+#'   kernel inputs. Values are taken from the first row on the sampled scale.
 #'
-#' @return
-#' Returns a kernel matrix produced by the corresponding implementation.
+#' @return A matrix containing the first output stream of the kernel.
 #' @export
 apply_kernel <- function(kernel_pars, emc, subject=1, input_pars=NULL) {
   dadm <- emc[[1]]$data[[subject]]
   model <- emc[[1]]$model()
   trend <- model$trend
-  if(length(trend$kernels) > 1) {
-    stop("Multiple kernels provided. This function only supports a single trend")
-  }
+  if (length(trend$kernels) != 1L)
+    stop("apply_kernel() requires exactly one kernel.")
 
   # Build parameter matrix
   p_vector <- sampled_pars(emc)
-  if(!is.null(kernel_pars)) {
-    p_vector[names(p_vector) %in% names(kernel_pars)] <- kernel_pars
-  }
-  if(!is.null(input_pars)) {
-    p_vector[names(p_vector) %in% colnames(input_pars)] <- input_pars[1]
-  }
-  p_mat <- t(as.matrix(p_vector))
-  colnames(p_mat) <- names(p_vector)
-  out <- get_pars_oo(p_mat, dadm, model, return_kernel_matrix = TRUE)
-  out <- out[, grepl(paste0("^", names(trend$kernels)[1], "\\."), colnames(out)), drop = FALSE]
-  colnames(out) <- trend$kernels[[1]]$covariate
+  if (!is.null(kernel_pars))
+    p_vector[names(kernel_pars)] <- kernel_pars
+  if (!is.null(input_pars))
+    p_vector[colnames(input_pars)] <- input_pars[1, ]
+  out <- get_pars_oo(rbind(p_vector), dadm, model, return_kernel_matrix = TRUE)
+  attr(out, "ok") <- NULL
+  kernel <- trend$kernels[[1]]
+  inputs <- c(kernel$cov_names, kernel$par_input)
+  if (length(inputs) == ncol(out)) colnames(out) <- inputs
   out
 }

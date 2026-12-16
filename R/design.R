@@ -49,7 +49,7 @@ as_model_function <- function(model) {
 #' the factors argument. These new factors can then be used in `formula`.
 #' @param report_p_vector Boolean. If TRUE (default), it returns the vector of
 #' parameters to be estimated.
-#' @param trend A trend list, as made by \code{\link{make_trend}}
+#' @param trend An `emc2_trend` object created by [make_trend()].
 #' @param transform A list with custom transformations to be applied to the parameters of the model,
 #' if the conventional transformations aren't desired.
 #' See `DDM()` for an example of such transformations
@@ -180,7 +180,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     formula <- check_parameter_design(parameter_design, formula, constants)
   }
   if(!is.null(trend)) {
-    formula <- check_trend(trend,c(names(functions), covariates), model, formula, parameter_design)
+    formula <- check_trend(trend, model, formula, parameter_design)
   }
 
   # Check if all parameters in the model are specified in the formula
@@ -761,7 +761,7 @@ design_model <- function(data,design,model=NULL,
         if(!'covariate_coding' %in% names(attributes(da))) attr(da, 'covariate_coding') <- list()
         covs <- trend$kernels[[base$kernel_id]]$cov_names
         for(scheme_name in names(base$coding)) {
-          attr(da, 'covariate_coding')[[scheme_name]] <- attr(da, 'covariate_coding')[[scheme_name]] <- base$coding[[scheme_name]](dadm = da, covs)
+          attr(da, 'covariate_coding')[[scheme_name]] <- base$coding[[scheme_name]](dadm = da, covs)
         }
       }
     }
