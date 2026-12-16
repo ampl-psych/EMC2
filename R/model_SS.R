@@ -208,131 +208,6 @@ apply_grouped_staircase <- function(dts, staircase, accST = NULL) {
   res
 }
 
-
-
-
-
-
-#### Single exGaussian functions ----
-
-
-dexGaussian <- function(rt,pars)
-  # exGaussian pdf (returns normal or exponential for small tau/sigma)
-{
-  isexp <- pars[,"sigma"] < 1e-4 # shifted exponential
-  rt[isexp] <- dexp(rt[isexp]-pars[isexp,"mu"],1/pars[isexp,"tau"])
-  isnorm <- !isexp & pars[,"tau"] < 0.05 * pars[,"sigma"] # normal
-  rt[isnorm] <- dnorm(rt[isnorm], mean = pars[isnorm,"mu"],
-                      sd = pars[isnorm,"sigma"])
-  isexg <- !(isexp | isnorm)
-  if (any(isexg)) {
-    s2 <- pars[isexg,"sigma"]^2
-    z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
-    rt[isexg] <- exp(
-      pnorm(z/pars[isexg,"sigma"], log.p = TRUE) -
-        log(pars[isexg,"tau"]) -
-        (z + (s2/(2 *  pars[isexg,"tau"])))/pars[isexg,"tau"]
-    )
-  }
-  rt
-}
-
-pexGaussian <- function(rt,pars)
-  # exGaussian cdf (returns normal or exponential for small tau/sigma)
-{
-  isexp <- pars[,"sigma"] < 1e-4 # shifted exponential
-  rt[isexp] <- pexp(rt[isexp]-pars[isexp,"mu"],1/pars[isexp,"tau"])
-  isnorm <- !isexp & pars[,"tau"] < 0.05 * pars[,"sigma"] # normal
-  rt[isnorm] <- pnorm(rt[isnorm], mean = pars[isnorm,"mu"],
-                      sd = pars[isnorm,"sigma"])
-  isexg <- !(isexp | isnorm)
-  if (any(isexg)) {
-    s2 <- pars[isexg,"sigma"]^2
-    z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
-    rt[isexg] <-
-      pnorm((rt[isexg] - pars[isexg,"mu"])/pars[isexg,"sigma"]) -
-      exp(pnorm(z/pars[isexg,"sigma"], log.p = TRUE) +
-            ((pars[isexg,"mu"] + (s2/pars[isexg,"tau"]))^2 - (pars[isexg,"mu"]^2) -
-               2 * rt[isexg] * (s2/pars[isexg,"tau"]))/(2 * s2))
-  }
-  rt
-}
-
-# following adapted from code released with Tanis et al. (2024)
-# https://osf.io/u3k5f/
-# DynamicCognitivePsychometrics/dmc/models/WALD-SSEXG/dists.R: functions dEXG and pEXG
-# for simplicity assuming no upper truncation
-
-dtexGaussian <- function(rt,pars) {
-  out <- Fa <- numeric(length(rt))
-  a <- pars[,"exg_lb"]
-  ok <- (rt>a) & (rt<Inf) & (a<Inf)
-  a_real <- (a>-Inf)
-  Fa[ok & a_real] <- pexGaussian(a[ok & a_real], pars[ok & a_real,,drop=FALSE])
-  normaliser <- 1 - Fa
-  out[ok] <- dexGaussian(rt[ok], pars[ok,,drop=FALSE]) / normaliser[ok]
-  return(out)
-}
-
-ptexGaussian <- function(rt,pars) {
-  out <- Fa <- numeric(length(rt))
-  a <- pars[,"exg_lb"]
-  ok <- (rt>a) & (rt<Inf) & (a<Inf)
-  out[rt==Inf] <- 1
-  a_real <- (a>-Inf)
-  Fa[ok & a_real] <- pexGaussian(a[ok & a_real], pars[ok & a_real,,drop=FALSE])
-  normaliser <- 1 - Fa
-  out[ok] <- (pexGaussian(rt[ok], pars[ok,,drop=FALSE]) - Fa[ok]) / normaliser[ok]
-  return(out)
-}
-
-
-#### Go Single ExGaussian ----
-
-# Go cdf/pdf (strips out NAs and calls d/pexGaussian)
-# Is stripping out rt NAs really necessary?
-
-dtexGaussianG <- function(rt,pars)
-{
-  out <- numeric(length(rt))
-  ok <- !is.na(rt)
-  out[ok] <- dtexGaussian(rt[ok],pars[ok,,drop=FALSE])
-  out
-}
-
-ptexGaussianG <- function(rt,pars)
-{
-  out <- numeric(length(rt))
-  ok <- !is.na(rt)
-  out[ok] <- ptexGaussian(rt[ok],pars[ok,,drop=FALSE])
-  out
-}
-
-
-
-#### Stop Single ExGaussian ----
-dtexGaussianS <- function(rt,pars)
-{
-  rt <- rt - pars[,"SSD"]
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="muS"] <- "mu"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="sigmaS"] <- "sigma"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="tauS"] <- "tau"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="exgS_lb"] <- "exg_lb"
-  dtexGaussian(rt,pars)
-}
-
-
-ptexGaussianS <- function(rt,pars)
-{
-  rt <- rt - pars[,"SSD"]
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="muS"] <- "mu"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="sigmaS"] <- "sigma"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="tauS"] <- "tau"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="exgS_lb"] <- "exg_lb"
-  ptexGaussian(rt,pars)
-}
-
-
 #### ExGaussian random ----
 
 rexG <- function(n,mu,sigma,tau) rnorm(n,mean=mu,sd=sigma) + rexp(n,rate=1/tau)
@@ -687,20 +562,6 @@ SSEXG <- function() {
       pars <- cbind(pars, lI = as.numeric(dadm$lI))  # Only necessary for data generation.
       return(pars)
     },
-    # Density function (PDF) for single go racer
-    dfunG = function(rt, pars) return(dtexGaussianG(rt, pars)),
-    # Probability function (CDF) for single go racer
-    pfunG = function(rt, pars) return(ptexGaussianG(rt, pars)),
-    # Density function (PDF) for single stop racer
-    dfunS = function(rt, pars) {
-      parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
-      return(dtexGaussianS(rt, parsS))
-    },
-    # Probability function (CDF) for single stop racer
-    pfunS = function(rt, pars) {
-      parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
-      return(ptexGaussianS(rt, parsS))
-    },
     # Random function for SS race
     rfun = function(data = NULL, pars) {
       return(rSSexGaussian(data, pars, ok = attr(pars, "ok")))
@@ -990,24 +851,6 @@ SSRDEX <- function() {
       pars <- cbind(pars, SSD = dadm$SSD)
       pars <- cbind(pars, lI = as.numeric(dadm$lI))  # Only necessary for data generation.
       return(pars)
-    },
-    # Density function (PDF) for single go racer
-    dfunG = function(rt, pars) {
-      return(dRDM(rt, pars))
-    },
-    # Probability function (CDF) for single go racer
-    pfunG = function(rt, pars) {
-      return(pRDM(rt, pars))
-    },
-    # Density function (PDF) for single stop racer
-    dfunS = function(rt, pars) {
-      parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
-      return(dtexGaussianS(rt, parsS))
-    },
-    # Probability function (CDF) for single stop racer
-    pfunS = function(rt, pars) {
-      parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
-      return(ptexGaussianS(rt, parsS))
     },
     # Random function for SS race
     rfun = function(data = NULL, pars) {

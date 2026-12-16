@@ -1,29 +1,3 @@
-.multinomial_softmax_probs <- function(trials, utility) {
-  max_u <- ave(utility, trials, FUN = max)
-  exp_u <- exp(utility - max_u)
-  denom <- ave(exp_u, trials, FUN = sum)
-  exp_u / denom
-}
-
-.multinomial_probit_trial_probs <- function(utility) {
-  c_multinomial_probit_probs(utility)
-}
-
-pMULTINOMIAL_LOGIT <- function(trials, pars) {
-  .multinomial_softmax_probs(trials, pars[, "utility"])
-}
-
-pMULTINOMIAL_PROBIT <- function(trials, pars) {
-  probs <- numeric(nrow(pars))
-  trial_groups <- .by_trial_index(trials)
-
-  for (idx in trial_groups) {
-    probs[idx] <- .multinomial_probit_trial_probs(pars[idx, "utility"])
-  }
-
-  probs
-}
-
 rMULTINOMIAL_LOGIT <- function(lR, pars, p_types = "utility") {
   if (!all(p_types %in% colnames(pars))) {
     stop("pars must have columns ", paste(p_types, collapse = " "))
@@ -31,10 +5,9 @@ rMULTINOMIAL_LOGIT <- function(lR, pars, p_types = "utility") {
 
   nr <- length(levels(lR))
   n <- nrow(pars) / nr
-  trial_id <- rep(seq_len(n), each = nr)
-  p <- pMULTINOMIAL_LOGIT(trial_id, pars)
-
-  p_mat <- matrix(p, nrow = nr, ncol = n)
+  utility <- matrix(pars[, "utility"], nrow = nr, ncol = n)
+  weights <- exp(sweep(utility, 2, apply(utility, 2, max)))
+  p_mat <- sweep(weights, 2, colSums(weights), "/")
   u <- runif(n)
   cp_mat <- apply(p_mat, 2, cumsum)
   chosen <- colSums(cp_mat < rep(u, each = nr)) + 1L
@@ -60,7 +33,6 @@ rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
 .multinomial_model <- function(link = c("logit", "probit")) {
   link <- match.arg(link)
 
-  pfun <- switch(link, logit = pMULTINOMIAL_LOGIT, probit = pMULTINOMIAL_PROBIT)
   rfun <- switch(link, logit = rMULTINOMIAL_LOGIT, probit = rMULTINOMIAL_PROBIT)
 
   list(
@@ -76,9 +48,6 @@ rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
     },
     rfun = function(data = NULL, pars) {
       rfun(data$lR, pars)
-    },
-    pfun = function(trials, pars) {
-      pfun(trials, pars)
     }
   )
 }

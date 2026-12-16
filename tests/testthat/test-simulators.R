@@ -37,61 +37,48 @@ cases <- list(
     c(utility_lRleft = .5, utility_lRmiddle = 0, utility_lRright = -.5),
     levels = c("left", "middle", "right"))
 )
-# Direct model density/CDF evaluation at the same mapped coefficients.
-reference <- function(case, name) {
-  template <- data.frame(subjects = factor(1), R = factor(case$levels, levels = case$levels), rt = .6)
-  emc <- make_emc(template, case$design, type = "single",
-    n_chains = 1, compress = FALSE, rt_resolution = 1e-12)
-  dadm <- emc[[1]]$data[[1]]
-  model <- emc[[1]]$model()
-  pars <- EMC2:::get_pars_matrix_oo(case$centre, dadm, model)
-  if (name %in% c("ordered_probit", "ordered_logit", "multinomial_logit", "multinomial_probit")) {
-    p <- pars[seq_along(case$levels), , drop = FALSE]
-    if (model$type == "ORDERED") {
-      cuts <- c(-Inf, head(p[, "cut_expanded"], -1), Inf)
-      probs <- model$pfun(head(cuts, -1), tail(cuts, -1), p)
-    } else {
-      probs <- model$pfun(rep(1L, nrow(p)), p)
-    }
-    return(data.frame(response = case$levels, cutoff = Inf, expected = probs))
-  }
-  cuts <- c(.4, .6, 1, 2, Inf)
-  levels <- case$levels
-  grid <- expand.grid(response = levels, cutoff = cuts, stringsAsFactors = FALSE)
-  p <- if (name %in% c("WDM", "DDM")) pars[1, , drop = FALSE] else pars[seq_along(case$levels), , drop = FALSE]
-  grid$expected <- mapply(function(r, cutoff) {
-    if (name %in% c("WDM", "DDM")) {
-      return(model$pfun(cutoff, factor(r, levels = case$levels), p))
-    }
-    k <- match(r, case$levels)
-    density <- function(t) {
-      if (name %in% c("SSEXG", "SSRDEX")) return(ss_response_density(t, p, model, k))
-      winner <- p[rep(k, length(t)), , drop = FALSE]
-      loser <- p[rep(3 - k, length(t)), , drop = FALSE]
-      model$dfun(t, winner) * (1 - model$pfun(t, loser))
-    }
-    integrate(density, 0, cutoff, rel.tol = 1e-8, abs.tol = 1e-9)$value
-  }, grid$response, grid$cutoff)
-  if (name %in% c("SSEXG", "SSRDEX")) {
-    grid <- rbind(grid, data.frame(response = "none", cutoff = Inf,
-      expected = 1 - sum(grid$expected[is.infinite(grid$cutoff)])))
-  }
-  grid
-}
+
+# Integrated probabilities for the parameters above, in response order at
+# each successive RT cutoff. Stop-signal cases end with P(no response).
+probabilities <- list(
+  LNR = c(0.06373516, 0.00266499, 0.55466421, 0.09036929, 0.80758887, 0.18604143,
+          0.81162037, 0.18837951, 0.81162044, 0.18837956),
+  LBA = c(0.46838711, 0.11837830, 0.73692709, 0.24318775, 0.74837324, 0.25068047,
+          0.74886763, 0.25106811, 0.74890153, 0.25109847),
+  RDM = c(0.49317755, 0.31134333, 0.60143426, 0.37760400, 0.61442410, 0.38514879,
+          0.61470037, 0.38529953, 0.61470043, 0.38529957),
+  WDM = c(0.09270468, 0.10082057, 0.17005827, 0.33322625, 0.23314592, 0.59506589,
+          0.26245689, 0.72590601, 0.26457980, 0.73542020),
+  DDM = c(0.08719810, 0.07949601, 0.17577763, 0.31592018, 0.24860168, 0.57830186,
+          0.28506293, 0.70237595, 0.28844423, 0.71167646),
+  SSEXG = c(0.00227842, 0.00000002, 0.15155135, 0.00269306, 0.18745584, 0.02157215,
+            0.18762981, 0.02174612, 0.18762981, 0.02174612, 0.79062406),
+  SSRDEX = c(0.44371683, 0.28011969, 0.51415010, 0.32344469, 0.51553731, 0.32425182,
+             0.51556217, 0.32426539, 0.51556218, 0.32426539, 0.16017243),
+  ordered_probit = c(0.21185540, 0.54618095, 0.24196365),
+  ordered_logit = c(0.31002552, 0.35816225, 0.33181223),
+  multinomial_logit = c(0.50648039, 0.30719589, 0.18632372),
+  multinomial_probit = c(0.54874372, 0.30092570, 0.15033058)
+)
+
 # Six worst-case binomial standard errors; no dependence on exact RNG draws.
 n <- if (nzchar(Sys.getenv("CI")) || !identical(Sys.getenv("NOT_CRAN"), "true")) 10000L else 25000L
 for (name in names(cases)) {
   test_that(paste(name, "simulator agrees with response and RT probabilities"), {
     withr::local_seed(123, .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion")
     case <- cases[[name]]
-    ref <- reference(case, name)
+    cuts <- if (is_choice_only_model_type(case$design$model)) Inf else c(.4, .6, 1, 2, Inf)
+    grid <- expand.grid(response = case$levels, cutoff = cuts, stringsAsFactors = FALSE)
+    if (name %in% c("SSEXG", "SSRDEX")) {
+      grid <- rbind(grid, data.frame(response = "none", cutoff = Inf))
+    }
     dat <- make_data(case$centre, case$design, n_trials = n)
     observed <- mapply(function(r, t) {
       if (r == "none") return(mean(is.na(dat$rt)))
       if (!"rt" %in% names(dat)) return(mean(dat$R == r))
       mean(!is.na(dat$rt) & dat$R == r & dat$rt <= t)
-    }, ref$response, ref$cutoff)
-    expect_lt(max(abs(observed - ref$expected)), 3 / sqrt(n))
+    }, grid$response, grid$cutoff)
+    expect_lt(max(abs(observed - probabilities[[name]])), 3 / sqrt(n))
   })
 }
 
@@ -107,6 +94,15 @@ spherical_coordinates <- function(angles) {
   out
 }
 
+# Integrated first-passage probabilities and mean resultant lengths for
+# dimensions 2, 3 and 4, with v = 2, a = .4, s = 1 and sv = .4.
+rt_probabilities <- rbind(
+  c(0.01479193, 0.27293223, 0.66543905, 0.93326630, 1),
+  c(0.03708180, 0.45650007, 0.85137338, 0.98940124, 1),
+  c(0.07519169, 0.63030420, 0.94517183, 0.99883368, 1)
+)
+mean_length <- c(0.36735791, 0.25403745, 0.19373070)
+
 for (name in names(circular_parameters)) {
   test_that(paste(name, "simulator agrees with direction and RT probabilities"), {
     withr::local_seed(123, .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion")
@@ -120,7 +116,6 @@ for (name in names(circular_parameters)) {
     des$model <- function() model
     dat <- make_data(centre, des, n_trials = n)
     dimension <- c(CDM = 2, SDM = 3, HSDM = 4, PSDM = 3, PHSDM = 4)[[name]]
-    surface <- c(CDM = 2*pi, SDM = 4*pi, HSDM = 2*pi^2, PSDM = 2, PHSDM = pi)[[name]]
     projected <- name %in% c("PSDM", "PHSDM")
     angle_names <- grep("^theta", names(centre), value = TRUE)
     angles <- pi * pnorm(centre[angle_names])
@@ -132,30 +127,12 @@ for (name in names(circular_parameters)) {
       direction <- direction[, -ncol(direction), drop = FALSE]
     }
 
-    p <- exp(centre)
-    p[angle_names] <- pnorm(centre[angle_names])
-    time_scale <- p[["a"]]^2 / p[["s"]]^2
-    nu <- dimension / 2 - 1
-    zero <- p
-    zero[c("v", "sv")] <- 0
-    response <- as.list(setNames(rep(0, length(angle_names)), c("R", "R2", "R3")[seq_along(angle_names)]))
-    kappa <- function(t) p[["a"]] * p[["v"]] / (p[["s"]]^2 + p[["sv"]]^2 * t * time_scale)
-    # Integrate the directional exponential over the sphere analytically.
-    rt_density <- function(t) {
-      f0 <- do.call(model$dfun, c(list(rt = p[["t0"]] + t * time_scale), response,
-        list(pars = matrix(rep(zero, each = length(t)), nrow = length(t), dimnames = list(NULL, names(zero)))))) * surface * time_scale
-      D <- p[["s"]]^2 + p[["sv"]]^2 * t * time_scale
-      k <- kappa(t)
-      f0 * (p[["s"]]^2 / D)^(dimension / 2) *
-        exp((p[["a"]]^2 * p[["sv"]]^2 / p[["s"]]^2 - p[["v"]]^2 * t * time_scale) / (2 * D)) *
-        gamma(dimension / 2) * (2 / k)^nu * besselI(k, nu)
-    }
+    time_scale <- exp(2 * (centre[["a"]] - centre[["s"]]))
     cuts <- c(.1, .25, .5, 1, Inf)
-    expected <- vapply(cuts, function(t) integrate(rt_density, 0, t, rel.tol = 1e-7)$value, numeric(1))
-    observed <- vapply(cuts, function(t) mean(dat$rt <= p[["t0"]] + t * time_scale), numeric(1))
+    expected <- rt_probabilities[dimension - 1L, ]
+    observed <- vapply(cuts, function(t) mean(dat$rt <= exp(centre[["t0"]]) + t * time_scale), numeric(1))
     expect_lt(max(abs(observed - expected)), 3 / sqrt(n))
-    strength <- integrate(function(t) rt_density(t) * besselI(kappa(t), nu + 1) / besselI(kappa(t), nu),
-                          0, Inf, rel.tol = 1e-7)$value
+    strength <- mean_length[dimension - 1L]
     # Direction coordinates lie in [-1, 1], twice the probability range.
     expect_lt(max(abs(colMeans(coords) - strength * direction)), 6 / sqrt(n))
   })

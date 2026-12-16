@@ -6,34 +6,6 @@
 #' @return A model list compatible with `design()`.
 #' @export
 REXG <- function() {
-  dREXG <- function(rt, pars) {
-    out <- numeric(length(rt))
-    ok <- is.finite(rt) & pars[, "sigma"] > 0 & pars[, "tau"] > 0
-    ok[is.na(ok)] <- FALSE
-
-    if (any(ok)) {
-      out[ok] <- dexGaussian(
-        rt[ok] - pars[ok, "t0"],  # shift by t0
-        pars[ok, c("mu", "sigma", "tau"), drop = FALSE]
-      )
-    }
-    out
-  }
-
-  pREXG <- function(rt, pars) {
-    out <- numeric(length(rt))
-    ok <- is.finite(rt) & pars[, "sigma"] > 0 & pars[, "tau"] > 0
-    ok[is.na(ok)] <- FALSE
-    if (any(ok)) {
-      out[ok] <- pexGaussian(
-        rt[ok] - pars[ok, "t0"],                          # shift by t0
-        pars[ok, c("mu", "sigma", "tau"), drop = FALSE]
-      )
-    }
-    out[is.finite(rt) & rt == Inf] <- 1
-    out
-  }
-
   rREXG <- function(lR, pars, p_types = c("mu", "sigma", "tau", "t0"),
                     ok = rep(TRUE, dim(pars)[1])) {
     if (!all(p_types %in% dimnames(pars)[[2]]))
@@ -75,8 +47,6 @@ REXG <- function() {
       exception = c(t0 = 0)
     ),
     Ttransform = function(pars, dadm) pars,
-    rfun = function(data = NULL, pars) rREXG(data$lR, pars, ok = attr(pars, "ok")),
-    dfun = function(rt, pars) dREXG(rt, pars),
-    pfun = function(rt, pars) pREXG(rt, pars)
+    rfun = function(data = NULL, pars) rREXG(data$lR, pars, ok = attr(pars, "ok"))
   )
 }
