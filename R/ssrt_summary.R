@@ -155,10 +155,7 @@ ssrt_summary <- function(emc,
   n_population <- as.integer(n_population)
   info <- ssrt_model_info(emc)
   trend <- get_design(emc)[[1]]$model()$trend
-  stop_parameters <- c(
-    ssrt_required_parameters(info$stop_family),
-    switch(info$stop_family, exgaussian = "exgS_lb", normal = "normS_lb")
-  )
+  stop_parameters <- info$stop_columns
   has_stop_trend <- any(vapply(trend$bases, function(base) {
     base$target_parameter %in% stop_parameters ||
       (identical(base$phase, "premap") &&
@@ -332,20 +329,15 @@ ssrt_model_info <- function(emc) {
     stop("`ssrt_summary()` currently supports EMC2 stop-signal models only.",
          call. = FALSE)
   }
-  info$exgS_lb <- if ("exgS_lb" %in% names(design$constants)) {
-    unname(design$constants[["exgS_lb"]])
-  } else if ("exgS_lb" %in% names(model$p_types)) {
-    unname(model$p_types[["exgS_lb"]])
-  } else {
-    0
+  lb <- intersect(c("exgS_lb", "normS_lb"), names(model$p_types))
+  if (length(lb)) {
+    value <- if (lb %in% names(design$constants)) design$constants[lb] else model$p_types[lb]
+    info[[lb]] <- do_transform(rbind(value), model$transform)[1L]
   }
-  info$normS_lb <- if ("normS_lb" %in% names(design$constants)) {
-    unname(design$constants[["normS_lb"]])
-  } else if ("normS_lb" %in% names(model$p_types)) {
-    unname(model$p_types[["normS_lb"]])
-  } else {
-    0
-  }
+  info$stop_columns <- c(info$stop_parameters, lb)
+  info$transforms <- Filter(function(x) {
+    any(x$func[info$stop_columns] != "identity", na.rm = TRUE)
+  }, list(model$pre_transform, model$transform))
   info
 }
 
@@ -390,9 +382,13 @@ ssrt_has_stop_parameter_effects <- function(emc, info) {
 }
 
 ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
+  # Condition summaries already use the mapped parameters from par_data_map().
+  if (!natural_scale) {
+    pars <- pars[, intersect(info$stop_columns, colnames(pars)), drop = FALSE]
+    for (transform in info$transforms) pars <- do_transform(pars, transform)
+  }
   pars <- as.data.frame(pars, check.names = FALSE)
   stop_family <- info$stop_family
-  transform <- if (natural_scale) identity else exp
   missing <- setdiff(ssrt_required_parameters(stop_family), names(pars))
   if (length(missing)) {
     stop("Missing stop parameter(s): ", paste(missing, collapse = ", "),
@@ -400,18 +396,15 @@ ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   }
 
   if (identical(stop_family, "exgaussian")) {
-    mu <- transform(pars$muS)
-    sigma <- transform(pars$sigmaS)
-    tau <- transform(pars$tauS)
     lb <- if ("exgS_lb" %in% names(pars)) pars$exgS_lb else info$exgS_lb
-    out <- ssrt_exgaussian_lower_truncated_moments(mu, sigma, tau, lb)
+    out <- ssrt_exgaussian_lower_truncated_moments(pars$muS, pars$sigmaS, pars$tauS, lb)
     out$method <- "lower_truncated_exgaussian_analytic"
     return(out)
   }
 
   if (identical(stop_family, "lognormal")) {
     meanlog <- pars$meanlogS
-    sdlog <- transform(pars$sdlogS)
+    sdlog <- pars$sdlogS
     mean <- exp(meanlog + sdlog^2 / 2)
     sd <- sqrt((exp(sdlog^2) - 1) * exp(2 * meanlog + sdlog^2))
     return(data.frame(
@@ -423,16 +416,14 @@ ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   }
 
   if (identical(stop_family, "normal")) {
-    mu <- transform(pars$muS)
-    sigma <- transform(pars$sigmaS)
     lb <- if ("normS_lb" %in% names(pars)) pars$normS_lb else info$normS_lb
-    out <- ssrt_normal_lower_truncated_moments(mu, sigma, lb)
+    out <- ssrt_normal_lower_truncated_moments(pars$muS, pars$sigmaS, lb)
     out$method <- "lower_truncated_normal_analytic"
     return(out)
   }
 
-  shape <- transform(pars$shapeS)
-  scale <- transform(pars$scaleS)
+  shape <- pars$shapeS
+  scale <- pars$scaleS
   mean <- scale * gamma(1 + 1 / shape)
   second <- scale^2 * gamma(1 + 2 / shape)
   data.frame(
