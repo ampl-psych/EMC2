@@ -40,7 +40,6 @@ Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr
 Suggests: 
     testthat (>= 3.1.7),
-    withr,
     knitr,
     rmarkdown,
     DiagrammeR
@@ -66,6 +65,7 @@ Imports:
     psych,
     utils,
     loo,
+    withr,
     WienR (>= 0.3-17),
 LinkingTo: 
     Rcpp, RcppArmadillo

@@ -87,7 +87,7 @@ custom_model <- function(likelihood_file, parameters, simulate = NULL, pointwise
 }
 
 compile_custom_likelihood <- function(source) {
-  code <- paste("// [[Rcpp::depends(EMC2)]]", "// [[Rcpp::plugins(cpp17)]]",
+  code <- paste("// [[Rcpp::plugins(cpp17)]]",
     "#include <Rcpp.h>", "#include <EMC2/custom_model.hpp>", source,
     '// [[Rcpp::export]]
     SEXP emc2_likelihood_pointer() {
@@ -95,8 +95,7 @@ compile_custom_likelihood <- function(source) {
         new emc2::CustomLikelihood(&log_likelihood), true,
         Rf_install("emc2_custom_likelihood_v1"));
     }', sep = "\n")
-  compiled <- new.env(parent = baseenv())
-  Rcpp::sourceCpp(code = code, env = compiled)
+  compiled <- compile_emc2_cpp(code = code)
   compiled$emc2_likelihood_pointer()
 }
 

@@ -6,6 +6,14 @@
 #' @export
 emc2_build_info <- function() invisible(.emc2_build_info())
 
+# Use the loaded package's headers even when load_all() runs without an installation.
+compile_emc2_cpp <- function(...) {
+  include <- system.file("include", package = "EMC2", mustWork = TRUE)
+  withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", shQuote(include))), action = "prefix")
+  compiled <- new.env(parent = baseenv())
+  Rcpp::sourceCpp(..., env = compiled)
+  compiled
+}
 
 # From Zach's branch
 .floor_to_rt_resolution <- function(x, rt_resolution=1/60) {

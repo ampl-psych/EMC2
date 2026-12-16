@@ -83,10 +83,3 @@
 #' @useDynLib EMC2, .registration = TRUE
 ## usethis namespace: end
 NULL
-
-# Rcpp::depends(EMC2) looks in include/, but load_all() uses the source tree.
-inlineCxxPlugin <- function() {
-  include <- file.path(find.package("EMC2"), "inst", "include")
-  if (dir.exists(include))
-    list(env = list(PKG_CPPFLAGS = paste0("-I", shQuote(include))))
-}

@@ -415,7 +415,6 @@ library(EMC2)
 # Write a custom kernel to a separate file
 tf <- tempfile(fileext = ".cpp")
 writeLines(c(
-  "// [[Rcpp::depends(EMC2)]]",
   "#include <Rcpp.h>",
   "#include \"EMC2/userfun.hpp\"",
   "",
