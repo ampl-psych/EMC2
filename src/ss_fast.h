@@ -28,7 +28,7 @@
 #include "nan_check.h"            // is_finite
 #include "r_constants.h"          // pos_inf, neg_inf
 #include "composite_functions.h"  // log1m, log1m_exp, log_sum_exp, log_mix
-#include "exgaussian_functions.h" // dtexg, ptexg
+#include "exgaussian_functions.h" // ExGaussian
 #include "wald_functions.h"       // digt, pigt
 #include "ss_integrate.h"         // ss_integrate (hcubature), window helpers
 
@@ -57,7 +57,6 @@ struct SSSpec {
   int col_v = -1, col_B = -1, col_A = -1, col_t0 = -1, col_s = -1; // SSRDEX go
   int col_stop1 = -1, col_stop2 = -1, col_tauS = -1, col_lbS = -1;
   int col_tf = -1, col_gf = -1;
-  int col_normal_ratio = -1, col_shifted_exp_sigma = -1;
 
   int n_trials = 0, n_rows = 0, n_acc = 0;
 
@@ -90,13 +89,6 @@ struct SSSpec {
 namespace ssf {
 
 inline double par(const ParamTable& pt, int row, int col) { return pt.base(row, col); }
-
-inline double normal_ratio(const SSSpec& s, const ParamTable& pt, int row) {
-  return s.col_normal_ratio < 0 ? 0.0 : par(pt,row,s.col_normal_ratio);
-}
-inline double shifted_exp_sigma(const SSSpec& s, const ParamTable& pt, int row) {
-  return s.col_shifted_exp_sigma < 0 ? 0.0 : par(pt,row,s.col_shifted_exp_sigma);
-}
 
 // log density of a go accumulator (row r) finishing at time t
 inline double go_lpdf(const SSSpec& s, const ParamTable& pt, int r, double t) {
@@ -204,17 +196,16 @@ inline double stop_success_lp_raw(const SSSpec& s, const ParamTable& pt, int r0,
     return b;
   };
   if (log_S_go(hi)<LS_MIN) hi=locate(LS_MIN);
-  // A broad stop distribution can compress the go transition into a tiny
-  // part of this interval. Split where go survival first changes appreciably,
-  // so quadrature cannot miss it. The preceding part is flat to 1e-12 relative.
   double split=lo;
-  if (exg && w.exg->approximation==ExGaussian::Exact) {
-    // With sigma << tau, both quadrature rules can miss the narrow density
-    // rise and extrapolate the exponential tail across it. Resolve that rise
-    // separately, without changing the explicitly requested approximations.
+  if (exg) {
+    // When sigma << tau, resolve the narrow density rise separately
+    // so quadrature cannot extrapolate the exponential tail across it.
     const auto& stop=*w.exg;
     split=std::max(lo,std::min(hi,stop.mu+SS_WINDOW_K_SIGMA*stop.sigma));
-  } else if (!exg && log_S_go(hi)<ls_lo-1e-12) split=locate(ls_lo-1e-12);
+  } else if (log_S_go(hi)<ls_lo-1e-12) {
+    // A broad stop distribution can hide a narrow change in go survival.
+    split=locate(ls_lo-1e-12);
+  }
   const double abs_tol=exg ? SSF_ABS_TOL : 1e-18;
   const double rel_tol=exg ? SSF_REL_TOL : 1e-8;
   double res=ss_integrate(stop_success_integrand,&w,lo,split,abs_tol,rel_tol,SSF_STOP_MAX_EVAL)+
@@ -242,13 +233,11 @@ inline double stop_success_lp(const SSSpec& s, const ParamTable& pt, int trial, 
   keys.push_back(par(pt, r0, s.col_stop1)); keys.push_back(par(pt, r0, s.col_stop2));
   if (s.col_tauS>=0) keys.push_back(par(pt,r0,s.col_tauS));
   if (s.col_lbS>=0) keys.push_back(par(pt,r0,s.col_lbS));
-  keys.push_back(normal_ratio(s,pt,r0)); keys.push_back(shifted_exp_sigma(s,pt,r0));
   for (int i = 0; i < n_go; ++i) {
     const int r = go_rows[i];
     if (s.is_exg) {
       keys.push_back(par(pt, r, s.col_mu)); keys.push_back(par(pt, r, s.col_sigma));
       keys.push_back(par(pt, r, s.col_tau)); keys.push_back(par(pt, r, s.col_lb));
-      keys.push_back(normal_ratio(s,pt,r)); keys.push_back(shifted_exp_sigma(s,pt,r));
     } else {
       keys.push_back(par(pt, r, s.col_v)); keys.push_back(par(pt, r, s.col_B));
       keys.push_back(par(pt, r, s.col_A)); keys.push_back(par(pt, r, s.col_t0));
@@ -393,8 +382,7 @@ inline void ss_prepare_distributions(const SSSpec& s) {
     s.go_exg.reserve(s.n_rows);
     for (int r=0; r<s.n_rows; ++r)
       s.go_exg.emplace_back(ssf::par(pt,r,s.col_mu), ssf::par(pt,r,s.col_sigma),
-                           ssf::par(pt,r,s.col_tau), ssf::par(pt,r,s.col_lb), pos_inf(),
-                           ssf::normal_ratio(s,pt,r), ssf::shifted_exp_sigma(s,pt,r));
+                           ssf::par(pt,r,s.col_tau), ssf::par(pt,r,s.col_lb));
   }
   s.stop_exg.clear();
   s.stop_other.clear();
@@ -403,8 +391,7 @@ inline void ss_prepare_distributions(const SSSpec& s) {
     for (int t=0; t<s.n_trials; ++t) {
       const int r=s.base_row[t];
       s.stop_exg.emplace_back(ssf::par(pt,r,s.col_stop1), ssf::par(pt,r,s.col_stop2),
-                             ssf::par(pt,r,s.col_tauS), ssf::par(pt,r,s.col_lbS), pos_inf(),
-                             ssf::normal_ratio(s,pt,r), ssf::shifted_exp_sigma(s,pt,r));
+                             ssf::par(pt,r,s.col_tauS), ssf::par(pt,r,s.col_lbS));
     }
   } else {
     s.stop_other.reserve(s.n_trials);
@@ -463,10 +450,6 @@ inline void ss_set_parameter_columns(SSSpec& s, const std::string& type, const P
   if (type=="SSLNORM" || type=="SSRDLNORM") s.stop_family=SSStopFamily::Lognormal;
   else if (type=="SSNORM" || type=="SSRDNORM") s.stop_family=SSStopFamily::Normal;
   else if (type=="SSWEIBULL" || type=="SSRDWEIBULL") s.stop_family=SSStopFamily::Weibull;
-  if (pt.name_to_base_idx.count("exg_normal_ratio"))
-    s.col_normal_ratio=pt.base_index_for("exg_normal_ratio");
-  if (pt.name_to_base_idx.count("exg_shifted_exp_sigma"))
-    s.col_shifted_exp_sigma=pt.base_index_for("exg_shifted_exp_sigma");
   if (s.is_exg) {
     s.col_mu = pt.base_index_for("mu"); s.col_sigma = pt.base_index_for("sigma");
     s.col_tau = pt.base_index_for("tau"); s.col_lb = pt.base_index_for("exg_lb");

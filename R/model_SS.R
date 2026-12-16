@@ -209,292 +209,96 @@ apply_grouped_staircase <- function(dts, staircase, accST = NULL) {
   res
 }
 
-validate_exgaussian_approximation <- function(exgaussian_approximation) {
-  if (is.null(exgaussian_approximation)) {
-    return(c(exg_normal_ratio = 0, exg_shifted_exp_sigma = 0))
-  }
-  if (!is.list(exgaussian_approximation)) {
-    stop("`exgaussian_approximation` must be NULL or a list.", call. = FALSE)
-  }
+ss_backends <- list(
+  exgaussian = c(exgaussian = "SSEXG", lognormal = "SSLNORM",
+                 weibull = "SSWEIBULL", normal = "SSNORM"),
+  racing_diffusion = c(exgaussian = "SSRDEX", lognormal = "SSRDLNORM",
+                       weibull = "SSRDWEIBULL", normal = "SSRDNORM")
+)
 
-  valid_names <- c("normal_ratio", "shifted_exponential_sigma")
-  unknown <- setdiff(names(exgaussian_approximation), valid_names)
-  if (length(unknown)) {
-    stop(
-      "Unknown `exgaussian_approximation` field(s): ",
-      paste(unknown, collapse = ", "),
-      call. = FALSE
-    )
-  }
-
-  get_threshold <- function(name) {
-    value <- exgaussian_approximation[[name]]
-    if (is.null(value)) return(0)
-    if (!is.numeric(value) || length(value) != 1L || is.na(value) || value < 0) {
-      stop(
-        "`exgaussian_approximation$", name,
-        "` must be NULL or a non-negative numeric scalar.",
-        call. = FALSE
-      )
-    }
-    as.numeric(value)
-  }
-
-  normal_ratio <- get_threshold("normal_ratio")
-  shifted_exponential_sigma <- get_threshold("shifted_exponential_sigma")
-
-  c(
-    exg_normal_ratio = normal_ratio,
-    exg_shifted_exp_sigma = shifted_exponential_sigma
-  )
-}
-
-
-ss_lnormal_stop_spec <- function() {
-  list(
-    family = "lognormal",
-    name = "lognormal",
-    parameters = c("meanlogS", "sdlogS"),
-    p_types = c(meanlogS = log(.3), sdlogS = log(.25)),
-    transform = c(meanlogS = "identity", sdlogS = "exp"),
-    minmax = cbind(meanlogS = c(-Inf, Inf), sdlogS = c(1e-4, 3)),
-    rfun = function(n, stop_pars) {
-      stats::rlnorm(n, meanlog = stop_pars[, "meanlogS"], sdlog = stop_pars[, "sdlogS"])
-    },
-    mean = function(pars) {
-      exp(pars[, "meanlogS"] + pars[, "sdlogS"]^2 / 2)
-    },
-    sd = function(pars) {
-      sqrt((exp(pars[, "sdlogS"]^2) - 1) *
-             exp(2 * pars[, "meanlogS"] + pars[, "sdlogS"]^2))
-    }
-  )
-}
-
-
-ss_normal_lower_truncated_moments <- function(mu, sigma, lb) {
-  n <- max(length(mu), length(sigma), length(lb))
-  mu <- rep(mu, length.out = n)
-  sigma <- rep(sigma, length.out = n)
-  lb <- rep(lb, length.out = n)
-
-  alpha <- (lb - mu) / sigma
-  normalizer <- stats::pnorm(alpha, lower.tail = FALSE)
-  lambda <- stats::dnorm(alpha) / normalizer
-  mean <- mu + sigma * lambda
-  variance <- sigma^2 * (1 + alpha * lambda - lambda^2)
-
-  data.frame(
-    mean = mean,
-    sd = sqrt(pmax(variance, 0)),
-    stringsAsFactors = FALSE
-  )
-}
-
-
-ss_normal_stop_spec <- function() {
-  list(
-    family = "normal",
-    name = "normal",
-    parameters = c("muS", "sigmaS"),
-    p_types = c(muS = log(.25), sigmaS = log(.05)),
-    transform = c(muS = "exp", sigmaS = "exp"),
-    minmax = cbind(muS = c(0, Inf), sigmaS = c(1e-4, Inf)),
-    tail_p_types = c(normS_lb = 0),
-    tail_transform = c(normS_lb = "identity"),
-    tail_minmax = cbind(normS_lb = c(-Inf, Inf)),
-    tail_exception = c(normS_lb = -Inf),
-    rfun = function(n, stop_pars) {
-      lower_p <- stats::pnorm(
-        stop_pars[, "normS_lb"],
-        mean = stop_pars[, "muS"],
-        sd = stop_pars[, "sigmaS"]
-      )
-      stats::qnorm(
-        stats::runif(n, lower_p, 1),
-        mean = stop_pars[, "muS"],
-        sd = stop_pars[, "sigmaS"]
-      )
-    },
-    mean = function(pars) {
-      moments <- ss_normal_lower_truncated_moments(
-        pars[, "muS"], pars[, "sigmaS"], pars[, "normS_lb"]
-      )
-      moments$mean
-    },
-    sd = function(pars) {
-      moments <- ss_normal_lower_truncated_moments(
-        pars[, "muS"], pars[, "sigmaS"], pars[, "normS_lb"]
-      )
-      moments$sd
-    }
-  )
-}
-
-
-ss_weibull_stop_spec <- function() {
-  list(
-    family = "weibull",
-    name = "weibull",
-    parameters = c("shapeS", "scaleS"),
-    p_types = c(shapeS = log(2), scaleS = log(.25)),
-    transform = c(shapeS = "exp", scaleS = "exp"),
-    minmax = cbind(shapeS = c(1e-4, Inf), scaleS = c(1e-4, Inf)),
-    rfun = function(n, stop_pars) {
-      stats::rweibull(n, shape = stop_pars[, "shapeS"], scale = stop_pars[, "scaleS"])
-    },
-    mean = function(pars) {
-      pars[, "scaleS"] * gamma(1 + 1 / pars[, "shapeS"])
-    },
-    sd = function(pars) {
-      pars[, "scaleS"] *
-        sqrt(gamma(1 + 2 / pars[, "shapeS"]) -
-               gamma(1 + 1 / pars[, "shapeS"])^2)
-    }
-  )
-}
-
-
-ss_exgaussian_stop_spec <- function(exg_approximation = c(
-  exg_normal_ratio = 0,
-  exg_shifted_exp_sigma = 0
-)) {
-  list(
-    family = "exgaussian",
-    name = "exgaussian",
-    parameters = c("muS", "sigmaS", "tauS"),
-    p_types = c(muS = log(.3), sigmaS = log(.025), tauS = log(.05)),
-    transform = c(muS = "exp", sigmaS = "exp", tauS = "exp"),
-    minmax = cbind(muS = c(0, Inf), sigmaS = c(1e-4, Inf), tauS = c(1e-4, Inf)),
-    tail_p_types = c(exgS_lb = 0),
-    tail_transform = c(exgS_lb = "identity"),
-    tail_minmax = cbind(exgS_lb = c(-Inf, Inf)),
-    tail_exception = c(exgS_lb = -Inf),
-    approximation_p_types = exg_approximation,
-    approximation_transform = c(
-      exg_normal_ratio = "identity",
-      exg_shifted_exp_sigma = "identity"
-    ),
-    approximation_minmax = cbind(
-      exg_normal_ratio = c(0, Inf),
-      exg_shifted_exp_sigma = c(0, Inf)
-    ),
-    approximation_exception = c(
-      exg_normal_ratio = 0,
-      exg_shifted_exp_sigma = 0
-    ),
-    rfun = NULL,
-    mean = function(pars) {
-      pars[, "muS"] + pars[, "tauS"]
-    },
-    sd = function(pars) {
-      sqrt(pars[, "sigmaS"]^2 + pars[, "tauS"]^2)
-    }
-  )
-}
-
-
-ss_stop_spec <- function(stop, exg_approximation = c(
-  exg_normal_ratio = 0,
-  exg_shifted_exp_sigma = 0
-)) {
-  stop <- match.arg(stop, c("exgaussian", "lognormal", "weibull", "normal"))
-  switch(
-    stop,
-    exgaussian = ss_exgaussian_stop_spec(exg_approximation),
-    lognormal = ss_lnormal_stop_spec(),
-    weibull = ss_weibull_stop_spec(),
-    normal = ss_normal_stop_spec()
-  )
-}
-
-
-ss_go_spec <- function(go, exg_approximation = c(
-  exg_normal_ratio = 0,
-  exg_shifted_exp_sigma = 0
-)) {
-  go <- match.arg(go, c("exgaussian", "racing_diffusion"))
-  switch(
-    go,
+ss_stop_spec <- function(stop) {
+  switch(stop,
     exgaussian = list(
-      family = "exgaussian",
-      name = "exgaussian",
-      parameters = c("mu", "sigma", "tau"),
+      p_types = c(muS = log(.3), sigmaS = log(.025), tauS = log(.05)),
+      transform = c(muS = "exp", sigmaS = "exp", tauS = "exp"),
+      minmax = cbind(muS = c(0, Inf), sigmaS = c(1e-4, Inf), tauS = c(1e-4, Inf)),
+      tail_p_types = c(exgS_lb = 0),
+      tail_transform = c(exgS_lb = "identity"),
+      tail_minmax = cbind(exgS_lb = c(-Inf, Inf)),
+      tail_exception = c(exgS_lb = -Inf),
+      rfun = function(pars, rows) {
+        rtexG(length(rows), pars[rows, "muS"], pars[rows, "sigmaS"],
+              pars[rows, "tauS"], pars[rows, "exgS_lb"])
+      }
+    ),
+    lognormal = list(
+      p_types = c(meanlogS = log(.3), sdlogS = log(.25)),
+      transform = c(meanlogS = "identity", sdlogS = "exp"),
+      minmax = cbind(meanlogS = c(-Inf, Inf), sdlogS = c(1e-4, 3)),
+      rfun = function(pars, rows) {
+        stats::rlnorm(length(rows), pars[rows, "meanlogS"], pars[rows, "sdlogS"])
+      }
+    ),
+    weibull = list(
+      p_types = c(shapeS = log(2), scaleS = log(.25)),
+      transform = c(shapeS = "exp", scaleS = "exp"),
+      minmax = cbind(shapeS = c(1e-4, Inf), scaleS = c(1e-4, Inf)),
+      rfun = function(pars, rows) {
+        stats::rweibull(length(rows), pars[rows, "shapeS"], pars[rows, "scaleS"])
+      }
+    ),
+    normal = list(
+      p_types = c(muS = log(.25), sigmaS = log(.05)),
+      transform = c(muS = "exp", sigmaS = "exp"),
+      minmax = cbind(muS = c(0, Inf), sigmaS = c(1e-4, Inf)),
+      tail_p_types = c(normS_lb = 0),
+      tail_transform = c(normS_lb = "identity"),
+      tail_minmax = cbind(normS_lb = c(-Inf, Inf)),
+      tail_exception = c(normS_lb = -Inf),
+      rfun = function(pars, rows) {
+        mu <- pars[rows, "muS"]
+        sigma <- pars[rows, "sigmaS"]
+        lower <- pnorm(pars[rows, "normS_lb"], mu, sigma)
+        qnorm(runif(length(rows), lower, 1), mu, sigma)
+      }
+    )
+  )
+}
+
+ss_go_spec <- function(go) {
+  switch(go,
+    exgaussian = list(
       p_types = c(mu = log(.4), sigma = log(.05), tau = log(.1)),
       transform = c(mu = "exp", sigma = "exp", tau = "exp"),
       minmax = cbind(mu = c(0, Inf), sigma = c(1e-4, Inf), tau = c(1e-4, Inf)),
+      tail_p_types = c(exg_lb = 0),
       tail_transform = c(exg_lb = "identity"),
       tail_minmax = cbind(exg_lb = c(-Inf, Inf)),
       tail_exception = c(exg_lb = -Inf),
-      approximation_p_types = exg_approximation,
-      approximation_transform = c(
-        exg_normal_ratio = "identity",
-        exg_shifted_exp_sigma = "identity"
-      ),
-      approximation_minmax = cbind(
-        exg_normal_ratio = c(0, Inf),
-        exg_shifted_exp_sigma = c(0, Inf)
-      ),
-      approximation_exception = c(
-        exg_normal_ratio = 0,
-        exg_shifted_exp_sigma = 0
-      )
+      rfun = function(pars, rows) {
+        rtexG(length(rows), pars[rows, "mu"], pars[rows, "sigma"],
+              pars[rows, "tau"], pars[rows, "exg_lb"])
+      }
     ),
     racing_diffusion = list(
-      family = "racing_diffusion",
-      name = "racing_diffusion",
-      parameters = c("v", "B", "A", "t0", "s"),
       p_types = c(v = log(1), B = log(1), A = log(0), t0 = log(0), s = log(1)),
       transform = c(v = "exp", B = "exp", A = "exp", t0 = "exp", s = "exp"),
       minmax = cbind(
         v = c(1e-3, Inf), B = c(0, Inf), A = c(1e-4, Inf),
         t0 = c(0.05, Inf), s = c(0, Inf)
       ),
-      exception = c(v = 0, A = 0)
+      exception = c(v = 0, A = 0),
+      rfun = function(pars, rows) {
+        s <- pars[rows, "s"]
+        pars[rows, "t0"] + rWald(length(rows), pars[rows, "B"] / s,
+                                 pars[rows, "v"] / s, pars[rows, "A"] / s)
+      }
     )
   )
 }
 
-
-ss_model_c_name <- function(go_spec, stop_spec) {
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "exgaussian")) {
-    return("SSEXG")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "lognormal")) {
-    return("SSLNORM")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "weibull")) {
-    return("SSWEIBULL")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "normal")) {
-    return("SSNORM")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "exgaussian")) {
-    return("SSRDEX")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "lognormal")) {
-    return("SSRDLNORM")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "weibull")) {
-    return("SSRDWEIBULL")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "normal")) {
-    return("SSRDNORM")
-  }
-  NULL
-}
-
-
-ss_model_ttransform <- function(go_spec, model_label) {
-  force(go_spec)
+ss_model_ttransform <- function(go, model_label) {
+  force(go)
   force(model_label)
   function(pars, dadm) {
     if (is.null(dadm$SSD)) {
@@ -503,110 +307,13 @@ ss_model_ttransform <- function(go_spec, model_label) {
     if (is.null(dadm$lI)) {
       dadm$lI <- factor(rep(2, nrow(dadm)), levels = 1:2)
     }
-    if (identical(go_spec$family, "racing_diffusion")) {
+    if (go == "racing_diffusion") {
       pars <- cbind(pars, b = pars[, "B"] + pars[, "A"])
     }
     pars <- cbind(pars, SSD = dadm$SSD)
     pars <- cbind(pars, lI = as.numeric(dadm$lI))
     pars
   }
-}
-
-
-ss_model_rfun <- function(go_spec, stop_spec) {
-  force(go_spec)
-  force(stop_spec)
-  if (identical(go_spec$family, "exgaussian")) {
-    switch(
-      stop_spec$family,
-      exgaussian = function(data = NULL, pars) rSSexGaussian(data, pars, ok = attr(pars, "ok")),
-      lognormal = function(data = NULL, pars) rSSexGaussianLNormal(data, pars, ok = attr(pars, "ok")),
-      weibull = function(data = NULL, pars) rSSexGaussianWeibull(data, pars, ok = attr(pars, "ok")),
-      normal = function(data = NULL, pars) rSSexGaussianNormal(data, pars, ok = attr(pars, "ok"))
-    )
-  } else {
-    switch(
-      stop_spec$family,
-      exgaussian = function(data = NULL, pars) rSShybrid(data, pars, ok = attr(pars, "ok")),
-      lognormal = function(data = NULL, pars) rSShybridLNormal(data, pars, ok = attr(pars, "ok")),
-      weibull = function(data = NULL, pars) rSShybridWeibull(data, pars, ok = attr(pars, "ok")),
-      normal = function(data = NULL, pars) rSShybridNormal(data, pars, ok = attr(pars, "ok"))
-    )
-  }
-}
-
-
-make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signal") {
-  go_tail_default <- NULL
-  if (identical(go_spec$family, "exgaussian")) {
-    go_tail_default <- c(exg_lb = 0)
-  }
-  approximation_p_types <- NULL
-  approximation_transform <- NULL
-  approximation_minmax <- NULL
-  approximation_exception <- NULL
-  if (identical(go_spec$family, "exgaussian")) {
-    approximation_p_types <- go_spec$approximation_p_types
-    approximation_transform <- go_spec$approximation_transform
-    approximation_minmax <- go_spec$approximation_minmax
-    approximation_exception <- go_spec$approximation_exception
-  } else if (identical(stop_spec$family, "exgaussian")) {
-    approximation_p_types <- stop_spec$approximation_p_types
-    approximation_transform <- stop_spec$approximation_transform
-    approximation_minmax <- stop_spec$approximation_minmax
-    approximation_exception <- stop_spec$approximation_exception
-  }
-
-  p_types <- c(
-    go_spec$p_types,
-    stop_spec$p_types,
-    tf = qnorm(0), gf = qnorm(0),
-    go_tail_default,
-    stop_spec$tail_p_types,
-    approximation_p_types
-  )
-  transform <- c(
-    go_spec$transform,
-    stop_spec$transform,
-    tf = "pnorm", gf = "pnorm",
-    go_spec$tail_transform,
-    stop_spec$tail_transform,
-    approximation_transform
-  )
-  minmax <- do.call(cbind, Filter(Negate(is.null), list(
-    go_spec$minmax,
-    stop_spec$minmax,
-    cbind(tf = c(.001, .999), gf = c(.001, .999)),
-    go_spec$tail_minmax,
-    stop_spec$tail_minmax,
-    approximation_minmax
-  )))
-  exception <- c(
-    go_spec$exception,
-    tf = 0, gf = 0,
-    go_spec$tail_exception,
-    stop_spec$tail_exception,
-    approximation_exception
-  )
-
-  list(
-    type = "RACE",
-    c_name = ss_model_c_name(go_spec, stop_spec),
-    p_types = p_types,
-    transform = list(func = transform),
-    bound = list(minmax = minmax, exception = exception),
-    Ttransform = ss_model_ttransform(go_spec, model_label),
-    rfun = ss_model_rfun(go_spec, stop_spec),
-    ss_info = list(
-      go_family = go_spec$family,
-      stop_family = stop_spec$family,
-      go_parameters = go_spec$parameters,
-      stop_parameters = stop_spec$parameters,
-      stop_mean = stop_spec$mean,
-      stop_sd = stop_spec$sd,
-      exgaussian_approximation = approximation_p_types
-    )
-  )
 }
 
 
@@ -618,14 +325,6 @@ make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signa
 #'   `"racing_diffusion"`. The default is `"exgaussian"`.
 #' @param stop Character string. Stop-runner family: `"exgaussian"`,
 #'   `"lognormal"`, `"weibull"`, or `"normal"`. The default is `"exgaussian"`.
-#' @param exgaussian_approximation Optional list controlling legacy
-#'   ex-Gaussian approximations. The default `NULL` disables these
-#'   approximations. Use `list(normal_ratio = .05)` to evaluate the
-#'   ex-Gaussian density and CDF with a normal approximation when
-#'   `tau < normal_ratio * sigma`, and
-#'   `list(shifted_exponential_sigma = 1e-5)` to use a shifted-exponential
-#'   approximation when `sigma < shifted_exponential_sigma`. These controls are
-#'   intended for compatibility and sensitivity checks.
 #'
 #' @details
 #'
@@ -684,40 +383,40 @@ make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signa
 #' @export
 stop_signal <- function(
     go = c("exgaussian", "racing_diffusion"),
-    stop = c("exgaussian", "lognormal", "weibull", "normal"),
-    exgaussian_approximation = NULL
+    stop = c("exgaussian", "lognormal", "weibull", "normal")
 ) {
   go <- match.arg(go)
   stop <- match.arg(stop)
-  exg_approximation <- validate_exgaussian_approximation(exgaussian_approximation)
-  has_exgaussian <- identical(go, "exgaussian") || identical(stop, "exgaussian")
-  if (!has_exgaussian && any(exg_approximation > 0)) {
-    warning(
-      "`exgaussian_approximation` was supplied, but this stop-signal model ",
-      "does not contain an ex-Gaussian runner; the settings will have no effect.",
-      call. = FALSE
+  go_spec <- ss_go_spec(go)
+  stop_spec <- ss_stop_spec(stop)
+  p_types <- c(go_spec$p_types, stop_spec$p_types, tf = qnorm(0), gf = qnorm(0),
+               go_spec$tail_p_types, stop_spec$tail_p_types)
+  transform <- c(go_spec$transform, stop_spec$transform, tf = "pnorm", gf = "pnorm",
+                 go_spec$tail_transform, stop_spec$tail_transform)
+  minmax <- cbind(go_spec$minmax, stop_spec$minmax, tf = c(.001, .999), gf = c(.001, .999),
+                  go_spec$tail_minmax, stop_spec$tail_minmax)
+  exception <- c(go_spec$exception, tf = 0, gf = 0,
+                 go_spec$tail_exception, stop_spec$tail_exception)
+
+  list(
+    type = "RACE",
+    c_name = ss_backends[[go]][[stop]],
+    p_types = p_types,
+    transform = list(func = transform),
+    bound = list(minmax = minmax, exception = exception),
+    Ttransform = ss_model_ttransform(go, sprintf('stop_signal(go = "%s", stop = "%s")', go, stop)),
+    rfun = function(data = NULL, pars) {
+      rSS(data, pars, go_spec$rfun, stop_spec$rfun)
+    },
+    ss_info = list(
+      go_family = go, stop_family = stop,
+      go_parameters = names(go_spec$p_types),
+      stop_parameters = names(stop_spec$p_types)
     )
-  }
-  if (has_exgaussian && exg_approximation["exg_normal_ratio"] > 0) {
-    warning(
-      "Using the ex-Gaussian normal approximation for tau < ",
-      as.numeric(exg_approximation["exg_normal_ratio"]),
-      " * sigma. This changes the ex-Gaussian likelihood and is intended ",
-      "only for compatibility or sensitivity checks.",
-      call. = FALSE
-    )
-  }
-  make_stop_signal_model(
-    ss_go_spec(go, exg_approximation),
-    ss_stop_spec(stop, exg_approximation),
-    model_label = sprintf("stop_signal(go = \"%s\", stop = \"%s\")", go, stop)
   )
 }
 
-
-#### ExGaussian random ----
-
-rexG <- function(n,mu,sigma,tau) rnorm(n,mean=mu,sd=sigma) + rexp(n,rate=1/tau)
+#### Stop-signal simulation ----
 
 # Truncated (lower) ex-Gaussian sampler matching likelihood's lower bound handling
 rtexG <- function(n, mu, sigma, tau, lb) {
@@ -740,251 +439,74 @@ rtexG <- function(n, mu, sigma, tau, lb) {
   out
 }
 
+# Go and stop-triggered responses share a distribution. Only the latter
+# start at the signal and can still finish after successful inhibition.
+rSS <- function(data, pars, go_sampler, stop_sampler) {
+  labels <- levels(data$lR)
+  nacc <- length(labels)
+  first <- seq.int(1L, nrow(pars), by = nacc)
+  n <- length(first)
+  ssd <- pars[first, "SSD"]
+  is_st <- pars[, "lI"] == 1
+  acc_st <- which(is_st[seq_len(nacc)])
 
+  # One go failure and one trigger failure decision per trial.
+  go_failed <- pars[first, "gf"] > runif(n)
+  go <- which(!rep(go_failed, each = nacc) & !is_st)
+  dt <- matrix(Inf, nrow = nacc, ncol = n)
+  if (length(go)) dt[go] <- go_sampler(pars, go)
 
-rexGaussian <- function(lR,pars,p_types=c("mu","sigma","tau"),
-                        ok=rep(TRUE,dim(pars)[1]))
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars is a matrix of corresponding parameter values named as in p_types
-  # pars must be sorted so accumulators and parameter for each trial are in
-  # contiguous rows.
-  #
-  # test
-  # pars=cbind(mu=c(.5,.6),sigma=c(.1,.1),tau=c(.2,.2)); lR=factor(c(1))
-{
-  if (!all(p_types %in% dimnames(pars)[[2]]))
-    stop("pars must have columns ",paste(p_types,collapse = " "))
-  dt <- matrix(rexG(dim(pars)[1],pars[,"mu"],pars[,"sigma"],pars[,"tau"]),
-               nrow=length(levels(lR)))
-  R <- apply(dt,2,which.min)
-  pick <- cbind(R,1:dim(dt)[2]) # Matrix to pick winner
-  rt <- dt[pick]
-  R <- factor(levels(lR)[R],levels=levels(lR))
-  cbind.data.frame(R=R,rt=rt)
-}
-
-
-#### EXG Stop signal random -----
-
-rSSexGaussian <- function(data,pars,ok=rep(TRUE,dim(pars)[1]),
-                          stop_sampler = NULL)
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars must contain an SSD column and an lI column indicating if an
-  # accumulator is triggered by the stop signal (ST = stop-triggered).
-
-  # NB1: Go failures will only apply to accumulators where lI = TRUE
-  #      and can still have a stop-triggered response on a go-failure trial.
-{
-  lR <- data$lR
-  nacc <- length(levels(lR))   # Does not include stop runner
-  ntrials <- dim(pars)[1]/nacc # Number of trials to simulate
-  is1 <- lR==levels(lR)[1]     # First go accumulator
-  acc <- 1:nacc                # choice (go and ST) accumulator index
-  allSSD <- data$SSD[is1]
-
-  # set default for latent inhibitor: simple stop-signal task
-  if(!"lI" %in% colnames(pars)){
-    pars <- cbind(pars, lI = 2)
+  # A missing SSD denotes a staircase trial. An infinite SSD denotes a go trial.
+  signals <- which(!is.infinite(ssd))
+  triggered <- logical(n)
+  triggered[signals] <- pars[first[signals], "tf"] < runif(length(signals))
+  if (length(acc_st)) {
+    st <- which(is_st & rep(triggered, each = nacc))
+    if (length(st)) dt[st] <- go_sampler(pars, st)
   }
+  dt <- rbind(Inf, dt)
+  if (any(triggered)) dt[1L, triggered] <- stop_sampler(pars, first[triggered])
 
-
-  # stop-triggered racers
-  isST <- pars[,"lI"]==1              # Boolean for all pars
-  accST <- acc[pars[1:nacc,"lI"]==1]  # Index of ST accumulator, from 1st trial
-
-  # Setup race among nacc+1 (includes stop accumulator)
-  # Default Inf finishing time so if not changed always looses
-  dt <- matrix(Inf,nrow=nacc+1,ncol=ntrials)
-
-  # Go failure trials (rep for each accumulator)
-  isgf <- rep(pars[is1,"gf"] > runif(ntrials),each=nacc)
-  # Go accumulators that don't fail (removing ST)
-  isGO <- !isgf & !isST
-  ngo <- sum(isGO)
-
-  # Fill in go accumulators (apply lower bound exg_lb)
-  if (any(isGO)) dt[-1,][isGO] <- rtexG(
-    ngo,
-    mu = pars[isGO, "mu"], sigma = pars[isGO, "sigma"], tau = pars[isGO, "tau"],
-    lb = pars[isGO, "exg_lb"]
-  )
-
-  # pick out stop trials and races with SSD that is not Inf (i.e., finite or
-  # NA, the latter so a staircase can be filled in)
-  isStrial <- !is.infinite(pars[is1,"SSD"])
-  isSrace <- rep(isStrial,each=nacc)
-
-  # pick out stop trials that are triggered
-  isT <- pars[is1,"tf"][isStrial] < runif(sum(isStrial))
-
-  # Logical to pick stop-triggered accumulators that are triggered
-  isSTT <- logical(ntrials*nacc) # Default false
-
-  # Pick out stop-triggered accumulators that are triggered
-  # NB: can occur on gf trials
-  isSTT[isSrace][rep(isT,each=nacc) & isST[isSrace]] <- TRUE
-  nst <- sum(isSTT) # Number of triggered ST accumulators
-
-  # Fill in stop-triggered accumulators (apply lower bound exg_lb)
-  if (any(isSTT)) dt[-1,][isSTT] <- rtexG(
-    nst,
-    mu = pars[isSTT, "mu"], sigma = pars[isSTT, "sigma"], tau = pars[isSTT, "tau"],
-    lb = pars[isSTT, "exg_lb"]
-  )
-
-  # pick out triggered stop racers
-  isTS <- logical(ntrials)
-  isTS[isStrial][isT] <- TRUE
-  ns <- sum(isTS)
-
-  # Fill in stop accumulators
-  if (any(isTS)) {
-    stop_pars <- pars[is1,,drop=FALSE][isTS,,drop=FALSE]
-    if (is.null(stop_sampler)) {
-      dt[1, isTS] <- rtexG(
-        ns,
-        mu = stop_pars[, "muS"], sigma = stop_pars[, "sigmaS"], tau = stop_pars[, "tauS"],
-        lb = stop_pars[, "exgS_lb"]
-      )
-    } else {
-      dt[1, isTS] <- stop_sampler(ns, stop_pars)
-    }
-  }
-
-  # staircase algorithm
-  pstair <- is.na(pars[,"SSD"])
-  stair <- pstair[is1]
+  response <- rt <- rep(NA_real_, n)
+  stair <- is.na(ssd)
   if (any(stair)) {
-    if (is.null(attr(data,"staircase")))
-      stop("When SSD has NAs a staircase list must be supplied!")
-    staircase <- attr(data,"staircase")
+    staircase <- attr(data, "staircase")
+    if (is.null(staircase)) stop("When SSD has NAs a staircase list must be supplied!")
+    result <- apply_staircase_trials(dt[, stair, drop = FALSE], staircase, acc_st)
+    response[stair] <- result$sR
+    rt[stair] <- result$srt
+    ssd[stair] <- result$SSD
+  }
 
-    allR <- allrt <- allSSD <- numeric(ncol(dt))  # to store unified results
-    allSSD[] <- Inf
-    dts <- dt[,stair,drop=F]
-
-    # Non-staircase trials
-    dt <- dt[,!stair,drop=F]
-    spars <- pars[pstair,,drop=F]
-    pars <- pars[!pstair,,drop=F]
-    isTS <- isTS[!stair]
-    isSTT <- isSTT[!pstair]
-    isST <- isST[!pstair]
-    ntrials <- sum(!stair)
-    is1 <- is1[!pstair]
-    stair_res <- apply_staircase_trials(dts, staircase, accST)
-    allR[stair] <- stair_res$sR
-    allrt[stair] <- stair_res$srt
-    if (inherits(staircase, "emc_staircase") && !is.null(staircase$specs)) {
-      stair_idx <- which(stair)
-      gid <- as.character(staircase$group_id)
-      base_spec <- attr(staircase$specs, "base_spec")
-      for (lvl in names(staircase$specs)) {
-        cols <- which(gid == lvl)
-        if (!length(cols)) next
-        pos <- stair_idx[cols[1]]
-        spec <- staircase$specs[[lvl]]
-        ssd0 <- spec$SSD0
-        if (is.null(ssd0) && !is.null(base_spec)) ssd0 <- base_spec$SSD0
-        if (!is.null(ssd0)) {
-          stair_res$SSD[cols[1]] <- ssd0
-          allSSD[pos] <- ssd0
-        }
+  fixed <- which(!stair)
+  if (length(fixed)) {
+    delayed <- c(1L, 1L + acc_st)
+    dt[delayed, fixed] <- sweep(dt[delayed, fixed, drop = FALSE], 2, ssd[fixed], "+")
+    winner <- apply(dt[, fixed, drop = FALSE], 2, which.min)
+    # When inhibition wins, only a stop-triggered response can be observed.
+    if (length(acc_st)) {
+      stopped <- which(winner == 1L)
+      if (length(stopped)) {
+        st_times <- dt[1L + acc_st, fixed[stopped], drop = FALSE]
+        winner[stopped] <- 1L + acc_st[apply(st_times, 2, which.min)]
       }
     }
-    allSSD[stair] <- stair_res$SSD
+    times <- dt[cbind(winner, fixed)]
+    observed <- winner != 1L & is.finite(times)
+    response[fixed[observed]] <- winner[observed] - 1L
+    rt[fixed[observed]] <- times[observed]
   }
 
-
-  # All SSD already filled in so return R and rt
-
-  # Add SSD to triggered stop accumulators
-  if (any(isTS)) dt[1,isTS] <- dt[1,isTS] + pars[is1,"SSD"][isTS]
-
-  # Add SSD to stop-triggered accumulators that are triggered
-  if (any(isSTT)) dt[-1,][isSTT] <- dt[-1,][isSTT] + pars[isSTT,"SSD"]
-
-  # R <- factor(rep(NA,ntrials),levels=levels(lR))
-  R <- rt <- rep(NA,ntrials)
-
-  # All accumulators Inf (usually when both gf and tf)
-  allinf <- apply(dt,2,function(x)all(is.infinite(x)))
-
-  # get winner of stop and go where there is a race
-  r <- c(0, acc)[apply(dt[,!allinf,drop=FALSE],2,which.min)]
-
-  # stop wins
-  stopwins <- r==0
-
-  # First fill in cases where stop looses, can include wins by ST
-  if (any(!stopwins)) {
-    rgo <- r[!stopwins]
-    R[!allinf][!stopwins] <- rgo
-    pick <- cbind(rgo,c(1:sum(!stopwins))) # Matrix to pick winner
-    rt[!allinf][!stopwins] <-
-      dt[-1,!allinf,drop=FALSE][,!stopwins,drop=FALSE][pick]
-  }
-
-  # then if stop wins and kills go, find ST winner
-  if (any(isST) & any(stopwins)) {
-    # stop triggered accumulators that are racing
-    rst <- dt[-1,!allinf,drop=FALSE][accST,stopwins,drop=FALSE]
-    # stop-triggered winners
-    rtw <- apply(rst,2,which.min)
-    # index for stop-triggered
-    R[!allinf][stopwins] <- accST[rtw]
-    pick <- cbind(rtw,1:ncol(rst))
-    rt[!allinf][stopwins] <- rst[pick]
-  }
-
-  rt[is.na(R)] <- NA
-
-  if (any(stair)) {
-    allrt[!stair] <- rt
-    allR[!stair] <- R
-    allSSD[stair] <- stair_res$SSD
-    out <- cbind.data.frame(R=factor(allR,levels=1:nacc,labels=levels(lR)),
-                            rt=allrt, SSD = allSSD)
-    return(out)
-  }
-  cbind.data.frame(R=factor(R,levels=1:nacc,labels=levels(lR)),rt=rt)
+  out <- data.frame(R = factor(response, levels = seq_len(nacc), labels = labels), rt = rt)
+  if (any(stair)) out$SSD <- ssd
+  out
 }
-
-
-rSSexGaussianLNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_lnormal_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSSexGaussianNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_normal_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSSexGaussianWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_weibull_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
 
 #' The ex-Gaussian race model of the stop signal task
 #'
 #' Model file to estimate the ex-Gaussian race model of stop signal task data in EMC2.
 #'
 #' Model files are almost exclusively used in `design()`.
-#'
-#' @inheritParams stop_signal
 #'
 #' @details
 #'
@@ -1070,227 +592,15 @@ rSSexGaussianWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
 #'
 #' @return A model list with all the necessary functions to sample
 #' @export
-SSEXG <- function(exgaussian_approximation = NULL) {
-  stop_signal(
-    go = "exgaussian",
-    stop = "exgaussian",
-    exgaussian_approximation = exgaussian_approximation
-  )
+SSEXG <- function() {
+  stop_signal(go = "exgaussian", stop = "exgaussian")
 }
-
-
-#####################  RDEX ----
-
-#### RDEX SS random ----
-rSShybrid <- function(data,pars,ok=rep(TRUE,dim(pars)[1]),
-                      stop_sampler = NULL)
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars must contain an SSD column and an lI column indicating if an
-  # accumulator is triggered by the stop signal (ST = stop-triggered).
-
-  # NB1: Go failures will only apply to accumulators where lI = TRUE
-  #      and can still have a stop-triggered response on a go-failure trial.
-{
-  lR <- data$lR # For Michelle as an example
-  pars[,c("A","B","v")] <- pars[,c("A","B","v")]/pars[ok,"s"]
-
-  nacc <- length(levels(lR))   # Does not include stop runner
-  ntrials <- dim(pars)[1]/nacc # Number of trials to simulate
-  is1 <- lR==levels(lR)[1]     # First go accumulator
-  acc <- 1:nacc                # choice (go and ST) accumulator index
-  allSSD <- data$SSD[is1]
-
-  # stop-triggered racers
-  isST <- pars[,"lI"]==1              # Boolean for all pars
-  accST <- acc[pars[1:nacc,"lI"]==1]  # Index of ST accumulator, from 1st trial
-
-  # Setup race among nacc+1 (includes stop accumulator)
-  # Default Inf finishing time so if not changed always looses
-  dt <- matrix(Inf,nrow=nacc+1,ncol=ntrials)
-
-  # Go failure trials (rep for each accumulator)
-  isgf <- rep(pars[is1,"gf"] > runif(ntrials),each=nacc)
-  # Go accumulators that don't fail (removing ST)
-  isGO <- !isgf & !isST
-  ngo <- sum(isGO)
-
-  # Fill in go accumulators
-  if (any(isGO)) dt[-1,][isGO] <-
-    pars[isGO,"t0"] + rWald(ngo,pars[isGO,"B"],pars[isGO,"v"],pars[isGO,"A"])
-
-  # pick out stop trials and races with SSD that is not Inf (i.e., finite or
-  # NA, the latter so a staircase can be filled in)
-  isStrial <- !is.infinite(pars[is1,"SSD"])
-  isSrace <- rep(isStrial,each=nacc)
-
-  # pick out stop trials that are triggered
-  isT <- pars[is1,"tf"][isStrial] < runif(sum(isStrial))
-
-  # Logical to pick stop-triggered accumulators that are triggered
-  isSTT <- logical(ntrials*nacc) # Default false
-
-  # Pick out stop-triggered accumulators that are triggered
-  # NB: can occur on gf trials
-  isSTT[isSrace][rep(isT,each=nacc) & isST[isSrace]] <- TRUE
-  nst <- sum(isSTT)
-
-  # Fill in stop-triggered accumulators (ST; Wald go process)
-  if (any(isSTT)) dt[-1,][isSTT] <-
-    pars[isSTT, "t0"] + rWald(nst, pars[isSTT, "B"], pars[isSTT, "v"], pars[isSTT, "A"])
-
-  # pick out triggered stop racers
-  isTS <- logical(ntrials)
-  isTS[isStrial][isT] <- TRUE
-  ns <- sum(isTS)
-
-  # Fill in stop accumulators
-  if (any(isTS)) {
-    stop_pars <- pars[is1,,drop=FALSE][isTS,,drop=FALSE]
-    if (is.null(stop_sampler)) {
-      dt[1, isTS] <- rtexG(
-        ns,
-        mu = stop_pars[, "muS"], sigma = stop_pars[, "sigmaS"], tau = stop_pars[, "tauS"],
-        lb = stop_pars[, "exgS_lb"]
-      )
-    } else {
-      dt[1, isTS] <- stop_sampler(ns, stop_pars)
-    }
-  }
-
-  # staircase algorithm
-  pstair <- is.na(pars[,"SSD"])
-  stair <- pstair[is1]
-  if (any(stair)) {
-    if (is.null(attr(pars,"staircase")))
-      stop("When SSD has NAs a staircase list must be supplied!")
-
-    staircase <- attr(pars,"staircase")
-
-    allR <- allrt <- numeric(ncol(dt))  # to store unified results
-    dts <- dt[,stair,drop=F]
-
-    # Non-staircase trials
-    dt <- dt[,!stair,drop=F]
-    spars <- pars[pstair,,drop=F]
-    pars <- pars[!pstair,,drop=F]
-    isTS <- isTS[!stair]
-    isSTT <- isSTT[!pstair]
-    isST <- isST[!pstair]
-    ntrials <- sum(!stair)
-    is1 <- is1[!pstair]
-    stair_res <- apply_staircase_trials(dts, staircase, accST)
-    if (inherits(staircase, "emc_staircase") && !is.null(staircase$specs)) {
-      stair_idx <- which(stair)
-      gid <- as.character(staircase$group_id)
-      base_spec <- attr(staircase$specs, "base_spec")
-      for (lvl in names(staircase$specs)) {
-        cols <- which(gid == lvl)
-        if (!length(cols)) next
-        pos <- stair_idx[cols[1]]
-        spec <- staircase$specs[[lvl]]
-        ssd0 <- spec$SSD0
-        if (is.null(ssd0) && !is.null(base_spec)) ssd0 <- base_spec$SSD0
-        if (!is.null(ssd0)) {
-          stair_res$SSD[cols[1]] <- ssd0
-          allSSD[pos] <- ssd0
-        }
-      }
-    }
-    allR[stair] <- stair_res$sR
-    allrt[stair] <- stair_res$srt
-    allSSD[stair] <- stair_res$SSD
-  }
-
-
-  # All SSD already filled in so return R and rt
-
-  # Add SSD to triggered stop accumulators
-  if (any(isTS)) dt[1,isTS] <- dt[1,isTS] + pars[is1,"SSD"][isTS]
-
-  # Add SSD to stop-triggered accumulators that are triggered
-  if (any(isSTT)) dt[-1,][isSTT] <- dt[-1,][isSTT] + pars[isSTT,"SSD"]
-
-  # R <- factor(rep(NA,ntrials),levels=levels(lR))
-  R <- rt <- rep(NA,ntrials)
-
-  # All accumulators Inf (usually when both gf and tf)
-  allinf <- apply(dt,2,function(x)all(is.infinite(x)))
-
-  # get winner of stop and go where there is a race
-  r <- c(0, acc)[apply(dt[,!allinf,drop=FALSE],2,which.min)]
-
-  # stop wins
-  stopwins <- r==0
-
-  # First fill in cases where stop looses, can include wins by ST
-  if (any(!stopwins)) {
-    rgo <- r[!stopwins]
-    R[!allinf][!stopwins] <- rgo
-    pick <- cbind(rgo,c(1:sum(!stopwins))) # Matrix to pick winner
-    rt[!allinf][!stopwins] <-
-      dt[-1,!allinf,drop=FALSE][,!stopwins,drop=FALSE][pick]
-  }
-
-  # then if stop wins and kills go, find ST winner
-  if (any(isST) & any(stopwins)) {
-    # stop triggered accumulators that are racing
-    rst <- dt[-1,!allinf,drop=FALSE][accST,stopwins,drop=FALSE]
-    # stop-triggered winners
-    rtw <- apply(rst,2,which.min)
-    # index for stop-triggered
-    R[!allinf][stopwins] <- accST[rtw]
-    pick <- cbind(rtw,1:ncol(rst))
-    rt[!allinf][stopwins] <- rst[pick]
-  }
-
-  rt[is.na(R)] <- NA
-
-  if (any(stair)) {
-    allrt[!stair] <- rt
-    allR[!stair] <- R
-    out <- cbind.data.frame(R=factor(allR,levels=1:nacc,labels=levels(lR)),
-                            rt=allrt, SSD = allSSD)
-    return(out)
-  }
-  cbind.data.frame(R=factor(R,levels=1:nacc,labels=levels(lR)),rt=rt)
-}
-
-rSShybridLNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_lnormal_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSShybridNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_normal_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSShybridWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_weibull_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-#### RDEX model list ----
 
 #' The hybrid Wald / ex-Gaussian race model of the stop signal task
 #'
 #' Model file to estimate the hybrid Wald / ex-Gaussian race model of stop signal task data in EMC2.
 #'
 #' Model files are almost exclusively used in `design()`.
-#'
-#' @inheritParams stop_signal
 #'
 #' @details
 #'
@@ -1359,10 +669,6 @@ rSShybridWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
 #'
 #' @return A model list with all the necessary functions to sample
 #' @export
-SSRDEX <- function(exgaussian_approximation = NULL) {
-  stop_signal(
-    go = "racing_diffusion",
-    stop = "exgaussian",
-    exgaussian_approximation = exgaussian_approximation
-  )
+SSRDEX <- function() {
+  stop_signal(go = "racing_diffusion", stop = "exgaussian")
 }

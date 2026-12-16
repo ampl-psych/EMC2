@@ -307,29 +307,11 @@ ssrt_is_single_level <- function(emc) {
 ssrt_model_info <- function(emc) {
   design <- get_design(emc)[[1]]
   model <- design$model()
-  if (!is.null(model$ss_info) && !is.null(model$ss_info$stop_family)) {
-    info <- model$ss_info
-  } else if (identical(model$c_name, "SSEXG") ||
-             identical(model$c_name, "SSRDEX")) {
-    info <- list(
-      go_family = if (identical(model$c_name, "SSEXG")) {
-        "exgaussian"
-      } else {
-        "racing_diffusion"
-      },
-      stop_family = "exgaussian",
-      go_parameters = setdiff(
-        names(model$p_types),
-        c("muS", "sigmaS", "tauS", "exgS_lb", "tf", "gf")
-      ),
-      stop_parameters = c("muS", "sigmaS", "tauS"),
-      stop_mean = "muS + tauS",
-      stop_sd = "sqrt(sigmaS^2 + tauS^2)"
-    )
-  } else {
+  if (!is_stop_signal_model(model)) {
     stop("`ssrt_summary()` currently supports EMC2 stop-signal models only.",
          call. = FALSE)
   }
+  info <- model$ss_info
   lb <- intersect(c("exgS_lb", "normS_lb"), names(model$p_types))
   if (length(lb)) {
     value <- if (lb %in% names(design$constants)) design$constants[lb] else model$p_types[lb]
@@ -342,15 +324,6 @@ ssrt_model_info <- function(emc) {
   info
 }
 
-ssrt_required_parameters <- function(stop_family) {
-  switch(stop_family,
-         exgaussian = c("muS", "sigmaS", "tauS"),
-         lognormal = c("meanlogS", "sdlogS"),
-         weibull = c("shapeS", "scaleS"),
-         normal = c("muS", "sigmaS"),
-         stop("Unsupported stop distribution: ", stop_family, call. = FALSE))
-}
-
 ssrt_formulas <- function(design) {
   formulas <- design$Flist
   names(formulas) <- vapply(formulas, function(form) as.character(form[[2]]), character(1))
@@ -359,7 +332,7 @@ ssrt_formulas <- function(design) {
 
 ssrt_stop_formula_variables <- function(emc, info) {
   formulas <- ssrt_formulas(get_design(emc)[[1]])
-  stop_parameters <- ssrt_required_parameters(info$stop_family)
+  stop_parameters <- info$stop_parameters
 
   unique(unlist(lapply(stop_parameters, function(parameter) {
     form <- formulas[[parameter]]
@@ -370,7 +343,7 @@ ssrt_stop_formula_variables <- function(emc, info) {
 
 ssrt_has_stop_parameter_effects <- function(emc, info) {
   formulas <- ssrt_formulas(get_design(emc)[[1]])
-  stop_parameters <- ssrt_required_parameters(info$stop_family)
+  stop_parameters <- info$stop_parameters
 
   has_effect <- vapply(stop_parameters, function(parameter) {
     form <- formulas[[parameter]]
@@ -390,7 +363,7 @@ ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   }
   pars <- as.data.frame(pars, check.names = FALSE)
   stop_family <- info$stop_family
-  missing <- setdiff(ssrt_required_parameters(stop_family), names(pars))
+  missing <- setdiff(info$stop_parameters, names(pars))
   if (length(missing)) {
     stop("Missing stop parameter(s): ", paste(missing, collapse = ", "),
          call. = FALSE)
@@ -975,7 +948,7 @@ ssrt_summary_population <- function(emc, info, probs, stage, n_population,
          call. = FALSE)
   }
 
-  required <- ssrt_required_parameters(info$stop_family)
+  required <- info$stop_parameters
   missing <- setdiff(required, intersect(rownames(mu), dimnames(Sigma)[[1]]))
   if (length(missing)) {
     stop("Population SSRT summaries require stop parameters to be directly ",

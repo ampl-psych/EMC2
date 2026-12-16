@@ -491,9 +491,7 @@ compress_dadm <- function(da,designs,Fcov,Ffun)
 }
 
 is_stop_signal_model <- function(model_info) {
-  !is.null(model_info$c_name) &&
-    model_info$c_name %in% c("SSEXG", "SSRDEX", "SSLNORM", "SSWEIBULL", "SSNORM",
-                             "SSRDLNORM", "SSRDWEIBULL", "SSRDNORM")
+  !is.null(model_info$ss_info$stop_family)
 }
 
 check_rt <- function(b,d,upper=TRUE)

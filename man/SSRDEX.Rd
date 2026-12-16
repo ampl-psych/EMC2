@@ -4,17 +4,7 @@
 \alias{SSRDEX}
 \title{The hybrid Wald / ex-Gaussian race model of the stop signal task}
 \usage{
-SSRDEX(exgaussian_approximation = NULL)
-}
-\arguments{
-\item{exgaussian_approximation}{Optional list controlling legacy
-ex-Gaussian approximations. The default \code{NULL} disables these
-approximations. Use \code{list(normal_ratio = .05)} to evaluate the
-ex-Gaussian density and CDF with a normal approximation when
-\code{tau < normal_ratio * sigma}, and
-\code{list(shifted_exponential_sigma = 1e-5)} to use a shifted-exponential
-approximation when \code{sigma < shifted_exponential_sigma}. These controls are
-intended for compatibility and sensitivity checks.}
+SSRDEX()
 }
 \value{
 A model list with all the necessary functions to sample

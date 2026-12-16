@@ -1,21 +1,10 @@
-# Independent formulas using R's normal probabilities, not EMC2's ex-Gaussian
-# helpers. Separate intervals resolve the Gaussian rise and exponential tail.
+# Separate intervals resolve the Gaussian rise and exponential tail.
 exg_integral_reference <- function(p, survivor, upper = Inf) {
   mu <- p["muS"]; sigma <- p["sigmaS"]; tau <- p["tauS"]
   lower <- p["exgS_lb"]
   if (upper <= lower) return(0)
-  raw_survivor <- function(t) {
-    if (t == -Inf) return(1)
-    z <- (t - mu) / sigma
-    pnorm(-z) + exp(sigma / tau * (sigma / (2 * tau) - z) +
-                       pnorm(z - sigma / tau, log.p = TRUE))
-  }
-  normalizer <- raw_survivor(lower)
   integrand <- function(t) {
-    z <- (t - mu) / sigma
-    exp(sigma / tau * (sigma / (2 * tau) - z) +
-          pnorm(z - sigma / tau, log.p = TRUE)) / tau / normalizer *
-      survivor(t + p["SSD"])
+    exg_reference(t, mu, sigma, tau, lower, density = TRUE) * survivor(t + p["SSD"])
   }
   cuts <- c(mu + sigma * c(-12, -4, 0, 4, 12), mu + tau * c(1, 5, 20))
   cuts <- sort(unique(c(lower, cuts[cuts > lower & cuts < upper], upper)))
@@ -40,20 +29,10 @@ test_that("ex-Gaussian stop integrals resolve the saved-draw narrow transitions"
   )
   for (case in cases) {
     pars <- as.matrix(as.data.frame(case))
-    pars <- cbind(pars, exg_lb = 0, exgS_lb = 0,
-                  exg_normal_ratio = 0, exg_shifted_exp_sigma = 0)
+    pars <- cbind(pars, exg_lb = 0, exgS_lb = 0)
     survivor <- function(t) {
-      result <- rep(1, length(t))
-      for (i in 1:2) {
-        mu <- case$mu[i]; sig <- case$sigma[i]; tau <- case$tau[i]
-        raw <- function(t) {
-          z <- (t - mu) / sig
-          pnorm(-z) + exp(sig / tau * (sig / (2 * tau) - z) +
-                             pnorm(z - sig / tau, log.p = TRUE))
-        }
-        result <- result * raw(pmax(t, 0)) / raw(0)
-      }
-      result
+      exg_reference(t, case$mu[1], case$sigma[1], case$tau[1], 0) *
+        exg_reference(t, case$mu[2], case$sigma[2], case$tau[2], 0)
     }
     # Includes both sides of the former likelihood discontinuity and an
     # ordinary sigma. The fixed window omits at most exp(-16) stop mass here.
@@ -71,10 +50,7 @@ test_that("narrow ex-Gaussian stop integrals retain truncation and deadlines", {
   for (go in c("SSEXG", "SSRDEX")) {
     if (go == "SSEXG") {
       g <- c(mu = .5, sigma = .1, tau = .1, exg_lb = 0)
-      # Independent ex-Gaussian survivor for these ordinary go parameters.
-      raw <- function(t) pnorm((.5 - t) / .1) +
-        exp(.5 - (t - .5) / .1 + pnorm((t - .5) / .1 - 1, log.p = TRUE))
-      survivor <- function(t) (raw(pmax(t, 0)) / raw(0))^2
+      survivor <- function(t) exg_reference(t, .5, .1, .1, 0)^2
     } else {
       g <- c(v = 3, B = 1.2, A = 0, t0 = .15, s = 1)
       survivor <- function(t) {
@@ -84,8 +60,7 @@ test_that("narrow ex-Gaussian stop integrals retain truncation and deadlines", {
       }
     }
     for (lower in c(-Inf, 0, .2, .21)) {
-      p <- c(g, muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = lower,
-             exg_normal_ratio = 0, exg_shifted_exp_sigma = 0, SSD = .2)
+      p <- c(g, muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = lower, SSD = .2)
       pars <- rbind(p, p)
       # Before, inside and after the density transition; also beyond it when
       # the truncation lower bound removes the transition entirely.

@@ -35,11 +35,8 @@ test_that("shared stop integrals agree with independent R quadrature", {
   )
   for (go in c("exgaussian", "racing_diffusion")) {
     if (go == "exgaussian") {
-      # The enabled approximation is a normal truncated at zero.
-      g <- c(mu = .5, sigma = .1, tau = .04, exg_lb = 0,
-             exg_normal_ratio = .5, exg_shifted_exp_sigma = 0)
-      survivor <- function(t) (pnorm(pmax(t, 0), .5, .1, lower.tail = FALSE) /
-                                pnorm(0, .5, .1, lower.tail = FALSE))^2
+      g <- c(mu = .5, sigma = .1, tau = .04, exg_lb = 0)
+      survivor <- function(t) exg_reference(t, .5, .1, .04, 0)^2
     } else {
       # A=0 gives two ordinary inverse-Gaussian go runners, with a known CDF.
       g <- c(v = 3, B = 1.2, A = 0, t0 = .15, s = 1)
@@ -66,61 +63,9 @@ test_that("shared stop integrals agree with independent R quadrature", {
   }
 })
 
-test_that("non-exGaussian stops retain both go approximation settings in fitting", {
-  withr::local_options(emc.ll_backend = "multiprocess")
-  formulas <- list(normal = list(muS ~ 1, sigmaS ~ 1),
-                   lognormal = list(meanlogS ~ 1, sdlogS ~ 1),
-                   weibull = list(shapeS ~ 1, scaleS ~ 1))
-  values <- c(mu = log(.5), sigma = log(.1), tau = log(.04),
-              muS = log(.24), sigmaS = log(.06), meanlogS = log(.25),
-              sdlogS = log(.3), shapeS = log(2.4), scaleS = log(.3),
-              gf = qnorm(.05), tf = qnorm(.1))
-  dat <- ss_test_data()[c(1, 3, 5, 6, 7), ]
-  dat$rt[1:2] <- .56
-  settings <- list(default = NULL, normal = list(normal_ratio = .5),
-                   exponential = list(shifted_exponential_sigma = .15))
-  for (family in names(formulas)) {
-    baseline <- NULL
-    for (setting in names(settings)) {
-      model <- suppressWarnings(stop_signal(go = "exgaussian", stop = family,
-                                             exgaussian_approximation = settings[[setting]]))
-      des <- design(model = model, factors = list(subjects = 1, S = c("left", "right")),
-                    Rlevels = c("left", "right"),
-                    formula = c(list(mu ~ 1, sigma ~ 1, tau ~ 1), formulas[[family]],
-                                list(gf ~ 1, tf ~ 1)), constants = c(exg_lb = 0),
-                    report_p_vector = FALSE)
-      p <- make_stop_cpp_p(des, values)
-      emc <- make_emc(dat, des, type = "single", n_chains = 1,
-                      compress = FALSE, verbose = FALSE)
-      proposals <- matrix(p, nrow = 1, dimnames = list(NULL, names(p)))
-      actual <- as.numeric(calc_ll_manager(proposals, emc[[1]]$data[[1]],
-                                            emc[[1]]$model, return_trialwise = TRUE))
-      expected <- ss_reference_log_probs(p, emc[[1]]$data[[1]], emc[[1]]$model())
-      expect_true(all(is.finite(actual)))
-      expect_equal(actual, expected, tolerance = 1e-7)
-      if (setting == "default") baseline <- actual else {
-        # Both observed responses and stop nonresponses must use the setting.
-        expect_gt(abs(actual[1] - baseline[1]), 1e-4)
-        expect_gt(max(abs(actual[3:4] - baseline[3:4])), 1e-4)
-        survivor <- if (setting == "normal") {
-          function(t) (pnorm(pmax(t, 0), .5, .1, lower.tail = FALSE) /
-                         pnorm(0, .5, .1, lower.tail = FALSE))^2
-        } else function(t) exp(-2 * pmax(t - .5, 0) / .04)
-        natural <- c(muS = .24, sigmaS = .06, normS_lb = 0, meanlogS = log(.25),
-                     sdlogS = .3, shapeS = 2.4, scaleS = .3)
-        for (i in 3:4) {
-          ps <- ss_reference_stop_probability(family, c(natural, SSD = dat$SSD[i]), survivor)
-          expect_equal(actual[i], log(.05 + .95 * .9 * ps), tolerance = 1e-7)
-        }
-      }
-    }
-  }
-})
-
 test_that("stop-triggered responses require stop and go to remain unfinished", {
   withr::local_options(emc.ll_backend = "multiprocess")
-  model <- suppressWarnings(stop_signal(stop = "normal",
-                                         exgaussian_approximation = list(normal_ratio = .5)))
+  model <- stop_signal(stop = "normal")
   des <- design(model = model, factors = list(subjects = 1, S = "stimulus"),
                 Rlevels = c("go", "change"),
                 functions = list(lI = function(d)
@@ -138,13 +83,12 @@ test_that("stop-triggered responses require stop and go to remain unfinished", {
   actual <- as.numeric(calc_ll_manager(matrix(p, nrow = 1, dimnames = list(NULL, names(p))),
                                         emc[[1]]$data[[1]], emc[[1]]$model,
                                         return_trialwise = TRUE))
-  survivor <- function(t) pnorm(pmax(t, 0), .5, .1, lower.tail = FALSE) /
-    pnorm(0, .5, .1, lower.tail = FALSE)
+  survivor <- function(t) exg_reference(t, .5, .1, .04, 0)
   ps <- vapply(dat$rt - .2, function(upper) ss_reference_stop_probability(
     "normal", c(muS = .24, sigmaS = .06, normS_lb = 0, SSD = .2), survivor, upper), 0.0)
   stop_survivor <- pnorm(dat$rt - .2, .24, .06, lower.tail = FALSE) /
     pnorm(0, .24, .06, lower.tail = FALSE)
-  st_density <- dnorm(dat$rt - .2, .5, .1) / pnorm(0, .5, .1, lower.tail = FALSE)
+  st_density <- exg_reference(dat$rt - .2, .5, .1, .04, 0, density = TRUE)
   expected <- log(.9 * st_density * (.05 + .95 * (ps + stop_survivor * survivor(dat$rt))))
   expect_equal(actual, expected, tolerance = 1e-7)
 })
