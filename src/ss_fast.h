@@ -15,10 +15,6 @@
 //    memoised per particle keyed on its inputs (SSD, upper bound, go/stop
 //    parameter values) so trials sharing a design cell and SSD - most of them
 //    without trends - integrate once.
-//
-// The likelihood terms (go / signal-respond / stop-triggered responses, the
-// no-response and deadline masses, lower-censoring response mass) mirror the
-// R reference log_likelihood_race_ss() in R/model_SS.R.
 // ---------------------------------------------------------------------------
 
 #include <cmath>
@@ -37,7 +33,6 @@
 #include "ss_integrate.h"         // ss_integrate (hcubature), window helpers
 
 // Integration accuracy for exGaussian stop-success and lower-censoring integrals
-// (matches the R reference: rel 1e-6 / abs 1e-8)
 constexpr double SSF_ABS_TOL = 1e-8;
 constexpr double SSF_REL_TOL = 1e-6;
 constexpr std::size_t SSF_STOP_MAX_EVAL = 100u * 64u;
@@ -537,8 +532,7 @@ inline SSSpec make_ss_spec(const std::string& type, const Rcpp::DataFrame& data,
     const int r0 = t * na;
     s.base_row[t] = r0;
     s.go_offsets[t] = s.go_rows.size();
-    // go / stop-triggered accumulators (lI: 2 = go, 1 = ST; as in the R reference
-    // the go code is the maximum code present in the trial)
+    // The maximum lI code in each trial identifies the go accumulators.
     int go_code = lI[r0];
     for (int k = 1; k < na; ++k) if (lI[r0 + k] > go_code) go_code = lI[r0 + k];
     for (int k = 0; k < na; ++k) {

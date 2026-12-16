@@ -49,8 +49,6 @@ as_model_function <- function(model) {
 #' the factors argument. These new factors can then be used in `formula`.
 #' @param report_p_vector Boolean. If TRUE (default), it returns the vector of
 #' parameters to be estimated.
-#' @param custom_p_vector A character vector. If specified, a custom likelihood
-#' function can be supplied.
 #' @param trend A trend list, as made by \code{\link{make_trend}}
 #' @param transform A list with custom transformations to be applied to the parameters of the model,
 #' if the conventional transformations aren't desired.
@@ -113,7 +111,7 @@ as_model_function <- function(model) {
 #'
 design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                    contrasts=NULL,matchfun=NULL,constants=NULL,covariates=NULL,
-                   functions=NULL,report_p_vector=TRUE, custom_p_vector = NULL,
+                   functions=NULL,report_p_vector=TRUE,
                    trend=NULL,
                    transform = NULL, bound = NULL, parameter_design=NULL,
                    TC=NULL, ...){
@@ -135,19 +133,6 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     stop("_ in variable names detected. Please refrain from using any underscores.")
   }
 
-  if(!is.null(custom_p_vector)){
-
-    model_list <- function(){list(log_likelihood = model)}
-    if(!is.null(list(...)$rfun)){
-      model_list$rfun <- list(...)$rfun
-    }
-    design <- list(Flist = formula, model = model_list, Ffactors = factors)
-
-    attr(design, "sampled_p_names") <-custom_p_vector
-    attr(design, "custom_ll") <- TRUE
-    class(design) <- "emc.design"
-    return(design)
-  }
   model <- as_model_function(model)
   if (!is.null(data)) {
     if(!"subjects" %in% colnames(data)) stop("make sure subjects identifier is present in data")
@@ -181,7 +166,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
 
   # Check if all parameters in the model are specified in the formula
   nams <- unlist(lapply(formula,function(x) as.character(stats::terms(x)[[2]])))
-  if (!all(sort(names(model()$p_types)) %in% sort(nams)) & is.null(custom_p_vector)){
+  if (!all(sort(names(model()$p_types)) %in% sort(nams))){
     p_types <- model()$p_types
     not_specified <- sort(names(p_types))[!sort(names(p_types)) %in% sort(nams)]
 
@@ -436,23 +421,6 @@ add_accumulators <- function(data,matchfun=NULL,simulate=FALSE, type = "RACE", F
   datar
 }
 
-design_model_custom_ll <- function(data, design, model){
-  if (!is.factor(data$subjects)) {
-    data$subjects <- factor(data$subjects)
-    warning("subjects column was converted to a factor")
-  }
-  dadm <- data
-  model_input <- model
-  attr(dadm, "model") <- function(){
-    return(list(log_likelihood = model_input))
-  }
-  attr(dadm,"sampled_p_names") <- attr(design, "sampled_p_names")
-  attr(dadm, "custom_ll") <- TRUE
-  return(dadm)
-
-}
-
-
 # SM: From Zach's branch
 compress_dadm <- function(da,designs,Fcov,Ffun)
   # out keeps only unique rows in terms of all parameters design matrices
@@ -523,13 +491,9 @@ compress_dadm <- function(da,designs,Fcov,Ffun)
 }
 
 is_stop_signal_model <- function(model_info) {
-  model_p_types <- names(model_info$p_types)
-  is_stop_signal_name <- !is.null(model_info$c_name) &&
+  !is.null(model_info$c_name) &&
     model_info$c_name %in% c("SSEXG", "SSRDEX", "SSLNORM", "SSWEIBULL", "SSNORM",
                              "SSRDLNORM", "SSRDWEIBULL", "SSRDNORM")
-  is_stop_signal_params <- isTRUE(all(c("tf", "gf", "SSD") %in% model_p_types)) ||
-    isTRUE(all(c("dfunS", "pfunS", "sfun") %in% names(model_info)))
-  is_stop_signal_name || is_stop_signal_params
 }
 
 check_rt <- function(b,d,upper=TRUE)
@@ -667,7 +631,7 @@ warn_identifiability <- function(dadm_list, component_names = NULL) {
 
   sp_list <- Map(function(d, i) qualify(attr(d, "sampled_p_names"), i),
                  dadm_list, seq_along(dadm_list))
-  if (!all(lengths(sp_list) > 0)) return(invisible(NULL))  # e.g. custom likelihoods
+  if (!all(lengths(sp_list) > 0)) return(invisible(NULL))
 
   present   <- table(unlist(sp_list))
   zero_list <- Map(function(d, i) qualify(attr(d, "zero_effect_pars"), i),
@@ -901,10 +865,6 @@ design_model <- function(data,design,model=NULL,
   attr(dadm,"ok_trials") <- if (!is.null(data$rt)) is.finite(data$rt) else rep(TRUE, nrow(data))
   attr(dadm,"s_data") <- data$subjects
   if (memory_saver) {
-    if (!is.null(attr(dadm, "custom_ll"))) {
-      warning("memory_saver not supported for custom likelihoods; ignored")
-      return(dadm)
-    }
     designs <- attr(dadm, "designs")
     pool <- build_design_pool(dadm, designs)
     if (!is.null(pool)) {
@@ -1281,54 +1241,51 @@ dm_list <- function(dadm)
       attr(dl[[i]], 'covariate_coding') <- covariate_coding
     }
 
-    if(is.null(attr(dadm, "custom_ll"))){
+    isin1 <- s_expand==i             # da
+    isin2 <- attr(dadm,"s_data")==i  # data
+    if(length(isin2) > 0){
+      attr(dl[[i]],"expand") <- as.integer(expand_winner[isin2]-min(expand_winner[isin2]) + 1)
+    }
+    attr(dl[[i]],"model") <- NULL
+    attr(dl[[i]],"p_names") <- p_names
+    attr(dl[[i]],"sampled_p_names") <- sampled_p_names
+    if (!is.null(attr(dadm, "design_pool"))) {
+      pool <- attr(dadm, "design_pool")
+      attr(dl[[i]], "design_pool") <- pool[isin, , drop = FALSE]
+      attr(dl[[i]], "design_pool_map") <- attr(dadm, "design_pool_map")
+      attr(dl[[i]], "designs") <- NULL
+    } else {
+      attr(dl[[i]],"designs") <- sub_design(designs,isin)
+      attr(dl[[i]],"reparam_designs") <- sub_design(reparam_designs, isin)
+    }
+    # if(!is.null(expand)) attr(dl[[i]],"expand_all") <- expand[isin1]-min(expand[isin1]) + 1
+    attr(dl[[i]],"contract") <- NULL
+    attr(dl[[i]],"expand_winner") <- NULL
+    attr(dl[[i]],"ok_trials") <- NULL
+    attr(dl[[i]],"s_data") <- NULL
+    attr(dl[[i]],"s_expand") <- NULL
+    attr(dl[[i]],"prior") <- NULL
+    if(!is.null(dms_mri)){
+      attr(dl[[i]], "designs") <- make_mri_sampling_design(dms_mri[[i]], sampled_p_names)
+      attr(dl[[i]], "design_matrix") <- NULL
+    }
 
-      isin1 <- s_expand==i             # da
-      isin2 <- attr(dadm,"s_data")==i  # data
-      if(length(isin2) > 0){
-        attr(dl[[i]],"expand") <- as.integer(expand_winner[isin2]-min(expand_winner[isin2]) + 1)
-      }
-      attr(dl[[i]],"model") <- NULL
-      attr(dl[[i]],"p_names") <- p_names
-      attr(dl[[i]],"sampled_p_names") <- sampled_p_names
-      if (!is.null(attr(dadm, "design_pool"))) {
-        pool <- attr(dadm, "design_pool")
-        attr(dl[[i]], "design_pool") <- pool[isin, , drop = FALSE]
-        attr(dl[[i]], "design_pool_map") <- attr(dadm, "design_pool_map")
-        attr(dl[[i]], "designs") <- NULL
-      } else {
-        attr(dl[[i]],"designs") <- sub_design(designs,isin)
-        attr(dl[[i]],"reparam_designs") <- sub_design(reparam_designs, isin)
-      }
-      # if(!is.null(expand)) attr(dl[[i]],"expand_all") <- expand[isin1]-min(expand[isin1]) + 1
-      attr(dl[[i]],"contract") <- NULL
-      attr(dl[[i]],"expand_winner") <- NULL
-      attr(dl[[i]],"ok_trials") <- NULL
-      attr(dl[[i]],"s_data") <- NULL
-      attr(dl[[i]],"s_expand") <- NULL
-      attr(dl[[i]],"prior") <- NULL
-      if(!is.null(dms_mri)){
-        attr(dl[[i]], "designs") <- make_mri_sampling_design(dms_mri[[i]], sampled_p_names)
-        attr(dl[[i]], "design_matrix") <- NULL
-      }
+    attr(dl[[i]], "unique_nort") <- NULL
+    attr(dl[[i]], "unique_nortR") <- NULL
+    attr(dl[[i]], "expand_nort") <- NULL
+    attr(dl[[i]], "expand_nortR") <- NULL
 
-      attr(dl[[i]], "unique_nort") <- NULL
-      attr(dl[[i]], "unique_nortR") <- NULL
-      attr(dl[[i]], "expand_nort") <- NULL
-      attr(dl[[i]], "expand_nortR") <- NULL
-
-      if (!is.null(attr(dadm,"LT"))){
-        attr(dl[[i]],"LT") <- attr(dadm,"LT")[names(attr(dadm,"LT"))==i]
-      }
-      if (!is.null(attr(dadm,"UT"))){
-        attr(dl[[i]],"UT") <- attr(dadm,"UT")[names(attr(dadm,"UT"))==i]
-      }
-      if (!is.null(attr(dadm,"LC"))){
-        attr(dl[[i]],"LC") <- attr(dadm,"LC")[names(attr(dadm,"LC"))==i]
-      }
-      if (!is.null(attr(dadm,"UC"))){
-        attr(dl[[i]],"UC") <- attr(dadm,"UC")[names(attr(dadm,"UC"))==i]
-      }
+    if (!is.null(attr(dadm,"LT"))){
+      attr(dl[[i]],"LT") <- attr(dadm,"LT")[names(attr(dadm,"LT"))==i]
+    }
+    if (!is.null(attr(dadm,"UT"))){
+      attr(dl[[i]],"UT") <- attr(dadm,"UT")[names(attr(dadm,"UT"))==i]
+    }
+    if (!is.null(attr(dadm,"LC"))){
+      attr(dl[[i]],"LC") <- attr(dadm,"LC")[names(attr(dadm,"LC"))==i]
+    }
+    if (!is.null(attr(dadm,"UC"))){
+      attr(dl[[i]],"UC") <- attr(dadm,"UC")[names(attr(dadm,"UC"))==i]
     }
   }
 
@@ -1514,9 +1471,6 @@ mapped_pars.emc.design <- function(x, p_vector = NULL, model=NULL,
   if(is.null(x$Ffactors)){
     x <- x[[1]]
   }
-  if(!is.null(attr(x, "custom_ll"))){
-    stop("Mapped_pars not available for this design type")
-  }
   design <- x
   if(is.null(p_vector)){
     return(verbal_dm(design))
@@ -1655,17 +1609,6 @@ sampled_pars.emc.design <- function(x,group_design=NULL,doMap=FALSE, add_da = FA
   for(j in 1:length(design)){
     cur_name <- names(design)[j]
     cur_design <- design[[j]]
-    if(!is.null(attr(cur_design, "custom_ll"))){
-      pars <- numeric(length(attr(cur_design,"sampled_p_names")))
-      if(length(design) != 1){
-        map_list[[cur_name]] <- NA
-        names(pars) <- paste(cur_name,  attr(cur_design,"sampled_p_names"), sep = "|")
-      } else{
-        names(pars) <- attr(cur_design,"sampled_p_names")
-      }
-      out <- c(out, pars)
-      next
-    }
     model <- cur_design$model
     if (is.null(model)) stop("Must supply model as not in design")
 
@@ -1823,11 +1766,6 @@ plot.emc.design <- function(x, p_vector, data = NULL, factors = NULL, plot_facto
 #' @exportS3Method
 sampled_pars.default <- function(x,group_design=NULL,doMap=FALSE, add_da = FALSE, all_cells_dm = FALSE, data = NULL){
   if(is.null(x)) return(NULL)
-  if(!is.null(attr(x, "custom_ll"))){
-    pars <- numeric(length(attr(x,"sampled_p_names")))
-    names(pars) <- attr(x,"sampled_p_names")
-    return(pars)
-  }
   if(!is.null(x$Ffactors)){
     x <- list(x)
     class(x) <- "emc.design"

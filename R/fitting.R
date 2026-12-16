@@ -819,25 +819,16 @@ make_emc <- function(data,design,model=NULL,
   dadm_list <- vector(mode="list",length=length(data))
   for (i in 1:length(dadm_list)) {
     message("Processing data set ",i)
-    if(is.null(attr(design[[i]], "custom_ll"))){
-      # Censoring/truncation requested in design(TC = ...) but the data carry no
-      # LT/UT/LC/UC/missingness columns (i.e. make_missing() was not applied,
-      # as for real data): apply it now rather than silently fit without it.
-      tc_rt_resolution <- if (is_stop_signal[i]) NULL else rt_resolution[i]
-      data[[i]] <- apply_design_TC(data[[i]], design[[i]], tc_rt_resolution)
-      dadm_list[[i]] <- design_model(data=data[[i]],design=design[[i]],
-                                     compress=compress[[i]],model=model[[i]],rt_resolution=rt_resolution[i],
-                                     memory_saver = memory_saver,
-                                     check_identifiability = TRUE)
-      sampled_p_names <- names(attr(design[[i]],"p_vector"))
-    } else{
-      if (memory_saver) {
-        warning("memory_saver not supported for custom likelihoods; ignored")
-      }
-      dadm_list[[i]] <- design_model_custom_ll(data = data[[i]],
-                                               design = design[[i]],model=model[[i]])
-      sampled_p_names <- attr(design[[i]],"sampled_p_names")
-    }
+    # Censoring/truncation requested in design(TC = ...) but the data carry no
+    # LT/UT/LC/UC/missingness columns (i.e. make_missing() was not applied,
+    # as for real data): apply it now rather than silently fit without it.
+    tc_rt_resolution <- if (is_stop_signal[i]) NULL else rt_resolution[i]
+    data[[i]] <- apply_design_TC(data[[i]], design[[i]], tc_rt_resolution)
+    dadm_list[[i]] <- design_model(data=data[[i]],design=design[[i]],
+                                   compress=compress[[i]],model=model[[i]],rt_resolution=rt_resolution[i],
+                                   memory_saver = memory_saver,
+                                   check_identifiability = TRUE)
+    sampled_p_names <- names(attr(design[[i]],"p_vector"))
     if(length(prior_list) == length(data)){
       if(!is.null(prior_list[[i]])){
         prior_list[[i]] <- check_prior(prior_list[[i]], sampled_p_names, group_design)

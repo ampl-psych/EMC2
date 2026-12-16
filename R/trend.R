@@ -706,9 +706,7 @@ check_trend <- function(trend, covariates = NULL, model = NULL,
       if (!identical(b$phase, "premap") && !b$target_parameter %in% model_pnames)
         stop("pretransform/posttransform base targets '", b$target_parameter,
              "' which is not a model parameter.")
-      # Stop-signal models: 'b' (= B + A), 'SSD' and 'lI' are columns that the
-      # model's Ttransform derives for the R likelihood, not parameters; the
-      # C++ likelihood cannot bind a trend to them.
+      # Stop-signal Ttransform derives b, SSD and lI after parameter mapping.
       if (!is.null(model()$c_name) && model()$c_name %in% c("SSEXG", "SSRDEX") &&
           b$target_parameter %in% c("b", "SSD", "lI"))
         stop("trend base targets '", b$target_parameter, "', which is a derived column of ",

@@ -134,7 +134,8 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' Likelihood Profile Plots
 #'
 #' Creates likelihood profile plots from a design and the experimental data by
-#' varying one model parameter while holding all others constant.
+#' varying one model parameter while holding all others constant. Profiles use
+#' the same compiled likelihood as model fitting.
 #'
 #' @param data A dataframe. Experimental data used, needed for the design mapping
 #' @param design A design list. Created using ``design``.
@@ -145,10 +146,9 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' @param p_max Named vector. If specified will instead use these values for maximum range of the selected parameters.
 #' @param use_par Character vector. If specified will only plot the profiles for the specified parameters.
 #' @param n_point Integer. Number of evenly spaced points at which to calculate likelihood
-#' @param n_cores Number of likelihood points evenly spaced between the minimum and maximum likelihood range.
+#' @param n_cores Number of cores used to evaluate the likelihood profile.
 #' @param true_args A list. Optional additional arguments that can be passed to plot.default for the plotting of the true vertical line.
 #' @param round Integer. To how many digits will the output be rounded.
-#' @param use_c Logical, use C++ version of likelihood if available, default FALSE,
 #' @param ... Optional additional arguments that can be passed to plot.default.
 #' @return Vector with highest likelihood point, input and mismatch between true and highest point
 #' @examples \donttest{
@@ -167,19 +167,9 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' @export
 
 profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_min = NULL,
-                          p_max = NULL, use_par = NULL, n_point = 100, n_cores = 1,use_c = FALSE,
+                          p_max = NULL, use_par = NULL, n_point = 100, n_cores = 1,
                           round = 3, true_args = list(), ...)
 {
-
-  lfun <- function(i, x, p_vector, pname, dadm, use_c) {
-    p_vector[pname] <- x[i]
-    if (use_c) {
-      p_matrix <- matrix(p_vector,nrow=1)
-      colnames(p_matrix) <- names(p_vector)
-      calc_ll_manager(p_matrix, dadm, attr(dadm, "model"))
-    } else calc_ll_R(p_vector, attr(dadm, "model")(), dadm)
-  }
-
   oldpar <- par(no.readonly = TRUE)
   on.exit(par(oldpar))
   dots <- list(...)
@@ -198,19 +188,21 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
   else {
     par(mfrow = layout)
   }
-  if (is.null(dots$dadm)) {
-    dadm <- design_model(data, design, verbose = FALSE)
+  dadm <- dots$dadm
+  if (is.null(dadm)) {
+    dadm <- design_model(data, design, verbose = FALSE,
+                         compress = !is_stop_signal_model(design$model()))
   }
-  else {
-    dadm <- dots$dadm
+  model <- attr(dadm, "model")
+  if (is.null(model)) model <- design$model
+  if (!is.null(attr(dadm, "design_matrix"))) {
+    # fMRI sampling designs are built separately for each subject.
+    dadm$subjects <- factor(dadm$subjects)
+    dadms <- dm_list(dadm)
+  } else {
+    dadms <- list(dadm)
   }
-  model <- attr(dadm, "model")()
-  if (use_c & is.null(model$c_name)) {
-    message("Model does not have a c_name, reverting to use_c = FALSE")
-    use_c <- FALSE
-  }
-  out <- data.frame(true = rep(NA, length(use_par)), max = rep(NA,
-                                                               length(use_par)), miss = rep(NA, length(use_par)))
+  out <- data.frame(true = rep(NA, length(use_par)), max = NA_real_, miss = NA_real_)
   rownames(out) <- use_par
   for (p in 1:length(p_vector)) {
     cur_name <- names(p_vector)[p]
@@ -231,9 +223,13 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
       x <- seq(pmin_cur, pmax_cur, length.out = n_point)
       x <- c(x, cur_par)
       x <- unique(sort(x))
-      ll <- unlist(mclapply(1:length(x), lfun, dadm = dadm, use_c = use_c,
-                            x = x, p_vector = p_vector, pname = cur_name,
-                            mc.cores = n_cores))
+      batches <- parallel::splitIndices(length(x), min(n_cores, length(x)))
+      ll <- unlist(mclapply(batches, function(i) {
+        proposals <- matrix(p_vector, nrow = length(i), ncol = length(p_vector),
+                            byrow = TRUE, dimnames = list(NULL, names(p_vector)))
+        proposals[, cur_name] <- x[i]
+        Reduce(`+`, lapply(dadms, calc_ll_manager, proposals = proposals, model = model))
+      }, mc.cores = n_cores), use.names = FALSE)
       do.call(plot, c(list(x, ll), fix_dots_plot(add_defaults(dots,
                                                               type = "l", xlab = cur_name, ylab = "LL"))))
       do.call(abline, c(list(v = cur_par), fix_dots_plot(add_defaults(true_args,

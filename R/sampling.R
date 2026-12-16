@@ -245,38 +245,6 @@ check_prop_performance <- function(prop_performance, stage, history_proposals = 
   return(round(prop_performance))
 }
 
-calc_ll_manager <- function(proposals, dadm, model, component = NULL, r_cores = 1, return_trialwise=FALSE){
-  if(!is.data.frame(dadm)){
-    lls <- log_likelihood_joint(proposals, dadm, model, component)
-  } else{
-    model <- model()
-    if(is.null(model$c_name)){ # use the R implementation
-      lls <- apply(proposals,1, calc_ll_R, model, dadm = dadm)
-    } else {
-      p_types <- names(model$p_types)
-      designs <- get_designs_expanded(dadm, model)
-      constants <- attr(dadm, "constants")
-      if(is.null(constants)) constants <- NA
-
-      backend   <- getOption("emc.ll_backend", default = "multiprocess")
-      n_threads <- getOption("emc.n_threads", default = 1)
-
-      if (backend == "multithreaded") {
-        lls <- calc_ll_multithreaded(proposals, dadm, constants = constants, designs = designs,
-                                     type = model$c_name, model$bound, model$transform,
-                                     model$pre_transform, p_types = p_types,
-                                     min_ll = log(1e-10), model$trend, n_threads = n_threads, return_trialwise=return_trialwise)
-      } else {
-        lls <- calc_ll(proposals, dadm, constants = constants, designs = designs,
-                       type = model$c_name, model$bound, model$transform,
-                       model$pre_transform, p_types = p_types, min_ll = log(1e-10),
-                       model$trend, return_trialwise=return_trialwise)
-      }
-    }
-  }
-  return(lls)
-}
-
 #' Run a Group-level Model.
 #'
 #' Separate function for running only the group-level model. This can be useful in a
@@ -329,26 +297,4 @@ run_hyper <- function(type = "standard", data, prior = NULL, iter = 1000, n_chai
   class(emc) <- "emc"
   emc <- subset(emc, filter = 1)
   return(emc)
-}
-
-check_CR <- function(emc, p_vector, range = .2, N = 500){
-  covs <- diag(length(p_vector)) * range
-  props <- mvtnorm::rmvnorm(N, mean = p_vector, sigma = covs)
-  model <- emc[[1]]$model
-  if(is.null(model()$c_name)) stop("C not implemented yet for this model")
-  dat <- emc[[1]]$data[[1]]
-  modelRlist <- model()
-  modelRlist$c_name <- NULL
-  modelR <- function()return(modelRlist)
-  t1 <- system.time(
-    R <- calc_ll_manager(props, dat, modelR)
-  )
-  t2 <- system.time(
-    C <- calc_ll_manager(props, dat, model)
-  )
-  print(paste0("C ", t1$elapsed/t2$elapsed, " times faster"))
-  if(!identical(C, R)){
-    warning("C and R results differ")
-  }
-  return(list(C = C, R = R))
 }

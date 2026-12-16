@@ -662,16 +662,6 @@ MRI <- function(){
         # with mean 0 and standard deviation sigma.
         y_sim <- y_hat + rnorm(n = length(y_hat), mean = 0, sd = sigma)
         return(y_sim)
-      },
-      log_likelihood=function(pars, dadm, model, min_ll=log(1e-10)){
-        # Here pars already contains the mapped design contributions.
-        y <- as.matrix(dadm[,!colnames(dadm) %in% c("subjects", 'run', 'time', "trials")])
-        # grab the right parameters
-        sigma <- pars[,ncol(pars)]
-        betas <- pars[,-ncol(pars)]
-        y_hat <- rowSums(betas)
-        ll <- sum(pmax(dnorm(as.matrix(y), mean = y_hat, sd = sigma, log = T), min_ll))
-        return(ll)
       }
     )
   )
@@ -737,33 +727,6 @@ MRI_AR1 <- function(){
           y_sim[t] <- cond_mean + rnorm(1, mean = 0, sd = cond_sd)
         }
         return(y_sim)
-      },
-      log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-        # Here pars already contains the mapped design contributions.
-
-        # Extract observed data (as a vector)
-        y <- as.vector(as.matrix(dadm[, !colnames(dadm) %in% c("subjects", "run", "time", "trials")]))
-        n <- length(y)
-
-        m <- ncol(pars)
-        betas <- pars[, 1:(m - 2), drop = FALSE]
-        rho   <- pars[, m - 1]
-        sigma <- pars[, m]
-
-        y_hat <- rowSums(betas)
-        # y_hat <- y_hat - mean(y_hat)
-
-        # Log-likelihood for the first observation
-        ll <- numeric(n)
-        ll[1] <- dnorm(y[1], mean = y_hat[1], sd = sigma[1], log = TRUE)
-
-        # For observations t = 2:n, compute conditional means
-        cond_mean <- y_hat[-1] + rho[-1] * (y[-n] - y_hat[-n])
-        cond_sd   <- sigma[-1] * sqrt(1 - rho[-1]^2)
-        ll[-1] <- dnorm(y[-1], mean = cond_mean, sd = cond_sd, log = TRUE)
-
-        ll <- pmax(ll, min_ll)
-        return(sum(ll))
       }
     )
   )

@@ -1,5 +1,5 @@
 ## SSD-dependent stop-signal parameters via trends (dEXG3: slin_incr kernel of SSD on muS):
-## C++ likelihood == R reference (two ways), memo-key correctness, compression
+## response probabilities (two ways), memo-key correctness, compression
 ## and multithread invariance, staircase simulation on the trial-by-trial path,
 ## the tf(SSD) variant, and SSRDEX transfer.
 RNGkind("L'Ecuyer-CMRG")
@@ -43,31 +43,16 @@ p_named <- function(des, values) {
   p
 }
 
-# C++ (c_name) and R (c_name nulled) log-likelihoods of one p_vector on a dadm
-ss_ll_cr <- function(dat, des, p_vector, compress = FALSE) {
-  emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = compress, verbose = FALSE)
-  dadm <- emc[[1]]$data[[1]]
-  pm <- matrix(p_vector, nrow = 1, dimnames = list(NULL, names(p_vector)))
-  ll_c <- as.numeric(calc_ll_manager(pm, dadm, des$model))
-  model_r <- des$model()
-  model_r$c_name <- NULL
-  ll_r <- as.numeric(calc_ll_manager(pm, dadm, function() model_r))
-  c(cpp = ll_c, r = ll_r)
-}
-
-# Independent R reference: untrended design, parameter matrix with muS
-# substituted trial-wise by the dEXG3 formula, fed to the R likelihood.
 ss_ll_manual_muS <- function(dat, des0, p_tr) {
   emc <- make_emc(dat, des0, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   dadm <- emc[[1]]$data[[1]]
-  model_r <- des0$model()
-  model_r$c_name <- NULL
+  model <- des0$model()
   p0 <- p_tr[names(sampled_pars(des0, doMap = FALSE))]
-  pars <- get_pars_matrix_oo(p0, dadm, model_r)
+  pars <- get_pars_matrix_oo(p0, dadm, model)
   k <- exp(p_tr[["muS.k_sat"]]); w <- exp(p_tr[["muS.w"]])
   ssd <- dadm$SSD
   pars[, "muS"] <- pars[, "muS"] + ifelse(is.finite(ssd), w * pmin(1, k * ssd), 0)
-  as.numeric(model_r$log_likelihood(pars, dadm, model_r))
+  sum(log(pmax(ss_response_probs(dadm, pars, model), 1e-10)))
 }
 
 # with k = 5 the ramp clips inside the SSD range: .1 -> .5, .2 -> 1, .3/.4 -> 1
@@ -94,19 +79,19 @@ test_that("the dEXG3 trend specification: names, phases, transforms", {
   expect_equal(unname(des3$model()$transform$func["tf.w"]), "exp")
 })
 
-test_that("SSEXG + muS(SSD): C++ == R reference, with and without a deadline", {
+test_that("SSEXG + muS(SSD): integrated response probabilities, with and without a deadline", {
   des <- ss_design_tr(SSEXG, formula = exg_formula)
   p <- p_named(des, c(exg_vals, tr_vals))
   set.seed(11)
   dat0 <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd))
   expect_true(any(is.na(dat0$rt) & is.finite(dat0$SSD)))
-  ll <- ss_ll_cr(dat0, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat0, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   set.seed(11)
   datU <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd), TC = list(UC = 0.8))
   expect_true(any(datU$missingness %in% 2L & is.finite(datU$SSD)))
-  llU <- ss_ll_cr(datU, des, p)
-  expect_equal(llU[["cpp"]], llU[["r"]], tolerance = 1e-8)
+  llU <- ss_likelihood(datU, des, p)
+  expect_equal(llU[["cpp"]], llU[["reference"]], tolerance = 1e-8)
   expect_false(isTRUE(all.equal(ll[["cpp"]], llU[["cpp"]])))
   # perturbed proposals (both clipped and unclipped regimes)
   set.seed(12)
@@ -115,13 +100,12 @@ test_that("SSEXG + muS(SSD): C++ == R reference, with and without a deadline", {
   pm[, "muS.k_sat"] <- log(c(5, seq(.5, 12, length.out = 15)))
   emc <- make_emc(datU, des, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   dadm <- emc[[1]]$data[[1]]
-  model_r <- des$model(); model_r$c_name <- NULL
   ll_c <- as.numeric(calc_ll_manager(pm, dadm, des$model))
-  ll_r <- as.numeric(calc_ll_manager(pm, dadm, function() model_r))
-  expect_equal(ll_c, ll_r, tolerance = 1e-7)
+  expected <- apply(pm, 1, function(p) sum(ss_reference_log_probs(p, dadm, des$model())))
+  expect_equal(ll_c, unname(expected), tolerance = 1e-7)
 })
 
-test_that("SSEXG + muS(SSD): C++ == hand-substituted R likelihood", {
+test_that("SSEXG + muS(SSD): manually substituted stop means", {
   des  <- ss_design_tr(SSEXG, formula = exg_formula)
   des0 <- design(model = SSEXG, factors = list(subjects = 1, S = c("left", "right")),
                  Rlevels = c("left", "right"), matchfun = ss_matchfun, report_p_vector = FALSE,
@@ -129,17 +113,17 @@ test_that("SSEXG + muS(SSD): C++ == hand-substituted R likelihood", {
   p <- p_named(des, c(exg_vals, tr_vals))
   set.seed(13)
   dat0 <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd))
-  expect_equal(ss_ll_cr(dat0, des, p)[["cpp"]], ss_ll_manual_muS(dat0, des0, p), tolerance = 1e-8)
+  expect_equal(ss_likelihood(dat0, des, p)[["cpp"]], ss_ll_manual_muS(dat0, des0, p), tolerance = 1e-8)
   set.seed(13)
   datU <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd), TC = list(UC = 0.8))
-  expect_equal(ss_ll_cr(datU, des, p)[["cpp"]], ss_ll_manual_muS(datU, des0, p), tolerance = 1e-8)
+  expect_equal(ss_likelihood(datU, des, p)[["cpp"]], ss_ll_manual_muS(datU, des0, p), tolerance = 1e-8)
   # a vanishing weight reproduces the untrended likelihood exactly
   p_off <- p; p_off["muS.w"] <- -30
   p0 <- p[names(sampled_pars(des0, doMap = FALSE))]
   emc0 <- make_emc(datU, des0, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   ll0 <- as.numeric(calc_ll_manager(matrix(p0, 1, dimnames = list(NULL, names(p0))),
                                     emc0[[1]]$data[[1]], des0$model))
-  expect_equal(ss_ll_cr(datU, des, p_off)[["cpp"]], ll0, tolerance = 1e-10)
+  expect_equal(ss_likelihood(datU, des, p_off)[["cpp"]], ll0, tolerance = 1e-10)
 })
 
 test_that("muS(SSD): trialwise muS follows the formula and is untouched on go trials", {
@@ -170,8 +154,8 @@ test_that("memo key: trials with equal SSD and go parameters but different muS",
   dat <- make_data(p, des, n_trials = 80, functions = list(SSD = fixed_ssd), TC = list(UC = 0.8))
   dat$x <- runif(nrow(dat), 0, 2)
   p_x <- p_named(des_x, c(exg_vals, muS.k_sat = log(1), muS.w = log(.15)))
-  ll <- ss_ll_cr(dat, des_x, p_x)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat, des_x, p_x)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   # and the memo must not confuse them with the SSD-only trend either
   emc <- make_emc(dat, des_x, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   dadm <- emc[[1]]$data[[1]]
@@ -190,10 +174,10 @@ test_that("muS(SSD): compression invariance and multithread equality", {
   p <- p_named(des, c(exg_vals, tr_vals))
   set.seed(17)
   dat <- make_data(p, des, n_trials = 80, functions = list(SSD = fixed_ssd), TC = list(UC = 0.8))
-  llF <- ss_ll_cr(dat, des, p, compress = FALSE)
-  llT <- ss_ll_cr(dat, des, p, compress = TRUE)
+  llF <- ss_likelihood(dat, des, p, compress = FALSE)
+  llT <- ss_likelihood(dat, des, p, compress = TRUE)
   expect_equal(llF[["cpp"]], llT[["cpp"]], tolerance = 1e-10)
-  expect_equal(llT[["cpp"]], llT[["r"]], tolerance = 1e-8)
+  expect_equal(llT[["cpp"]], llT[["reference"]], tolerance = 1e-8)
   emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   dadm <- emc[[1]]$data[[1]]
   set.seed(18)
@@ -290,22 +274,22 @@ test_that("tf(SSD) variant: pretransform on the probit scale, negative weight al
   tw1 <- tw[!duplicated(tw[, "trials"]), , drop = FALSE]
   expected <- pnorm(p[["tf"]] + ifelse(is.finite(dat$SSD), -1 * pmin(1, 4 * dat$SSD), 0))
   expect_equal(unname(tw1[, "tf"]), expected, tolerance = 1e-12)
-  ll <- ss_ll_cr(dat, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   # combined muS + tf trends
   des2 <- ss_design_tr(SSEXG, trend = ssd_trend(c("muS", "tf")), formula = exg_formula)
   p2 <- p_named(des2, c(exg_vals, tr_vals, tf.k_sat = log(4), tf.w = -1))
-  ll2 <- ss_ll_cr(dat, des2, p2)
-  expect_equal(ll2[["cpp"]], ll2[["r"]], tolerance = 1e-8)
+  ll2 <- ss_likelihood(dat, des2, p2)
+  expect_equal(ll2[["cpp"]], ll2[["reference"]], tolerance = 1e-8)
 })
 
-test_that("SSRDEX + muS(SSD): C++ == R (the trend transfers unchanged)", {
+test_that("SSRDEX + muS(SSD): response probabilities with a deadline", {
   des <- ss_design_tr(SSRDEX, formula = rdex_formula)
   p <- p_named(des, c(rdex_vals, tr_vals))
   set.seed(23)
   dat <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd), TC = list(UC = 0.9))
-  ll <- ss_ll_cr(dat, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
 })
 
 test_that("trended SSEXG: init, predict and stop-signal plots run", {

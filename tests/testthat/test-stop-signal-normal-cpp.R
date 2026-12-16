@@ -24,7 +24,7 @@ make_ssrdnorm_cpp_design <- function() {
 }
 
 
-test_that("SSNORM C++ likelihood matches R reference path", {
+test_that("SSNORM likelihood agrees with response probabilities", {
   design_ssn <- make_ssnorm_cpp_design()
   p_ssn <- make_stop_cpp_p(
     design_ssn,
@@ -41,10 +41,10 @@ test_that("SSNORM C++ likelihood matches R reference path", {
   )
 
   expect_identical(design_ssn$model()$c_name, "SSNORM")
-  expect_stop_cpp_equal_r(design_ssn, p_ssn)
+  expect_stop_probabilities(design_ssn, p_ssn)
 })
 
-test_that("SSRDNORM C++ likelihood matches R reference path", {
+test_that("SSRDNORM likelihood agrees with response probabilities", {
   design_ssrdn <- make_ssrdnorm_cpp_design()
   p_ssrdn <- make_stop_cpp_p(
     design_ssrdn,
@@ -63,5 +63,5 @@ test_that("SSRDNORM C++ likelihood matches R reference path", {
   )
 
   expect_identical(design_ssrdn$model()$c_name, "SSRDNORM")
-  expect_stop_cpp_equal_r(design_ssrdn, p_ssrdn)
+  expect_stop_probabilities(design_ssrdn, p_ssrdn)
 })

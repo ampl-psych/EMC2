@@ -16,7 +16,6 @@ design(
   covariates = NULL,
   functions = NULL,
   report_p_vector = TRUE,
-  custom_p_vector = NULL,
   trend = NULL,
   transform = NULL,
   bound = NULL,
@@ -69,9 +68,6 @@ the factors argument. These new factors can then be used in \code{formula}.}
 
 \item{report_p_vector}{Boolean. If TRUE (default), it returns the vector of
 parameters to be estimated.}
-
-\item{custom_p_vector}{A character vector. If specified, a custom likelihood
-function can be supplied.}
 
 \item{trend}{A trend list, as made by \code{\link{make_trend}}}
 

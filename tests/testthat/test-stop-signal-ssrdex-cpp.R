@@ -13,7 +13,7 @@ make_ssrdex_cpp_design <- function() {
 }
 
 
-test_that("SSRDEX C++ likelihood matches R reference path", {
+test_that("SSRDEX likelihood agrees with response probabilities", {
   design_ssrdex <- make_ssrdex_cpp_design()
   p_ssrdex <- make_stop_cpp_p(
     design_ssrdex,
@@ -33,5 +33,5 @@ test_that("SSRDEX C++ likelihood matches R reference path", {
   )
 
   expect_identical(design_ssrdex$model()$c_name, "SSRDEX")
-  expect_stop_cpp_equal_r(design_ssrdex, p_ssrdex)
+  expect_stop_probabilities(design_ssrdex, p_ssrdex)
 })

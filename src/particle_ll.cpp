@@ -25,10 +25,6 @@
 #include "CensorSpec.h"
 #include "TruncSpec.h"
 
-// Stop-signal models (after RaceSetup.h: they build on model_RDM.h and
-// model_exgaussian.h). Header-only; include from this translation unit only.
-#include "model_SS_EXG.h"
-#include "model_SS_RDEX.h"
 #include "ss_fast.h"         // stop-signal: data-only SSSpec + thread-safe per-particle likelihood
 using namespace Rcpp;
 

@@ -95,12 +95,9 @@ test_that("non-exGaussian stops retain both go approximation settings in fitting
       proposals <- matrix(p, nrow = 1, dimnames = list(NULL, names(p)))
       actual <- as.numeric(calc_ll_manager(proposals, emc[[1]]$data[[1]],
                                             emc[[1]]$model, return_trialwise = TRUE))
-      reference <- emc[[1]]$model()
-      reference$c_name <- NULL
-      expected <- as.numeric(calc_ll_manager(proposals, emc[[1]]$data[[1]],
-                                              function() reference))
+      expected <- ss_reference_log_probs(p, emc[[1]]$data[[1]], emc[[1]]$model())
       expect_true(all(is.finite(actual)))
-      expect_equal(sum(actual), expected, tolerance = 1e-7)
+      expect_equal(actual, expected, tolerance = 1e-7)
       if (setting == "default") baseline <- actual else {
         # Both observed responses and stop nonresponses must use the setting.
         expect_gt(abs(actual[1] - baseline[1]), 1e-4)

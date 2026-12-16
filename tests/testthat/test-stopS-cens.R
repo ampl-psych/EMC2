@@ -1,4 +1,4 @@
-## Stop-signal models on the censoring framework: C++ likelihood == R reference
+## Stop-signal models on the censoring framework: response probabilities
 ## for every missingness code, compression invariance, and simulation coding.
 RNGkind("L'Ecuyer-CMRG")
 set.seed(123)
@@ -19,18 +19,6 @@ p_vec <- function(des, values) {
   p <- sampled_pars(des, doMap = FALSE)
   p[] <- values
   p
-}
-
-# C++ (c_name) and R (c_name nulled) log-likelihoods of one p_vector on a dadm
-ss_ll_cr <- function(dat, des, p_vector, compress = FALSE) {
-  emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = compress, verbose = FALSE)
-  dadm <- emc[[1]]$data[[1]]
-  pm <- matrix(p_vector, nrow = 1, dimnames = list(NULL, names(p_vector)))
-  ll_c <- as.numeric(calc_ll_manager(pm, dadm, des$model))
-  model_r <- des$model()
-  model_r$c_name <- NULL
-  ll_r <- as.numeric(calc_ll_manager(pm, dadm, function() model_r))
-  c(cpp = ll_c, r = ll_r)
 }
 
 fixed_ssd <- make_ssd(staircase = FALSE, values = c(.2, .3, .4))
@@ -60,40 +48,40 @@ test_that("SSEXG: simulated missingness codes follow the deadline convention", {
   expect_true(all(datD$UC == 0.9))
 })
 
-test_that("SSEXG: C++ == R for uncensored, deadline (UC) and lower (LC) censoring", {
+test_that("SSEXG: response probabilities for uncensored, deadline (UC) and lower (LC) censoring", {
   des <- ss_design(SSEXG, formula = exg_formula)
   p <- p_vec(des, exg_p)
   set.seed(2)
   dat0 <- make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd))
-  ll <- ss_ll_cr(dat0, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat0, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   set.seed(2)
   datU <- make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd), TC = list(UC = 0.9))
-  ll <- ss_ll_cr(datU, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(datU, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   set.seed(2)
   datL <- make_data(p, des, n_trials = 60, functions = list(SSD = fixed_ssd), TC = list(LC = 0.45, UC = 0.9))
   expect_true(any(datL$missingness %in% 1L))
-  ll <- ss_ll_cr(datL, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-6)  # numerical integration
+  ll <- ss_likelihood(datL, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-6)  # numerical integration
 })
 
-test_that("SSRDEX: C++ == R for uncensored, deadline (UC) and lower (LC) censoring", {
+test_that("SSRDEX: response probabilities for uncensored, deadline (UC) and lower (LC) censoring", {
   des <- ss_design(SSRDEX, formula = rdex_formula)
   p <- p_vec(des, rdex_p)
   set.seed(3)
   dat0 <- make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd))
-  ll <- ss_ll_cr(dat0, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(dat0, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   set.seed(3)
   datU <- make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd), TC = list(UC = 0.9))
-  ll <- ss_ll_cr(datU, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-8)
+  ll <- ss_likelihood(datU, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-8)
   set.seed(3)
   datL <- make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd), TC = list(LC = 0.35, UC = 0.9))
   expect_true(any(datL$missingness %in% 1L))
-  ll <- ss_ll_cr(datL, des, p)
-  expect_equal(ll[["cpp"]], ll[["r"]], tolerance = 1e-6)
+  ll <- ss_likelihood(datL, des, p)
+  expect_equal(ll[["cpp"]], ll[["reference"]], tolerance = 1e-6)
 })
 
 test_that("SSEXG: staircase SSDs survive into the dadm and compression is invariant", {
@@ -107,10 +95,10 @@ test_that("SSEXG: staircase SSDs survive into the dadm and compression is invari
   emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
   dadm <- emc[[1]]$data[[1]]
   expect_equal(dadm$SSD[dadm$lR == levels(dadm$lR)[1]], dat$SSD)
-  llF <- ss_ll_cr(dat, des, p, compress = FALSE)
-  llT <- ss_ll_cr(dat, des, p, compress = TRUE)
+  llF <- ss_likelihood(dat, des, p, compress = FALSE)
+  llT <- ss_likelihood(dat, des, p, compress = TRUE)
   expect_equal(llF[["cpp"]], llT[["cpp"]], tolerance = 1e-10)
-  expect_equal(llF[["cpp"]], llF[["r"]], tolerance = 1e-8)
+  expect_equal(llF[["cpp"]], llF[["reference"]], tolerance = 1e-8)
 })
 
 test_that("censored RDM (non-SS) likelihood is compression invariant and matches R", {

@@ -87,15 +87,25 @@ make_stop_cpp_p <- function(design, values = c(
   p
 }
 
-expect_stop_cpp_equal_r <- function(design, p, tolerance = 1e-5) {
+ss_reference_log_probs <- function(p, dadm, model) {
+  pars <- get_pars_matrix_oo(p, dadm, model)
+  log(pmax(ss_response_probs(dadm, pars, model), 1e-10))
+}
+
+ss_likelihood <- function(dat, des, p, compress = FALSE) {
+  emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = compress, verbose = FALSE)
+  dadm <- emc[[1]]$data[[1]]
+  c(cpp = as.numeric(calc_ll_manager(rbind(p), dadm, des$model)),
+    reference = sum(ss_reference_log_probs(p, dadm, des$model())))
+}
+
+expect_stop_probabilities <- function(design, p, tolerance = 1e-5) {
   withr::local_options(emc.ll_backend = "multiprocess")
   dat <- ss_test_data()
   emc <- make_emc(dat, design, type = "single", n_chains = 1,
                   compress = FALSE, verbose = FALSE)
   model_c <- emc[[1]]$model
-  model_r_list <- model_c()
-  model_r_list$c_name <- NULL
-  model_r <- function() model_r_list
+  dadm <- emc[[1]]$data[[1]]
 
   proposals <- rbind(baseline = p, go_changed = p, stop_changed = p)
   go_parameter <- if ("mu" %in% names(p)) "mu" else "v"
@@ -103,20 +113,14 @@ expect_stop_cpp_equal_r <- function(design, p, tolerance = 1e-5) {
   proposals[2, go_parameter] <- p[go_parameter] + .1
   proposals[3, stop_parameter] <- p[stop_parameter] + .1
 
-  ll_c <- calc_ll_manager(proposals, emc[[1]]$data[[1]], model_c,
-                          return_trialwise = TRUE)
-  # The R route returns totals, so evaluate each fixed trial separately.
-  ll_r <- t(vapply(seq_len(nrow(dat)), function(i) {
-    one <- make_emc(dat[i, , drop = FALSE], design, type = "single",
-                    n_chains = 1, compress = FALSE, verbose = FALSE)
-    as.numeric(calc_ll_manager(proposals, one[[1]]$data[[1]], model_r))
-  }, numeric(nrow(proposals))))
+  ll_c <- calc_ll_manager(proposals, dadm, model_c, return_trialwise = TRUE)
+  expected <- apply(proposals, 1, ss_reference_log_probs, dadm = dadm, model = model_c())
 
   expect_equal(dim(ll_c), c(nrow(dat), nrow(proposals)))
-  expect_true(all(is.finite(ll_c)) && all(is.finite(ll_r)))
+  expect_true(all(is.finite(ll_c)) && all(is.finite(expected)))
   expect_gt(min(ll_c), log(1e-10))
-  expect_lt(max(abs(ll_c - ll_r)), tolerance)
-  total <- as.numeric(calc_ll_manager(proposals, emc[[1]]$data[[1]], model_c))
+  expect_lt(max(abs(ll_c - expected)), tolerance)
+  total <- as.numeric(calc_ll_manager(proposals, dadm, model_c))
   expect_equal(unname(colSums(ll_c)), total, tolerance = 1e-10)
 
   go <- is.infinite(dat$SSD)

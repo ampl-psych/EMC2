@@ -1,6 +1,6 @@
-test_that("SSEXG C++ likelihood matches R and responds to go and stop parameters", {
+test_that("SSEXG response probabilities depend on the go and stop parameters", {
   des <- ss_test_design("exgaussian")
-  expect_stop_cpp_equal_r(des, make_stop_cpp_p(des))
+  expect_stop_probabilities(des, make_stop_cpp_p(des))
 })
 
 test_that("SSEXG and SSRDEX serial and two-thread likelihoods agree", {

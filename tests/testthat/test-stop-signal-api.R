@@ -11,7 +11,7 @@ test_that("stop_signal accepts the supported model combinations", {
       expect_identical(model$ss_info$stop_family, stop)
       expect_true(all(c("tf", "gf") %in% names(model$p_types)))
       expect_true(all(c("tf", "gf") %in% names(model$transform$func)))
-      expect_true(all(c("dfunG", "pfunG", "dfunS", "pfunS", "sfun", "rfun") %in% names(model)))
+      expect_true(all(c("dfunG", "pfunG", "dfunS", "pfunS", "rfun") %in% names(model)))
     }
   }
 })

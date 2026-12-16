@@ -24,7 +24,7 @@ make_ssrdweibull_cpp_design <- function() {
 }
 
 
-test_that("SSWEIBULL C++ likelihood matches R reference path", {
+test_that("SSWEIBULL likelihood agrees with response probabilities", {
   design_ssw <- make_ssweibull_cpp_design()
   p_ssw <- make_stop_cpp_p(
     design_ssw,
@@ -41,10 +41,10 @@ test_that("SSWEIBULL C++ likelihood matches R reference path", {
   )
 
   expect_identical(design_ssw$model()$c_name, "SSWEIBULL")
-  expect_stop_cpp_equal_r(design_ssw, p_ssw)
+  expect_stop_probabilities(design_ssw, p_ssw)
 })
 
-test_that("SSRDWEIBULL C++ likelihood matches R reference path", {
+test_that("SSRDWEIBULL likelihood agrees with response probabilities", {
   design_ssrdw <- make_ssrdweibull_cpp_design()
   p_ssrdw <- make_stop_cpp_p(
     design_ssrdw,
@@ -63,5 +63,5 @@ test_that("SSRDWEIBULL C++ likelihood matches R reference path", {
   )
 
   expect_identical(design_ssrdw$model()$c_name, "SSRDWEIBULL")
-  expect_stop_cpp_equal_r(design_ssrdw, p_ssrdw)
+  expect_stop_probabilities(design_ssrdw, p_ssrdw)
 })

@@ -54,11 +54,7 @@ approx_ss_ll <- function(dat, des, p, reference = FALSE, trialwise = FALSE) {
   emc <- suppressMessages(make_emc(dat, des, type = "single", n_chains = 1,
                                   compress = FALSE, verbose = FALSE))
   m <- emc[[1]]$model
-  if (reference) {
-    info <- m()
-    info$c_name <- NULL
-    m <- function() info
-  }
+  if (reference) return(sum(ss_reference_log_probs(p, emc[[1]]$data[[1]], m())))
   as.numeric(calc_ll_manager(matrix(p, nrow = 1, dimnames = list(NULL, names(p))),
                              emc[[1]]$data[[1]], m, return_trialwise = trialwise))
 }

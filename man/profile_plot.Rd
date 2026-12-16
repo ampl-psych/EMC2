@@ -15,7 +15,6 @@ profile_plot(
   use_par = NULL,
   n_point = 100,
   n_cores = 1,
-  use_c = FALSE,
   round = 3,
   true_args = list(),
   ...
@@ -40,9 +39,7 @@ profile_plot(
 
 \item{n_point}{Integer. Number of evenly spaced points at which to calculate likelihood}
 
-\item{n_cores}{Number of likelihood points evenly spaced between the minimum and maximum likelihood range.}
-
-\item{use_c}{Logical, use C++ version of likelihood if available, default FALSE,}
+\item{n_cores}{Number of cores used to evaluate the likelihood profile.}
 
 \item{round}{Integer. To how many digits will the output be rounded.}
 
@@ -55,7 +52,8 @@ Vector with highest likelihood point, input and mismatch between true and highes
 }
 \description{
 Creates likelihood profile plots from a design and the experimental data by
-varying one model parameter while holding all others constant.
+varying one model parameter while holding all others constant. Profiles use
+the same compiled likelihood as model fitting.
 }
 \examples{
 \donttest{
