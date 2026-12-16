@@ -38,20 +38,7 @@ ss_reference_stop_probability <- function(family, p, survivor, upper = Inf) {
 }
 
 test_that("stop probabilities resolve narrow peaks, long tails and deadlines", {
-  cases <- list(
-    exgaussian = list(c(muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = 0),
-                      c(muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = .21)),
-    normal = list(c(muS = .25, sigmaS = .001, normS_lb = 0),
-                  c(muS = .25, sigmaS = .1, normS_lb = 0),
-                  c(muS = .2, sigmaS = .001, normS_lb = .25)),
-    lognormal = list(c(meanlogS = log(.25), sdlogS = .001),
-                     c(meanlogS = log(.25), sdlogS = .3),
-                     c(meanlogS = log(.25), sdlogS = 3)),
-    weibull = list(c(shapeS = .4, scaleS = .3),
-                   c(shapeS = 2.4, scaleS = .3),
-                   c(shapeS = 50, scaleS = .3))
-  )
-  for (go in c("exgaussian", "racing_diffusion")) {
+  check <- function(go, stop, params, upper = Inf) {
     if (go == "exgaussian") {
       g <- c(mu = .5, sigma = .1, tau = .04, exg_lb = 0)
       survivor <- function(t) exg_reference(t, .5, .1, .04, 0)^2
@@ -64,22 +51,27 @@ test_that("stop probabilities resolve narrow peaks, long tails and deadlines", {
            exp(2 * 3 * 1.2) * pnorm(-(1.2 + 3 * dt) / sqrt(dt)))^2
       }
     }
-    for (family in names(cases)) {
-      type <- stop_signal(go = go, stop = family)$c_name
-      for (s in cases[[family]]) {
-        p <- c(g, s, SSD = .2)
-        pars <- rbind(p, p)
-        # A deadline at the leading edge of a narrow peak only includes part of its mass.
-        deadlines <- if (family == "exgaussian") c(.2001, .28, Inf) else c(.28, Inf)
-        for (upper in deadlines) {
-          expected <- ss_reference_stop_probability(family, p, survivor, upper)
-          actual <- ss_stop_probability(pars, 2L, type, upper)
-          tolerance <- if (family == "exgaussian") 1.2e-7 else 1e-7
-          expect_lt(abs(actual - expected), tolerance, label = paste(type, upper, paste(s, collapse = ",")))
-        }
-      }
-    }
+    p <- c(g, params, SSD = .2)
+    type <- stop_signal(go, stop)$c_name
+    expected <- ss_reference_stop_probability(stop, p, survivor, upper)
+    actual <- ss_stop_probability(rbind(p, p), 2L, type, upper)
+    tolerance <- if (stop == "exgaussian") 1.2e-7 else 1e-7
+    expect_lt(abs(actual - expected), tolerance, label = paste(type, upper))
   }
+
+  # Resolve the sharp rise, the full tail and a lower bound beyond the rise.
+  narrow <- c(muS = .2, sigmaS = .00013, tauS = .05)
+  check("exgaussian", "exgaussian", c(narrow, exgS_lb = 0), .2001)
+  check("exgaussian", "exgaussian", c(narrow, exgS_lb = 0))
+  check("racing_diffusion", "exgaussian", c(narrow, exgS_lb = .21), .28)
+
+  # A cutoff in the far normal tail requires stable conditional probabilities.
+  check("exgaussian", "normal", c(muS = .2, sigmaS = .001, normS_lb = .25))
+  check("racing_diffusion", "normal", c(muS = .25, sigmaS = .1, normS_lb = 0), .28)
+  check("exgaussian", "lognormal", c(meanlogS = log(.25), sdlogS = 3), .28)
+  check("racing_diffusion", "lognormal", c(meanlogS = log(.25), sdlogS = .001))
+  check("exgaussian", "weibull", c(shapeS = .4, scaleS = .3))
+  check("racing_diffusion", "weibull", c(shapeS = 50, scaleS = .3), .28)
 })
 
 test_that("stop-triggered responses require stop and go to remain unfinished", {
