@@ -1,6 +1,22 @@
+# Separate intervals resolve the Gaussian rise and exponential tail.
+exg_integral_reference <- function(p, survivor, upper = Inf) {
+  mu <- p["muS"]; sigma <- p["sigmaS"]; tau <- p["tauS"]
+  lower <- p["exgS_lb"]
+  if (upper <= lower) return(0)
+  integrand <- function(t) {
+    exg_reference(t, mu, sigma, tau, lower, density = TRUE) * survivor(t + p["SSD"])
+  }
+  cuts <- c(mu + sigma * c(-12, -4, 0, 4, 12), mu + tau * c(1, 5, 20))
+  cuts <- sort(unique(c(lower, cuts[cuts > lower & cuts < upper], upper)))
+  sum(vapply(seq_len(length(cuts) - 1L), function(i)
+    integrate(integrand, cuts[i], cuts[i + 1L], abs.tol = 1e-12,
+              rel.tol = 1e-10, subdivisions = 500L)$value, 0.0))
+}
+
 # Integrate over stop probability, not the coordinates used by the C++ kernel.
 # R's quantiles also resolve very narrow stops without sharing the C++ integral.
 ss_reference_stop_probability <- function(family, p, survivor, upper = Inf) {
+  if (family == "exgaussian") return(exg_integral_reference(p, survivor, upper))
   if (family == "normal") {
     log_tail <- pnorm(p["normS_lb"], p["muS"], p["sigmaS"],
                       lower.tail = FALSE, log.p = TRUE)
@@ -21,8 +37,10 @@ ss_reference_stop_probability <- function(family, p, survivor, upper = Inf) {
             abs.tol = 1e-10, rel.tol = 1e-9, subdivisions = 500L)$value
 }
 
-test_that("shared stop integrals agree with independent R quadrature", {
+test_that("stop probabilities resolve narrow peaks, long tails and deadlines", {
   cases <- list(
+    exgaussian = list(c(muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = 0),
+                      c(muS = .2, sigmaS = .00013, tauS = .05, exgS_lb = .21)),
     normal = list(c(muS = .25, sigmaS = .001, normS_lb = 0),
                   c(muS = .25, sigmaS = .1, normS_lb = 0),
                   c(muS = .2, sigmaS = .001, normS_lb = .25)),
@@ -51,12 +69,13 @@ test_that("shared stop integrals agree with independent R quadrature", {
       for (s in cases[[family]]) {
         p <- c(g, s, SSD = .2)
         pars <- rbind(p, p)
-        for (upper in c(.28, Inf)) {
+        # A deadline at the leading edge of a narrow peak only includes part of its mass.
+        deadlines <- if (family == "exgaussian") c(.2001, .28, Inf) else c(.28, Inf)
+        for (upper in deadlines) {
           expected <- ss_reference_stop_probability(family, p, survivor, upper)
           actual <- ss_stop_probability(pars, 2L, type, upper)
-          expect_true(is.finite(actual))
-          expect_true(abs(actual - expected) < 1e-7,
-                      info = paste(go, family, paste(s, collapse = ","), upper))
+          tolerance <- if (family == "exgaussian") 1.2e-7 else 1e-7
+          expect_lt(abs(actual - expected), tolerance, label = paste(type, upper, paste(s, collapse = ",")))
         }
       }
     }
@@ -73,14 +92,12 @@ test_that("stop-triggered responses require stop and go to remain unfinished", {
                 formula = list(mu ~ 1, sigma ~ 1, tau ~ 1, muS ~ 1, sigmaS ~ 1,
                                gf ~ 1, tf ~ 1), constants = c(exg_lb = 0),
                 report_p_vector = FALSE)
-  p <- make_stop_cpp_p(des, c(mu = log(.5), sigma = log(.1), tau = log(.04),
-                             muS = log(.24), sigmaS = log(.06),
-                             gf = qnorm(.05), tf = qnorm(.1)))
+  p <- ss_test_pars(des, sigma = log(.1), tau = log(.04), muS = log(.24), sigmaS = log(.06))
   dat <- data.frame(subjects = factor(1), S = factor("stimulus"), trials = 1:3,
                     R = factor("change", levels = c("go", "change")),
                     rt = c(.35, .55, .8), SSD = .2)
   emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE, verbose = FALSE)
-  actual <- as.numeric(calc_ll_manager(matrix(p, nrow = 1, dimnames = list(NULL, names(p))),
+  actual <- as.numeric(calc_ll_manager(rbind(p),
                                         emc[[1]]$data[[1]], emc[[1]]$model,
                                         return_trialwise = TRUE))
   survivor <- function(t) exg_reference(t, .5, .1, .04, 0)

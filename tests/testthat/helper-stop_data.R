@@ -61,75 +61,31 @@ ss_test_data <- function() {
   )
 }
 
-ss_test_design <- function(go, model = stop_signal(go = go)) {
-  go_formula <- if (go == "exgaussian") {
-    list(mu ~ lM, sigma ~ 1, tau ~ 1)
-  } else {
-    list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1, s ~ 1)
-  }
-  design(model = model,
-         factors = list(subjects = 1, S = c("left", "right")),
+ss_test_design <- function(go = "exgaussian", stop = "exgaussian",
+                           model = stop_signal(go, stop), subjects = 1, ...) {
+  go_formula <- switch(go,
+    exgaussian = list(mu ~ lM, sigma ~ 1, tau ~ 1),
+    racing_diffusion = list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1, s ~ 1))
+  stop_formula <- switch(stop,
+    exgaussian = list(muS ~ 1, sigmaS ~ 1, tauS ~ 1),
+    lognormal = list(meanlogS ~ 1, sdlogS ~ 1),
+    weibull = list(shapeS ~ 1, scaleS ~ 1),
+    normal = list(muS ~ 1, sigmaS ~ 1))
+  design(model = model, factors = list(subjects = subjects, S = c("left", "right")),
          Rlevels = c("left", "right"), matchfun = function(d) d$S == d$lR,
-         formula = c(go_formula, list(muS ~ 1, sigmaS ~ 1, tauS ~ 1, gf ~ 1, tf ~ 1)),
-         report_p_vector = FALSE)
+         formula = c(go_formula, stop_formula, list(gf ~ 1, tf ~ 1)),
+         report_p_vector = FALSE, ...)
 }
 
-make_stop_cpp_p <- function(design, values = c(
-  mu = log(.55), mu_lMTRUE = log(.85), sigma = log(.07), tau = log(.15),
-  v = log(1.8), v_lMTRUE = log(.35), B = log(.8), A = log(.1), t0 = log(.2), s = 0,
-  muS = log(.24), sigmaS = log(.06), tauS = log(.06),
-  gf = qnorm(.05), tf = qnorm(.05)
-)) {
-  p <- sampled_pars(design, doMap = FALSE)
-  missing <- setdiff(names(p), names(values))
-  if (length(missing)) stop("Missing values for: ", paste(missing, collapse = ", "))
+ss_test_pars <- function(des, ...) {
+  values <- c(mu = log(.5), mu_lMTRUE = .2, sigma = log(.05), tau = log(.1),
+              v = log(2), v_lMTRUE = .5, B = 0, A = log(.3), t0 = log(.15), s = 0,
+              muS = log(.2), sigmaS = log(.03), tauS = log(.05),
+              meanlogS = log(.22), sdlogS = log(.25), shapeS = log(2.5), scaleS = log(.22),
+              gf = qnorm(.05), tf = qnorm(.1))
+  overrides <- c(...)
+  values[names(overrides)] <- overrides
+  p <- sampled_pars(des, doMap = FALSE)
   p[] <- values[names(p)]
   p
-}
-
-ss_reference_log_probs <- function(p, dadm, model) {
-  pars <- get_pars_matrix_oo(p, dadm, model)
-  log(pmax(ss_response_probs(dadm, pars, model), 1e-10))
-}
-
-ss_likelihood <- function(dat, des, p, compress = FALSE) {
-  emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = compress, verbose = FALSE)
-  dadm <- emc[[1]]$data[[1]]
-  c(cpp = as.numeric(calc_ll_manager(rbind(p), dadm, des$model)),
-    reference = sum(ss_reference_log_probs(p, dadm, des$model())))
-}
-
-expect_stop_probabilities <- function(design, p, tolerance = 1e-5) {
-  withr::local_options(emc.ll_backend = "multiprocess")
-  dat <- ss_test_data()
-  emc <- make_emc(dat, design, type = "single", n_chains = 1,
-                  compress = FALSE, verbose = FALSE)
-  model_c <- emc[[1]]$model
-  dadm <- emc[[1]]$data[[1]]
-
-  proposals <- rbind(baseline = p, go_changed = p, stop_changed = p)
-  go_parameter <- if ("mu" %in% names(p)) "mu" else "v"
-  stop_parameter <- intersect(c("muS", "meanlogS", "shapeS"), names(p))
-  proposals[2, go_parameter] <- p[go_parameter] + .1
-  proposals[3, stop_parameter] <- p[stop_parameter] + .1
-
-  ll_c <- calc_ll_manager(proposals, dadm, model_c, return_trialwise = TRUE)
-  expected <- apply(proposals, 1, ss_reference_log_probs, dadm = dadm, model = model_c())
-
-  expect_equal(dim(ll_c), c(nrow(dat), nrow(proposals)))
-  expect_true(all(is.finite(ll_c)) && all(is.finite(expected)))
-  expect_gt(min(ll_c), log(1e-10))
-  expect_lt(max(abs(ll_c - expected)), tolerance)
-  total <- as.numeric(calc_ll_manager(proposals, dadm, model_c))
-  expect_equal(unname(colSums(ll_c)), total, tolerance = 1e-10)
-
-  go <- is.infinite(dat$SSD)
-  stop <- !go
-  expect_gt(max(abs(ll_c[go, 2] - ll_c[go, 1])), 1e-8)
-  expect_gt(max(abs(ll_c[stop, 3] - ll_c[stop, 1])), 1e-8)
-  expect_equal(ll_c[go, 3], ll_c[go, 1], tolerance = 1e-12)
-  # Go-trial nonresponse is gf; stop-trial nonresponse also includes inhibition.
-  expect_equal(as.numeric(ll_c[7, ]), rep(pnorm(p[["gf"]], log.p = TRUE), 3),
-               tolerance = 1e-10)
-  expect_true(all(ll_c[c(5, 6), 1] > ll_c[7, 1]))
 }
