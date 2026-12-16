@@ -229,7 +229,7 @@ dexGaussian <- function(rt,pars)
     s2 <- pars[isexg,"sigma"]^2
     z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
     rt[isexg] <- exp(
-      log(pnorm(z/pars[isexg,"sigma"])) -
+      pnorm(z/pars[isexg,"sigma"], log.p = TRUE) -
         log(pars[isexg,"tau"]) -
         (z + (s2/(2 *  pars[isexg,"tau"])))/pars[isexg,"tau"]
     )
@@ -251,7 +251,7 @@ pexGaussian <- function(rt,pars)
     z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
     rt[isexg] <-
       pnorm((rt[isexg] - pars[isexg,"mu"])/pars[isexg,"sigma"]) -
-      exp(log(pnorm(z/pars[isexg,"sigma"])) +
+      exp(pnorm(z/pars[isexg,"sigma"], log.p = TRUE) +
             ((pars[isexg,"mu"] + (s2/pars[isexg,"tau"]))^2 - (pars[isexg,"mu"]^2) -
                2 * rt[isexg] * (s2/pars[isexg,"tau"]))/(2 * s2))
   }
@@ -332,32 +332,6 @@ ptexGaussianS <- function(rt,pars)
   ptexGaussian(rt,pars)
 }
 
-
-#### ExG Race function ----
-
-# Following functions moved to C++ model_SS_EXG.cpp
-
-# dEXGrace <- function(dt,mu,sigma,tau)
-#   # Generates defective PDF for win by first runner, dt (decison time) is
-#   # a matrix with length(mu) rows, one row for each runner, and one column
-#   # for each decision time for which a defective density value will be
-#   # returned.
-# {
-#   dt[1,] <- dEXG(dt[1,],mu[1],sigma[1],tau[1])
-#   if (length(mu)>1) for (i in 2:length(mu))
-#     dt[1,] <- dt[1,]*pEXG(dt[i,],mu[i],sigma[i],tau[i],lower_tail=FALSE)
-#   dt[1,]
-# }
-
-#
-#
-# stopfn_exg <- function(t,mu,sigma,tau,SSD)
-#   # Used by my.integrate, t = vector of times, SSD is a scalar stop-signal delay.
-# {
-#   dt <- matrix(rep(t+SSD,each=length(mu)),nrow=length(mu))
-#   dt[1,] <- dt[1,]-SSD
-#   dEXGrace(dt,mu,sigma,tau)
-# }
 
 #### ExGaussian random ----
 
@@ -587,57 +561,6 @@ rSSexGaussian <- function(data,pars,ok=rep(TRUE,dim(pars)[1]))
 }
 
 
-#### ExG stop probability (no stop triggered) ----
-
-my.integrate <- function(..., upper = Inf, big = 10) {
-  out <- try(
-    integrate(..., upper = upper, rel.tol = 1e-6, abs.tol = 1e-8),
-    silent = TRUE
-  )
-  if (inherits(out, "try-error")) {
-    return(0)
-  }
-  if (upper == Inf && out$subdivisions == 1) {
-    out <- try(
-      integrate(..., upper = big, rel.tol = 1e-6, abs.tol = 1e-8),
-      silent = TRUE
-    )
-    if (inherits(out, "try-error") || out$subdivisions == 1) {
-      return(0)
-    }
-  }
-  return(out$value)
-}
-
-pstopTEXG <- function(
-    parstop, n_acc, upper=Inf,
-    gpars=c("mu","sigma","tau","exg_lb"), spars=c("muS","sigmaS","tauS","exgS_lb")
-) {
-  sindex <- seq(1,nrow(parstop),by=n_acc)  # Stop accumulator index
-  ps <- parstop[sindex,spars,drop=FALSE]   # Stop accumulator parameters
-  SSDs <- parstop[sindex,"SSD",drop=FALSE] # SSDs
-  ntrials <- length(SSDs)
-  if (length(upper)==1) upper <- rep(upper,length.out=ntrials)
-  pgo <- array(parstop[,gpars],dim=c(n_acc,ntrials,length(gpars)),
-               dimnames=list(NULL,NULL,gpars))
-  cells <- apply(
-    cbind(SSDs,ps,upper,matrix(as.vector(aperm(pgo,c(2,1,3))),nrow=ntrials))
-    ,1,paste,collapse="")
-  # cells <- character(ntrials)
-  # for (i in 1:ntrials)
-  #   cells[i] <- paste(SSDs[i],ps[i,],pgo[,i,],upper[i],collapse="")
-  uniq <- !duplicated(cells)
-  ups <- sapply(which(uniq),function(i){
-    my.integrate(f=stopfn_texg,lower=ps[i,"exgS_lb"],SSD=SSDs[i],upper=upper[i],
-                 mu=c(ps[i,"muS"],pgo[,i,"mu"]),
-                 sigma=c(ps[i,"sigmaS"],pgo[,i,"sigma"]),
-                 tau=c(ps[i,"tauS"],pgo[,i,"tau"]),
-                 lb=c(ps[i,"exgS_lb"],pgo[,i,"exg_lb"]))
-  })
-  ups[as.numeric(factor(cells,levels=cells[uniq]))]
-}
-
-
 #' The ex-Gaussian race model of the stop signal task
 #'
 #' Model file to estimate the ex-Gaussian race model of stop signal task data in EMC2.
@@ -778,18 +701,9 @@ SSEXG <- function() {
       parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
       return(ptexGaussianS(rt, parsS))
     },
-    # Stop probability integral
-    sfun = function(pars, n_acc, upper = Inf) {
-      return(pstopTEXG(pars, n_acc, upper = upper))
-    },
     # Random function for SS race
-    # TODO
     rfun = function(data = NULL, pars) {
       return(rSSexGaussian(data, pars, ok = attr(pars, "ok")))
-    },
-    # Race likelihood combining pfun and dfun
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      return(log_likelihood_race_ss(pars, dadm, model, min_ll = min_ll))
     }
   )
 }
@@ -963,44 +877,6 @@ rSShybrid <- function(data,pars,ok=rep(TRUE,dim(pars)[1]))
   cbind.data.frame(R=factor(R,levels=1:nacc,labels=levels(lR)),rt=rt)
 }
 
-#### RDEX stop probability ----
-
-# # NB: these functions are in Rcpp
-# dWald_RDEX
-# pWald_RDEX
-# stopfn_rdex
-
-
-pstopHybrid <- function(
-    parstop, n_acc, upper = Inf,
-    gpars = c("v", "B", "A", "t0", "s"), spars = c("muS", "sigmaS", "tauS", "exgS_lb")
-) {
-  sindex <- seq(1,nrow(parstop),by=n_acc)  # Stop accumulator index
-  ps <- parstop[sindex,spars,drop=FALSE]   # Stop accumulator parameters
-  SSDs <- parstop[sindex,"SSD",drop=FALSE] # SSDs
-  ntrials <- length(SSDs)
-  if (length(upper)==1) upper <- rep(upper,length.out=ntrials)
-  pgo <- array(parstop[,gpars],dim=c(n_acc,ntrials,length(gpars)),
-               dimnames=list(NULL,NULL,gpars))
-  cells <- apply(
-    cbind(SSDs,ps,upper,matrix(as.vector(aperm(pgo,c(2,1,3))),nrow=ntrials))
-    ,1,paste,collapse="")
-  uniq <- !duplicated(cells)
-  ups <- sapply(which(uniq),function(i){
-    my.integrate(
-      # args passed to `my.integrate`
-      f = stopfn_rdex, lower = ps[i, "exgS_lb"], upper = upper[i],
-      # args passed to `stopfn_rdex`
-      n_acc = n_acc,
-      mu = ps[i, "muS"], sigma = ps[i, "sigmaS"], tau = ps[i, "tauS"], lb = ps[i, "exgS_lb"],
-      v = pgo[ , i, "v"], B = pgo[ , i, "B"], A = pgo[ , i, "A"], t0 = pgo[ , i, "t0"], s = pgo[ , i, "s"],
-      SSD = SSDs[i]
-    )
-  })
-  ups[as.numeric(factor(cells,levels=cells[uniq]))]
-}
-
-
 #### RDEX model list ----
 
 #' The hybrid Wald / ex-Gaussian race model of the stop signal task
@@ -1133,337 +1009,9 @@ SSRDEX <- function() {
       parsS <- pars[ , c("muS", "sigmaS", "tauS", "SSD", "exgS_lb"), drop=FALSE]
       return(ptexGaussianS(rt, parsS))
     },
-    # Stop probability integral
-    sfun = function(pars, n_acc, upper = Inf) {
-      return(pstopHybrid(pars, n_acc, upper = upper))
-    },
     # Random function for SS race
     rfun = function(data = NULL, pars) {
       return(rSShybrid(data, pars, ok = attr(pars, "ok")))
-    },
-    # Race likelihood combining pfun and dfun
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      return(log_likelihood_race_ss(pars, dadm, model, min_ll = min_ll))
     }
   )
-}
-
-
-# --- Lower-censored response mass (missingness code 1) -------------------------
-# Integral over [LT, LC] of the trial *response* density, mirroring the C++
-# ss_integrate_lc_response_mass (src/ss_likelihood.h). Go-path only (ST out of
-# scope for this port). If `resp` is a known go-response label the integral uses
-# only that winning accumulator's defective density; otherwise it sums over the
-# go winners.
-#   f(t) = (1-gf) * go_race_density(t)  * [ tf + (1-tf)*S_stop(t-SSD) ] (stop trials)
-# go_pars: the go accumulators' parameter rows for a single trial (n_accG rows).
-ss_lc_response_mass <- function(go_pars, is_stop, gf, tf, resp, LT, LC, model, GoR) {
-  n_accG <- nrow(go_pars)
-  if (!(LC > LT)) return(0)
-  winners <- if (!is.na(resp)) which(GoR == resp) else seq_len(n_accG)
-  if (length(winners) == 0L) winners <- seq_len(n_accG)
-  f_resp <- function(t) {
-    gd <- numeric(length(t))
-    for (w in winners) {
-      dens_w <- model$dfunG(t, go_pars[rep(w, length(t)), , drop = FALSE])
-      for (o in setdiff(seq_len(n_accG), w))
-        dens_w <- dens_w * (1 - model$pfunG(t, go_pars[rep(o, length(t)), , drop = FALSE]))
-      gd <- gd + dens_w
-    }
-    out <- (1 - gf) * gd
-    if (is_stop) {
-      S_stop <- 1 - model$pfunS(t, go_pars[rep(1, length(t)), , drop = FALSE])
-      out <- out * (tf + (1 - tf) * S_stop)
-    }
-    out[!is.finite(out) | out < 0] <- 0
-    out
-  }
-  my.integrate(f_resp, lower = LT, upper = LC)
-}
-
-
-log_likelihood_race_ss <- function(pars,dadm,model,min_ll=log(1e-10))
-{
-  # All bad?
-  if (is.null(attr(pars,"ok")))
-    ok <- !logical(dim(pars)[1]) else ok <- attr(pars,"ok")
-    if (!any(ok)) return(min_ll*length(attr(dadm, "expand")))
-
-    # Nomenclature for indices:
-    # "is" = logical, "isp" pars/dadm index,
-    # "t" trials index, "ist" logical on trial index
-    # "n_" number of integer
-
-    # Default for lI is simple stop signal paradigm
-    if(is.null(dadm$lI)){
-      dadm$lI <- factor(rep(2,nrow(dadm)),levels=1:2)
-    }
-
-    # Counts
-    n_acc <- length(levels(dadm$lR))                   # total number of accumulators
-    n_trials <- nrow(dadm)/n_acc                       # number of trials
-    n_accG <- sum(as.numeric(dadm[1:n_acc,"lI"])==2)   # go accumulators
-    n_accST <- sum(as.numeric(dadm[1:n_acc,"lI"])==1)
-
-    # Likelihood for all trials and for ok trials
-    allLL <- rep(min_ll,n_trials)
-    # used to put results into allLL[allok]
-    allok <- ok[dadm$lR==levels(dadm$lR)[1]]
-
-    # Remove trials not ok
-    pars <- pars[ok,,drop=FALSE]
-    dadm <- dadm[ok,,drop=FALSE]
-
-    # Only keep OK trials for stop trial computations
-    n_trials <- nrow(dadm)/n_acc # number of trials
-    trials <- 1:n_trials         # trial number
-
-    # Booleans for ok pars/dadm
-    isp1 <- dadm$lR==levels(dadm$lR)[1]      # 1st accumulator rows
-    ispGOacc <- dadm$lI==levels(dadm$lI)[2]  # Go accumulator rows
-    ispStop <- is.finite(dadm$SSD)           # Stop-trial rows
-
-    # Failure parameters for each trial
-    gf <- pars[isp1,"gf"]
-    tf <- pars[isp1,"tf"]
-
-    # Go response names
-    GoR <- as.character(dadm[1:n_acc,"lR"][dadm[1:n_acc,"lI"]==2])
-
-    # UC column: Inf means no deadline (default if column absent). An intrinsic
-    # no-response (code 2 with UC = Inf, or NA rt without a code) then reduces
-    # the deadline formula below to log(gf) for go trials and to the full pStop
-    # mixture for stop trials.
-    UC_ss <- if (!is.null(dadm$UC)) dadm$UC else rep(Inf, nrow(dadm))
-
-    # Lower / both-censored trials (missingness 1 / 3): a response occurred but rt
-    # fell below LC (too fast). Handled by the dedicated response-mass block below
-    # and excluded from the NR and observed branches (their R may be kept when
-    # LCresponse=TRUE, so exclude by missingness, not by is.na(R)).
-    is_lc_row <- if (!is.null(dadm$missingness))
-      (!is.na(dadm$missingness) & dadm$missingness %in% c(1L, 3L)) else rep(FALSE, nrow(dadm))
-    is_lc_trial <- is_lc_row[isp1]
-
-    # No response (excluding lower/both-censored)
-    ispNR <- is.na(dadm$R) & !is_lc_row
-    if ( any(ispNR) ) {
-
-      # ── NR go trials (no stop signal) ──────────────────────────────────────
-      # No deadline:   log(gf)
-      # With deadline: log(gf + (1-gf)*S_go(UC))
-      # Unified: S_go(Inf)=0 so the deadline formula reduces to log(gf) ✓
-      ispgoNR <- ispNR & !ispStop
-      if (any(ispgoNR)) {
-        tgoNR <- trials[ispgoNR[isp1]]
-        uc_go <- UC_ss[ispgoNR & ispGOacc]   # n_accG values per trial (same UC each)
-        log_S_go_UC <- colSums(matrix(
-          log(1 - model$pfunG(rt=uc_go, pars=pars[ispgoNR & ispGOacc,,drop=FALSE])),
-          nrow=n_accG))
-        allLL[allok][tgoNR] <- log(gf[tgoNR] + (1-gf[tgoNR]) * exp(log_S_go_UC))
-      }
-
-      # ── NR stop trials ─────────────────────────────────────────────────────
-      ispstopNR_all <- ispNR & ispStop
-      if (any(ispstopNR_all)) {
-        tstopNR <- trials[ispstopNR_all[isp1]]
-
-        # Per-trial UC and upper integration bound for pStop integral
-        uc_stop <- UC_ss[ispstopNR_all & isp1]
-        ssd_stop <- pars[ispstopNR_all & isp1, "SSD"]
-        upper_sfun <- pmax(0, uc_stop - ssd_stop)  # Inf when no deadline
-
-        # S_go(UC): product of go acc survivors at UC  [0 when UC=Inf] ✓
-        uc_go_stop <- UC_ss[ispstopNR_all & ispGOacc]
-        log_S_go_UC <- colSums(matrix(
-          log(1 - model$pfunG(rt=uc_go_stop, pars=pars[ispstopNR_all & ispGOacc,,drop=FALSE])),
-          nrow=n_accG))
-        S_go_UC <- exp(log_S_go_UC)
-
-        # S_stop(UC-SSD): pfunS subtracts SSD internally  [0 when UC=Inf] ✓
-        S_stop_UC <- 1 - model$pfunS(
-          rt=uc_stop, pars=pars[ispstopNR_all & isp1,,drop=FALSE])
-
-        # pStop(UC): stop-success integral up to UC-SSD  [full integral when UC=Inf] ✓
-        pStop <- pmin(1, pmax(0,
-          model$sfun(pars[ispstopNR_all & ispGOacc,,drop=FALSE], n_accG, upper=upper_sfun)
-        ))
-
-        if (n_accST == 0) {
-          # No ST accumulators:
-          #   gf + (1-gf)*(tf*S_go(UC) + (1-tf)*(pStop(UC) + S_go(UC)*S_stop(UC-SSD)))
-          # Reduces to gf + (1-gf)*(1-tf)*pStop when UC=Inf ✓
-          allLL[allok][tstopNR] <- log(
-            gf[tstopNR] + (1-gf[tstopNR]) * (
-              tf[tstopNR] * S_go_UC +
-              (1-tf[tstopNR]) * (pStop + S_go_UC * S_stop_UC)
-            )
-          )
-        } else {
-          # With ST accumulators:
-          # No deadline: gf*tf (both go-failure and trigger-failure required)
-          # With deadline: tf*(gf + (1-gf)*S_go(UC)) +
-          #                (1-tf)*S_st(UC-SSD)*(gf + (1-gf)*(pStop(UC) + S_go(UC)*S_stop(UC-SSD)))
-          # Unified: S_st(Inf)=0 so deadline formula reduces to tf*gf when UC=Inf ✓
-          uc_st_vals <- pmax(0, UC_ss[ispstopNR_all & !ispGOacc] -
-                               pars[ispstopNR_all & !ispGOacc, "SSD"])
-          log_S_st_UC <- colSums(matrix(
-            log(1 - model$pfunG(rt=uc_st_vals, pars=pars[ispstopNR_all & !ispGOacc,,drop=FALSE])),
-            nrow=n_accST))
-          S_st_UC <- exp(log_S_st_UC)
-
-          core <- gf[tstopNR] + (1-gf[tstopNR]) * (pStop + S_go_UC * S_stop_UC)
-          allLL[allok][tstopNR] <- log(
-            tf[tstopNR] * (gf[tstopNR] + (1-gf[tstopNR]) * S_go_UC) +
-            (1-tf[tstopNR]) * S_st_UC * core
-          )
-        }
-      }
-    }
-
-    # ── Lower / both-censored trials (missingness 1 / 3) ──────────────────────
-    # A response occurred but rt < LC (too fast): integrate the response density
-    # over [LT, LC] (mirrors C++ ss_integrate_lc_response_mass). Code 3 (both) is
-    # unreachable for SS (a finite rt cannot be < LC and > UC, and NA rt is code
-    # 4); handled defensively as the lower mass plus the go-deadline probability.
-    if (any(is_lc_trial)) {
-      LT_col <- if (!is.null(dadm$LT)) dadm$LT else rep(0, nrow(dadm))
-      LC_col <- if (!is.null(dadm$LC)) dadm$LC else rep(0, nrow(dadm))
-      go_code <- levels(dadm$lI)[2]
-      for (tt in trials[is_lc_trial]) {
-        rows <- ((tt - 1) * n_acc + 1):(tt * n_acc)
-        r0 <- rows[1]
-        go_pars <- pars[rows[dadm$lI[rows] == go_code], , drop = FALSE]
-        m_lc <- ss_lc_response_mass(go_pars, is.finite(dadm$SSD[r0]), gf[tt], tf[tt],
-                                    as.character(dadm$R[r0]), LT_col[r0], LC_col[r0], model, GoR)
-        mass <- m_lc
-        if (!is.null(dadm$missingness) && !is.na(dadm$missingness[r0]) &&
-            dadm$missingness[r0] == 3L) {
-          S_go_uc <- prod(1 - model$pfunG(rep(UC_ss[r0], nrow(go_pars)), go_pars))
-          mass <- m_lc + (gf[tt] + (1 - gf[tt]) * S_go_uc)   # + upper/deadline
-        }
-        allLL[allok][tt] <- log(max(mass, exp(min_ll)))
-      }
-    }
-
-    # Response made (excluding lower/both-censored)
-    ispResp <- !ispNR & !is_lc_row
-    if (any(ispResp)) {
-      # Only keep response trials for further computation
-      allr <- ispResp[isp1] # used to put back into allLL[allok]
-      pars <- pars[ispResp,,drop=FALSE]
-      dadm <- dadm[ispResp,,drop=FALSE]
-      n_trials <- nrow(dadm)/n_acc # number of trials
-      trials <- 1:n_trials
-      ptrials <- rep(trials,each=n_acc) # trial number for pars/dadm
-
-      isp1 <- dadm$lR==levels(dadm$lR)[1]      # 1st accumulator rows
-      ispGOacc <- dadm$lI==levels(dadm$lI)[2]  # Go accumulator rows
-      ispStop <- is.finite(dadm$SSD)           # stop-trial rows with a response
-      gf <- pars[isp1,"gf"]
-      tf <- pars[isp1,"tf"]
-
-      # likelihoods for trials with a response (eventually, intermediately probabilities)
-      like <- numeric(n_trials)
-      lds <- numeric(nrow(dadm)) # log density and survivor, used for both go and stop trials
-
-      # Go trials with response
-      if (any(!ispStop)) {
-        ispGOwin <-  !ispStop & dadm$winner # Winner go accumulator rows
-        tGO <- ptrials[ispGOwin]  # Go trials
-        # Winner density
-        like[tGO] <- log(model$dfunG(
-          rt=dadm$rt[ispGOwin],pars=pars[ispGOwin,,drop=FALSE]))
-        if (n_accG >1) {  # Looser survivor go accumulator(s)
-          ispGOloss <- !ispStop & !dadm$winner & ispGOacc # Looser go accumulator rows
-          like[tGO] <- like[tGO] + apply(matrix(log(1-model$pfunG(
-            rt=dadm$rt[ispGOloss],pars=pars[ispGOloss,,drop=FALSE])),nrow=n_accG-1),2,sum)
-        }
-        # Transform back to densities to include go failure
-        like[tGO] <- (1-gf[tGO])*exp(like[tGO])
-      }
-
-      # Stop trials with a response, occurs if
-      # 1) All triggered
-      #   a) Stop does not beat go before rt, produces go and ST
-      #   b) Stop beats go before rt, produces ST only
-      # 2) go failure, stop triggered, produces ST only
-      # 3) go triggered, stop failure, produces go only
-      # NB: cant have both go and stop failure as then no response
-
-      if (any(ispStop)) {                       # Stop trials
-        ispSGO <- ispStop & (dadm$R %in% GoR)   # Go responses
-        ispSST <- ispStop & !(dadm$R %in% GoR)  # ST responses
-        # Go beats stop and ST (if any)
-        if (any(ispSGO)) {
-          ispGOwin <-  ispSGO & dadm$winner # Winner go accumulator rows
-          tGO <- ptrials[ispGOwin]          # Go trials
-          like[tGO] <- log(model$dfunG(
-            rt=dadm$rt[ispGOwin],pars=pars[ispGOwin,,drop=FALSE]))
-          if (n_accG > 1) {  # Looser survivor gp accumulators
-            ispGOloss <- ispSGO & !dadm$winner & ispGOacc
-            like[tGO] <- like[tGO] + apply(matrix(log(1-model$pfunG(
-              rt=dadm$rt[ispGOloss],pars=pars[ispGOloss,,drop=FALSE])),
-              nrow=n_accG-1),2,sum)
-          }
-          # trigger stop, add in stop survivor
-          ts <- like[tGO] + log(1-model$pfunS(
-            rt=dadm$rt[ispGOwin],pars=pars[ispGOwin,,drop=FALSE]))
-          # ST loosers
-          if (n_accST == 0) stl <- 0 else {
-            ispSTloss <- ispSGO & !ispGOacc
-            stl <- apply(matrix(log(1-model$pfunG(
-              rt=dadm$rt[ispSTloss]-pars[ispSTloss,"SSD"], # correct for SSD
-              pars=pars[ispSTloss,,drop=FALSE])),
-              nrow=n_accST),2,sum)
-          }
-
-          # Transform back to densities to include failures
-          like[tGO] <- (1-gf[tGO])*(tf[tGO]*exp(like[tGO]) +
-                                      (1-tf[tGO])*exp(ts+stl))
-        }
-
-        # ST WINS (never tf)
-        if (any(ispSST)) { # Go triggered 1a) with (1-pStop), all race,
-          #              1b) with pStop, only ST races
-          # Go failure    2) Only ST races
-          # ST winner rows
-          ispSSTwin <-  dadm$winner &  ispSST
-          # Stop probability on ST win trials, only needs go accumulators
-          # pStop before the observed RT: the stop-success integral is over
-          # stop-relative time, so the bound is rt - SSD (not the absolute rt)
-          pStop <- model$sfun(pars[ispSST & ispGOacc,,drop=FALSE],n_acc=n_accG,
-                              upper=pmax(0, dadm$rt[ispSSTwin]-dadm$SSD[ispSSTwin]))
-          # ST win ll
-          tST <- ptrials[ispSSTwin]
-          like[tST] <- log(model$dfunG(
-            rt=dadm$rt[ispSSTwin]-dadm$SSD[ispSSTwin], # correct ST racers for SSD delay
-            pars=pars[ispSSTwin,,drop=FALSE]))
-          # ST looser survivors
-          if (n_accST > 1) {  # Survivor for looser for ST accumulator(s)
-            ispSSTloss <-  !dadm$winner &  ispSST & !ispGOacc
-            llST <-  log(1-model$pfunG(
-              rt=dadm$rt[ispSSTloss]-dadm$SSD[ispSSTloss],
-              pars=pars[ispSSTloss,,drop=FALSE]))
-            if (n_accST == 2) # Could remove branch, maybe faster as no matrix sum?
-              like[tST] <- like[tST] + llST else
-                like[tST] <- like[tST] + apply(matrix(llST,nrow=n_accST-1),2,sum)
-          }
-          # Go looser survivor
-          ispSGloss <- ispSST & ispGOacc
-          llG <- apply(matrix(log(1-model$pfunG(
-            rt=dadm$rt[ispSGloss],pars=pars[ispSGloss,,drop=FALSE])),
-            nrow=n_accG),2,sum)
-          like[tST] <- (1-tf[tST])*(                 # Never trigger failure
-            gf[tST]*exp(like[tST]) +             # Case 2, gf only ST race
-              (1-gf[tST])*(pStop*exp(like[tST]) +      # Case 1b, no gf, stop beats go, ST race
-                             (1-pStop)*exp(like[tST]+llG))) # Case 1a, no  gf, all race (no stop win)
-        }
-      }
-      allLL[allok][allr] <- log(like)
-    }
-
-    allLL[is.na(allLL)|is.nan(allLL)] <- min_ll
-    allLL <- pmax(min_ll,allLL)
-
-    sum(allLL[attr(dadm,"expand")])
 }

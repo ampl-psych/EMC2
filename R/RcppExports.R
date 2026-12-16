@@ -37,46 +37,6 @@ pWald <- function(t, v, B, A, t0) {
     .Call(`_EMC2_pWald`, t, v, B, A, t0)
 }
 
-pTEXG_vec <- function(q, mu = 5., sigma = 1., tau = 1., lb = .05, lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pTEXG_vec`, q, mu, sigma, tau, lb, lower_tail, log_p)
-}
-
-dTEXG_vec <- function(x, mu = 5., sigma = 1., tau = 1., lb = .05, log_d = FALSE) {
-    .Call(`_EMC2_dTEXG_vec`, x, mu, sigma, tau, lb, log_d)
-}
-
-dTEXGrace <- function(dt, mu, sigma, tau, lb) {
-    .Call(`_EMC2_dTEXGrace`, dt, mu, sigma, tau, lb)
-}
-
-stopfn_texg <- function(t, mu, sigma, tau, lb, SSD) {
-    .Call(`_EMC2_stopfn_texg`, t, mu, sigma, tau, lb, SSD)
-}
-
-dWald_RDEX <- function(t, v, B, A, t0, s) {
-    .Call(`_EMC2_dWald_RDEX`, t, v, B, A, t0, s)
-}
-
-pWald_RDEX <- function(t, v, B, A, t0, s) {
-    .Call(`_EMC2_pWald_RDEX`, t, v, B, A, t0, s)
-}
-
-pTEXG_RDEX <- function(q, mu = 5., sigma = 1., tau = 1., lb = .05, lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pTEXG_RDEX`, q, mu, sigma, tau, lb, lower_tail, log_p)
-}
-
-dTEXG_RDEX <- function(x, mu = 5., sigma = 1., tau = 1., lb = .05, log_d = FALSE) {
-    .Call(`_EMC2_dTEXG_RDEX`, x, mu, sigma, tau, lb, log_d)
-}
-
-dRDEXrace <- function(dt, mu, sigma, tau, lb, v, B, A, t0, s, exgWinner = TRUE) {
-    .Call(`_EMC2_dRDEXrace`, dt, mu, sigma, tau, lb, v, B, A, t0, s, exgWinner)
-}
-
-stopfn_rdex <- function(t, n_acc, mu, sigma, tau, lb, v, B, A, t0, s, SSD) {
-    .Call(`_EMC2_stopfn_rdex`, t, n_acc, mu, sigma, tau, lb, v, B, A, t0, s, SSD)
-}
-
 c_multinomial_probit_probs <- function(utility) {
     .Call(`_EMC2_c_multinomial_probit_probs`, utility)
 }

@@ -46,13 +46,13 @@ reference <- function(case, name) {
   model <- emc[[1]]$model()
   pars <- EMC2:::get_pars_matrix_oo(case$centre, dadm, model)
   if (name %in% c("ordered_probit", "ordered_logit", "multinomial_logit", "multinomial_probit")) {
-    probs <- vapply(case$levels, function(r) {
-      d <- dadm[dadm$R == r, , drop = FALSE]
-      p <- pars[dadm$R == r, , drop = FALSE]
-      attr(p, "ok") <- rep(TRUE, nrow(p))
-      attr(d, "expand") <- 1L
-      exp(model$log_likelihood(p, d, model))
-    }, numeric(1))
+    p <- pars[seq_along(case$levels), , drop = FALSE]
+    if (model$type == "ORDERED") {
+      cuts <- c(-Inf, head(p[, "cut_expanded"], -1), Inf)
+      probs <- model$pfun(head(cuts, -1), tail(cuts, -1), p)
+    } else {
+      probs <- model$pfun(rep(1L, nrow(p)), p)
+    }
     return(data.frame(response = case$levels, cutoff = Inf, expected = probs))
   }
   cuts <- c(.4, .6, 1, 2, Inf)
@@ -65,20 +65,16 @@ reference <- function(case, name) {
     }
     k <- match(r, case$levels)
     density <- function(t) {
+      if (name %in% c("SSEXG", "SSRDEX")) return(ss_response_density(t, p, model, k))
       winner <- p[rep(k, length(t)), , drop = FALSE]
       loser <- p[rep(3 - k, length(t)), , drop = FALSE]
-      if (name %in% c("SSEXG", "SSRDEX")) {
-        return(model$dfunG(t, winner) * (1 - model$pfunG(t, loser)) *
-          (1 - winner[, "gf"]) * (winner[, "tf"] +
-          (1 - winner[, "tf"]) * (1 - model$pfunS(t, winner))))
-      }
       model$dfun(t, winner) * (1 - model$pfun(t, loser))
     }
     integrate(density, 0, cutoff, rel.tol = 1e-8, abs.tol = 1e-9)$value
   }, grid$response, grid$cutoff)
   if (name %in% c("SSEXG", "SSRDEX")) {
     grid <- rbind(grid, data.frame(response = "none", cutoff = Inf,
-      expected = p[1, "gf"] + (1 - p[1, "gf"]) * (1 - p[1, "tf"]) * model$sfun(p, 2)))
+      expected = 1 - sum(grid$expected[is.infinite(grid$cutoff)])))
   }
   grid
 }

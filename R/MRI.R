@@ -662,16 +662,6 @@ MRI <- function(){
         # with mean 0 and standard deviation sigma.
         y_sim <- y_hat + rnorm(n = length(y_hat), mean = 0, sd = sigma)
         return(y_sim)
-      },
-      log_likelihood=function(pars, dadm, model, min_ll=log(1e-10)){
-        # Here pars already contains the mapped design contributions.
-        y <- as.matrix(dadm[,!colnames(dadm) %in% c("subjects", 'run', 'time', "trials")])
-        # grab the right parameters
-        sigma <- pars[,ncol(pars)]
-        betas <- pars[,-ncol(pars)]
-        y_hat <- rowSums(betas)
-        ll <- sum(pmax(dnorm(as.matrix(y), mean = y_hat, sd = sigma, log = T), min_ll))
-        return(ll)
       }
     )
   )
@@ -725,26 +715,6 @@ MRI_AR1 <- function(){
           y_hat[t] <- y_hat[t] + residual
         }
         return(y_hat)
-      },
-      log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-        # Here pars already contains the mapped design contributions.
-
-        # Extract observed data (as a vector)
-        y <- as.vector(as.matrix(dadm[, !colnames(dadm) %in% c("subjects", "run", "time", "trials")]))
-        m <- ncol(pars)
-        betas <- pars[, 1:(m - 2), drop = FALSE]
-        rho   <- pars[, m - 1]
-        sigma <- pars[, m]
-
-        y_hat <- rowSums(betas)
-        first <- head(mri_run_starts(dadm), -1L) + 1L
-        rho[first] <- 0
-        residual <- y - y_hat
-        previous <- c(0, head(residual, -1L))
-        previous[first] <- 0
-        ll <- dnorm(residual, mean = rho * previous,
-                    sd = sigma * sqrt(1 - rho^2), log = TRUE)
-        return(sum(pmax(ll, min_ll)))
       }
     )
   )

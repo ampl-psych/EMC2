@@ -26,10 +26,6 @@
 #include "CensorSpec.h"
 #include "TruncSpec.h"
 
-// Stop-signal models (after RaceSetup.h: they build on model_RDM.h and
-// model_exgaussian.h). Header-only; include from this translation unit only.
-#include "model_SS_EXG.h"
-#include "model_SS_RDEX.h"
 #include "ss_fast.h"         // stop-signal: data-only SSSpec + thread-safe per-particle likelihood
 using namespace Rcpp;
 
@@ -546,7 +542,7 @@ inline void c_log_likelihood_multinomial_probit(const ParamTable& pt,
   }
 }
 
-// Shared by the native likelihood and the R likelihood/simulator.
+// Shared by the native likelihood and the simulator.
 // [[Rcpp::export]]
 std::vector<int> mri_run_starts(DataFrame data) {
   CharacterVector runs = data.containsElementNamed("run") ?

@@ -44,7 +44,7 @@ test_that("staircase resets per subject", {
 
 fixed_ssd <- make_ssd(staircase = FALSE, values = c(.2, .3, .4))
 for (name in c("SSEXG", "SSRDEX")) {
-  test_that(paste(name, "censoring codes and likelihoods agree with the R model"), {
+  test_that(paste(name, "censoring codes and likelihoods agree with response probabilities"), {
     des <- if (name == "SSEXG") ss_design(SSEXG, formula = exg_formula) else
       ss_design(SSRDEX, formula = rdex_formula)
     p <- p_vec(des, if (name == "SSEXG") exg_p else rdex_p)
@@ -62,12 +62,12 @@ for (name in c("SSEXG", "SSRDEX")) {
     expect_equal(deadline$missingness %in% 2L, is.na(deadline$rt))
     expect_equal(raw$missingness %in% 2L, is.na(raw$rt))
     expect_true(any(both$missingness %in% 1L))
-    model_r <- des$model()
-    model_r$c_name <- NULL
+    model <- des$model()
     for (dat in list(raw, deadline, both)) {
       emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
       dadm <- emc[[1]]$data[[1]]
-      ref <- calc_ll_manager(rbind(p), dadm, function() model_r)
+      probs <- ss_response_probs(dadm, get_pars_matrix_oo(p, dadm, model), model)
+      ref <- sum(log(pmax(probs, 1e-10)))
       tolerance <- if (any(dat$missingness %in% 1L)) 1e-6 else 1e-8
       expect_equal(as.numeric(model_likelihood(emc, rbind(p))), as.numeric(ref), tolerance = tolerance)
     }

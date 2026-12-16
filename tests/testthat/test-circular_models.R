@@ -14,9 +14,15 @@ for (name in names(circular_parameters)) {
     parameters <- rbind(parameters, invalid = circular_parameters[[name]])
     parameters[nrow(parameters), "t0"] <- log(10)
 
-    model_r <- emc[[1]]$model()
-    model_r$c_name <- NULL
-    expected <- calc_ll_manager(parameters, emc[[1]]$data[[1]], function() model_r)
+    dadm <- emc[[1]]$data[[1]]
+    model <- emc[[1]]$model()
+    observations <- dadm[intersect(c("rt", "R", "R2", "R3"), names(dadm))]
+    expected <- apply(parameters, 1, function(p) {
+      pars <- get_pars_matrix_oo(p, dadm, model)
+      density <- do.call(model$dfun, c(observations, list(pars = pars)))
+      density[!attr(pars, "ok") | dadm$rt <= pars[, "t0"]] <- 0
+      sum(log(pmax(density, 1e-10)))
+    })
     actual <- model_likelihood(emc, parameters)
     expect_lt(max(abs(as.numeric(actual) - expected)), 1e-7)
   })

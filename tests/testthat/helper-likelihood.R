@@ -25,3 +25,29 @@ circular_design <- function(name) {
     Rlevels = "resp", report_p_vector = FALSE,
     formula = lapply(names(circular_parameters[[name]]), function(p) reformulate("1", p)))
 }
+
+# Independent two-runner reference for the stop-signal fixtures.
+ss_response_density <- function(t, p, model, winner) {
+  w <- p[rep(winner, length(t)), , drop = FALSE]
+  other <- p[rep(3 - winner, length(t)), , drop = FALSE]
+  model$dfunG(t, w) * (1 - model$pfunG(t, other)) * (1 - w[, "gf"]) *
+    (1 - (1 - w[, "tf"]) * model$pfunS(t, w))
+}
+
+# Integrate response densities directly. A no-response is the complementary
+# probability of either runner winning by the deadline.
+ss_response_probs <- function(dadm, pars, model) {
+  vapply(seq(1L, nrow(dadm), by = 2L), function(i) {
+    p <- pars[i:(i + 1L), , drop = FALSE]
+    winner <- match(dadm$R[i], levels(dadm$lR))
+    if (is.finite(dadm$rt[i])) return(ss_response_density(dadm$rt[i], p, model, winner))
+    early <- isTRUE(dadm$missingness[i] == 1L)
+    until <- if (early) dadm$LC[i] else if (is.null(dadm$UC)) Inf else dadm$UC[i]
+    winners <- if (early && !is.na(winner)) winner else 1:2
+    mass <- sum(vapply(winners, function(k) {
+      integrate(ss_response_density, 0, until, p = p, model = model, winner = k,
+                rel.tol = 1e-8, abs.tol = 1e-10)$value
+    }, numeric(1)))
+    if (early) mass else 1 - mass
+  }, numeric(1))
+}

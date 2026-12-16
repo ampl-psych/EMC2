@@ -1,6 +1,6 @@
 # The R boundary resolves fixed likelihood inputs once per fit.
 native_models <- function(model) {
-  if (is.function(model) || !is.null(model$c_name) || !is.null(model$log_likelihood)) model <- list(model)
+  if (is.function(model) || !is.null(model$c_name)) model <- list(model)
   lapply(model, function(x) if (is.function(x)) x() else x)
 }
 

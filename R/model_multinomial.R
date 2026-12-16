@@ -79,9 +79,6 @@ rMULTINOMIAL_PROBIT <- function(lR, pars, p_types = "utility") {
     },
     pfun = function(trials, pars) {
       pfun(trials, pars)
-    },
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_multinomial(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
     }
   )
 }

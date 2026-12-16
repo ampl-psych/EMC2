@@ -29,7 +29,7 @@ test_that("stop trends match manual likelihoods with caching, compression and th
   expected <- apply(pm, 1, function(p) {
     pars <- get_pars_matrix_oo(p, dadm, model)
     pars[, "muS"] <- exp(p[["muS"]]) + exp(p[["muS.w"]]) * pmin(1, exp(p[["muS.k_sat"]]) * dadm$x)
-    model$log_likelihood(pars, dadm, model)
+    sum(log(pmax(ss_response_probs(dadm, pars, model), 1e-10)))
   })
   expect_equal(as.numeric(model_likelihood(plain, pm)), unname(expected), tolerance = 1e-8)
   expect_equal(as.numeric(model_likelihood(compressed, pm)), unname(expected), tolerance = 1e-8)

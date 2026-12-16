@@ -174,9 +174,6 @@ DDM <- function(){
     # Density function (PDF)
     dfun=function(rt,R,pars) dDDM(rt,R,pars),
     # Probability function (CDF)
-    pfun=function(rt,R,pars) pDDM(rt,R,pars),
-    log_likelihood=function(pars,dadm,model,min_ll=log(1e-10)){
-      log_likelihood_ddm(pars=pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    pfun=function(rt,R,pars) pDDM(rt,R,pars)
   )
 }

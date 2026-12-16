@@ -77,9 +77,6 @@ REXG <- function() {
     Ttransform = function(pars, dadm) pars,
     rfun = function(data = NULL, pars) rREXG(data$lR, pars, ok = attr(pars, "ok")),
     dfun = function(rt, pars) dREXG(rt, pars),
-    pfun = function(rt, pars) pREXG(rt, pars),
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_race(pars = pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    pfun = function(rt, pars) pREXG(rt, pars)
   )
 }

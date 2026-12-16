@@ -390,9 +390,6 @@ RDM <- function(){
     # Density function (PDF) for single accumulator
     dfun=function(rt,pars) dRDM(rt,pars),
     # Probability function (CDF) for single accumulator
-    pfun=function(rt,pars) pRDM(rt,pars),
-    # Race likelihood combining pfun and dfun
-    log_likelihood=function(pars,dadm,model,min_ll=log(1e-10))
-      log_likelihood_race(pars=pars, dadm = dadm, model = model, min_ll = min_ll)
+    pfun=function(rt,pars) pRDM(rt,pars)
   )
 }
