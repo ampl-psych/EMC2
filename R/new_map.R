@@ -311,6 +311,11 @@ par_data_map <- function(par_mcmc, design, n_trials = NULL, data = NULL,
                          group_design = NULL,...){
   design <- design
   model <- design$model
+  model_info <- if (!is.null(model)) model() else NULL
+  is_stop_signal <- is_stop_signal_model(model_info)
+  if (is_stop_signal) {
+    design$Fcovariates <- setdiff(design$Fcovariates, "SSD")
+  }
   if ( is.null(data) ) {
     design$Ffactors$subjects <- colnames(par_mcmc)
     if ( is.null(n_trials) )
@@ -348,6 +353,9 @@ par_data_map <- function(par_mcmc, design, n_trials = NULL, data = NULL,
     add_accumulators(data,design$matchfun,simulate=TRUE,type=model()$type,Fcovariates=design$Fcovariates),
     design,model,add_acc=FALSE,compress=FALSE,verbose=FALSE,
     rt_check=FALSE)
+  if (is_stop_signal && is.null(data$SSD)) {
+    data$SSD <- Inf
+  }
 
   n_mcmc <- dim(par_mcmc)[3]
   n_pars <- dim(par_mcmc)[1]

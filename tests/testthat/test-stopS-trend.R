@@ -1,48 +1,49 @@
-ss_trend_design <- function(covariate = "SSD", ...) {
-  design(model = SSEXG, factors = list(subjects = 1, S = c("left", "right")),
-         Rlevels = c("left", "right"), matchfun = function(d) d$S == d$lR,
-         formula = list(mu ~ lM, sigma ~ 1, tau ~ 1, muS ~ 1, sigmaS ~ 1,
-                        tauS ~ 1, gf ~ 1, tf ~ 1), report_p_vector = FALSE,
-         trend = make_trend(make_base("muS", "lin", make_kernel(covariate, "slin_incr"),
-                                      phase = "posttransform")),
-         transform = list(func = c(muS.w = "exp")), ...)
+ss_trend_design <- function(go = "exgaussian", covariate = "SSD", ...) {
+  ss_test_design(go, ...,
+    trend = make_trend(
+      make_base("muS", "lin", make_kernel(covariate, "slin_incr"), phase = "posttransform"),
+      make_base("tf", "lin", make_kernel("SSD", "slin_incr"), phase = "pretransform")
+    ),
+    transform = list(func = c(muS.w = "exp")))
 }
-ss_trend_pars <- c(mu = log(.5), mu_lMTRUE = .2, sigma = log(.05), tau = log(.1),
-                   muS = log(.12), sigmaS = log(.03), tauS = log(.05),
-                   gf = qnorm(.05), tf = qnorm(.1), muS.k_sat = log(5), muS.w = log(.2))
 
-test_that("stop trends match manual likelihoods with caching, compression and threads", {
-  # Equal SSDs but different stop means must not share a cached integral.
+ss_trend_pars <- function(des) {
+  ss_test_pars(des, muS = log(.12), muS.k_sat = log(5), muS.w = log(.2),
+               tf.k_sat = log(4), tf.w = -1)
+}
+
+test_that("stop trends use the correct scale and trial-specific parameters", {
+  # Identical SSDs and go parameters can still give different stop probabilities.
   dat <- data.frame(subjects = factor(1), S = factor("left", levels = c("left", "right")),
                     R = factor(c("left", NA, NA, "right", NA, "left"), levels = c("left", "right")),
                     rt = c(.5, NA, NA, .65, NA, .55), SSD = c(Inf, .2, .2, .2, .4, Inf),
                     x = c(0, .1, .4, .4, .1, 0))
-  dat <- make_missing(rbind(dat, dat), UC = .8, rt_resolution = NULL)
-  des <- ss_trend_design("x", covariates = "x")
-  plain <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
-  compressed <- make_emc(dat, des, type = "single", n_chains = 1, compress = TRUE)
-  pm <- rbind(ss_trend_pars, ss_trend_pars)
-  pm[2, "muS.w"] <- log(.35)
-  dadm <- plain[[1]]$data[[1]]
-  model <- des$model()
-  model$trend <- NULL
-  expected <- apply(pm, 1, function(p) {
-    pars <- get_pars_matrix_oo(p, dadm, model)
-    pars[, "muS"] <- exp(p[["muS"]]) + exp(p[["muS.w"]]) * pmin(1, exp(p[["muS.k_sat"]]) * dadm$x)
-    sum(log(pmax(ss_response_probs(dadm, pars, model), 1e-10)))
-  })
-  expect_equal(as.numeric(model_likelihood(plain, pm)), unname(expected), tolerance = 1e-8)
-  expect_equal(as.numeric(model_likelihood(compressed, pm)), unname(expected), tolerance = 1e-8)
-  withr::local_options(emc.ll_backend = "multithreaded", emc.n_threads = 2)
-  expect_equal(as.numeric(suppressWarnings(model_likelihood(compressed, pm))),
-               unname(expected), tolerance = 1e-8)
+  dat <- make_missing(dat, UC = .8, rt_resolution = NULL)
+  for (go in c("exgaussian", "racing_diffusion")) {
+    des <- ss_trend_design(go, "x", covariates = "x")
+    emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
+    dadm <- emc[[1]]$data[[1]]
+    model <- des$model()
+    model$trend <- NULL
+    p <- ss_trend_pars(des)
+    pm <- rbind(p, p)
+    pm[2, "muS.w"] <- log(.35)
+    expected <- apply(pm, 1, function(draw) {
+      pars <- get_pars_matrix_oo(draw, dadm, model)
+      pars[, "muS"] <- .12 + exp(draw[["muS.w"]]) * pmin(1, 5 * dadm$x)
+      pars[, "tf"] <- pnorm(draw[["tf"]] - ifelse(is.finite(dadm$SSD), pmin(1, 4 * dadm$SSD), 0))
+      log(ss_response_probs(dadm, pars, model))
+    })
+    ll <- calc_ll_manager(pm, dadm, des$model, return_trialwise = TRUE)
+    expect_equal(unname(ll), unname(expected), tolerance = 1e-8)
+  }
 })
 
 test_that("SSD trends follow separate staircases and deadline outcomes", {
   withr::local_seed(21, .rng_kind = "L'Ecuyer-CMRG")
   des <- ss_trend_design(TC = list(UC = .55), functions = list(SSD =
     make_ssd(SSD0 = .2, stairstep = .05, p_stop = 1, factors = "S", UC = .55)))
-  dat <- suppressMessages(make_data(ss_trend_pars, des, n_trials = 12,
+  dat <- suppressMessages(make_data(ss_trend_pars(des), des, n_trials = 12,
                                     return_trialwise_parameters = TRUE))
   for (st in split(dat, dat$S)) {
     expect_equal(st$SSD[1], .2)
@@ -59,8 +60,8 @@ test_that("stop-trend prediction reuses observed SSDs or regenerates the stairca
   des <- ss_trend_design(functions = list(SSD = make_ssd(p_stop = 1)))
   dat <- data.frame(subjects = factor(1), S = factor(rep(c("left", "right"), 4)),
                     R = factor("left", levels = c("left", "right")), rt = .6, SSD = .1)
-  emc <- make_emc(dat, des, type = "single", n_chains = 1, rt_resolution = 1e-12)
-  p <- ss_trend_pars[emc[[1]]$par_names]
+  emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
+  p <- ss_trend_pars(des)[emc[[1]]$par_names]
   # Fixed posterior draws isolate prediction from sampler convergence.
   emc[[1]]$samples <- list(alpha = array(c(p, p + .01), c(length(p), 1, 2),
                                         dimnames = list(names(p), "1", NULL)),

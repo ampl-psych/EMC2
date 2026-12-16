@@ -13,6 +13,15 @@ reference:
   - LNR
   - RDM
   - SDT
+- title: Stop-signal models
+- contents:
+  - stop_signal
+  - SSEXG
+  - SSRDEX
+  - make_ssd
+  - ssrt_summary
+  - plot_ss_if
+  - plot_ss_srrt
 - title: Design and Mapping
 - contents:
   - design

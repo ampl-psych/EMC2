@@ -32,4 +32,14 @@ test_that("stop-signal plots summarise response probability and RT by delay", {
   expect_equal(inhibition$median[inhibition$source == "posterior"], c(.75, 1))
   expect_equal(latency$value[latency$source == "data"], c(.35, .55))
   expect_equal(latency$median[latency$source == "posterior"], c(.37, .57))
+
+  # A draw with no response at one delay must not shift subsequent bins.
+  absent <- post$postn == 2 & post$SSD == .2
+  post$rt[absent] <- NA
+  post$R[absent] <- NA
+  latency <- suppressMessages(plot_ss_srrt(dat, post_predict = post, ssd_binning = "value"))
+  by_delay <- latency[latency$source == "posterior", ]
+  expect_equal(by_delay$x_plot, c(.1, .2, .3, .4))
+  expect_equal(by_delay$n_draws, c(3, 2, 3, 3))
+  expect_equal(by_delay$median, c(.32, .37, .52, .62))
 })

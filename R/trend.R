@@ -701,16 +701,17 @@ check_trend <- function(trend, covariates = NULL, model = NULL,
   # ---- non-premap bases must target existing model parameters ----
   # (premap bases may also target sampled parameters or design columns)
   if (!is.null(model)) {
-    model_pnames <- names(model()$p_types)
+    model_info <- model()
+    model_pnames <- names(model_info$p_types)
     for (b in trend$bases) {
       if (!identical(b$phase, "premap") && !b$target_parameter %in% model_pnames)
         stop("pretransform/posttransform base targets '", b$target_parameter,
              "' which is not a model parameter.")
       # Stop-signal Ttransform derives b, SSD and lI after parameter mapping.
-      if (!is.null(model()$c_name) && model()$c_name %in% c("SSEXG", "SSRDEX") &&
+      if (is_stop_signal_model(model_info) &&
           b$target_parameter %in% c("b", "SSD", "lI"))
         stop("trend base targets '", b$target_parameter, "', which is a derived column of ",
-             model()$c_name, ", not a model parameter. Target 'B' for the go threshold ",
+             model_info$c_name, ", not a model parameter. Target 'B' for the go threshold ",
              "(valid targets: ", paste(model_pnames, collapse = ", "), ").")
     }
   }

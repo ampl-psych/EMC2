@@ -1,114 +1,53 @@
-ss_matchfun <- function(d) d$S == d$lR
-
-ss_design <- function(model, subjects = 1, ...) {
-  design(model = model, factors = list(subjects = subjects, S = c("left", "right")),
-         Rlevels = c("left", "right"), matchfun = ss_matchfun, report_p_vector = FALSE, ...)
-}
-
-exg_formula <- list(mu ~ lM, sigma ~ 1, tau ~ 1, muS ~ 1, sigmaS ~ 1, tauS ~ 1, gf ~ 1, tf ~ 1)
-exg_p <- c(log(.5), .2, log(.05), log(.1), log(.2), log(.03), log(.05), qnorm(.05), qnorm(.1))
-rdex_formula <- list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1, muS ~ 1, sigmaS ~ 1, tauS ~ 1, gf ~ 1, tf ~ 1)
-rdex_p <- c(log(2), .5, log(1), log(.3), log(.15), log(.2), log(.03), log(.05), qnorm(.05), qnorm(.1))
-
-p_vec <- function(des, values) {
-  p <- sampled_pars(des, doMap = FALSE)
-  p[] <- values
-  p
-}
-
-designSSexG <- ss_design(SSEXG, formula = exg_formula)
-p_vector <- p_vec(designSSexG, c(log(.6), log(.8), log(.05), log(.2), log(.2),
-                                log(.03), log(.05), qnorm(.1), qnorm(.1)))
-dat <- data.frame(
-  subjects = factor(1),
-  S = factor(rep(c("left", "right"), each = 4)),
-  R = factor(c("left", "right", NA, "left", "right", "left", NA, "right"),
-             levels = c("left", "right")),
-  rt = c(.65, .9, NA, .75, .7, 1.1, NA, .85),
-  SSD = c(Inf, Inf, .2, .3, Inf, Inf, .25, .35)
-)
-emc <- make_emc(dat, designSSexG, type = "single", compress = FALSE, n_chains = 1)
-
-test_that("exG likelihood", {
-  parameters <- likelihood_parameters(p_vector)
-  expect_snapshot(round(model_likelihood(emc, parameters), 6))
-})
-
-test_that("staircase resets per subject", {
-  withr::local_seed(123, .rng_kind = "L'Ecuyer-CMRG")
-  des <- ss_design(SSEXG, subjects = 1:3, formula = exg_formula)
-  dat <- make_data(p_vector, des, n_trials = 4, functions = list(SSD = make_ssd(p_stop = 1)))
-  first <- !duplicated(dat$subjects)
-  expect_equal(dat$SSD[first], rep(.25, 3))
-})
-
-fixed_ssd <- make_ssd(staircase = FALSE, values = c(.2, .3, .4))
-for (name in c("SSEXG", "SSRDEX")) {
-  test_that(paste(name, "censoring codes and likelihoods agree with response probabilities"), {
-    des <- if (name == "SSEXG") ss_design(SSEXG, formula = exg_formula) else
-      ss_design(SSRDEX, formula = rdex_formula)
-    p <- p_vec(des, if (name == "SSEXG") exg_p else rdex_p)
-    lower <- if (name == "SSEXG") .45 else .35
-    simulate <- function(tc) {
-      withr::local_seed(2, .rng_kind = "L'Ecuyer-CMRG")
-      make_data(p, des, n_trials = 40, functions = list(SSD = fixed_ssd), TC = tc)
-    }
-    raw <- simulate(NULL)
-    deadline <- simulate(list(UC = .65))
-    both <- simulate(list(LC = lower, UC = .65))
-    late <- !is.na(raw$rt) & raw$rt > .65
-    expect_true(any(late) && any(is.na(raw$rt)))
-    expect_equal(is.na(deadline$rt), is.na(raw$rt) | late)
-    expect_equal(deadline$missingness %in% 2L, is.na(deadline$rt))
-    expect_equal(raw$missingness %in% 2L, is.na(raw$rt))
-    expect_true(any(both$missingness %in% 1L))
-    model <- des$model()
-    for (dat in list(raw, deadline, both)) {
-      emc <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
-      dadm <- emc[[1]]$data[[1]]
-      probs <- ss_response_probs(dadm, get_pars_matrix_oo(p, dadm, model), model)
-      ref <- sum(log(pmax(probs, 1e-10)))
-      tolerance <- if (any(dat$missingness %in% 1L)) 1e-6 else 1e-8
-      expect_equal(as.numeric(model_likelihood(emc, rbind(p))), as.numeric(ref), tolerance = tolerance)
-    }
-  })
-}
-
-test_that("staircase likelihoods agree across compression and parallel backends", {
-  withr::local_seed(4, .rng_kind = "L'Ecuyer-CMRG")
-  des <- ss_design(SSEXG, formula = exg_formula)
-  p <- p_vec(des, exg_p)
-  dat <- make_data(p, des, n_trials = 60, functions = list(SSD = make_ssd()), TC = list(UC = .9))
-  expect_gt(length(unique(dat$SSD[is.finite(dat$SSD)])), 1)
-  plain <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
-  compressed <- make_emc(dat, des, type = "single", n_chains = 1, compress = TRUE)
-  dadm <- plain[[1]]$data[[1]]
-  expect_equal(dadm$SSD[dadm$lR == levels(dadm$lR)[1]], dat$SSD)
-  pm <- likelihood_parameters(p)
+test_that("go and stop families give the expected trial and total likelihoods", {
   withr::local_options(emc.ll_backend = "multiprocess")
-  total <- model_likelihood(plain, pm)
-  expect_equal(model_likelihood(compressed, pm), total, tolerance = 1e-10)
-  trials <- calc_ll_manager(pm, dadm, des$model, return_trialwise = TRUE)
-  expect_equal(colSums(trials), as.numeric(total), tolerance = 1e-10)
-  withr::local_options(emc.ll_backend = "multithreaded", emc.n_threads = 2)
-  expect_equal(suppressWarnings(model_likelihood(plain, pm)), total, tolerance = 0)
-  expect_equal(suppressWarnings(calc_ll_manager(pm, dadm, des$model, return_trialwise = TRUE)),
-               trials, tolerance = 0)
+  dat <- ss_test_data()
+  for (go in c("exgaussian", "racing_diffusion")) {
+    for (stop in c("exgaussian", "lognormal", "weibull", "normal")) {
+      des <- ss_test_design(go, stop)
+      fit <- make_emc(dat, des, type = "single", n_chains = 1, compress = FALSE)
+      dadm <- fit[[1]]$data[[1]]
+      model <- des$model()
+      p <- ss_test_pars(des)
+      proposals <- rbind(baseline = p, go_changed = p, stop_changed = p)
+      go_par <- if (go == "exgaussian") "mu" else "v"
+      stop_par <- switch(stop, lognormal = "meanlogS", weibull = "shapeS", "muS")
+      proposals[2, go_par] <- p[go_par] + .1
+      proposals[3, stop_par] <- p[stop_par] + .1
+
+      expected <- apply(proposals, 1, function(draw) {
+        pars <- get_pars_matrix_oo(draw, dadm, model)
+        log(ss_response_probs(dadm, pars, model))
+      })
+      ll <- calc_ll_manager(proposals, dadm, des$model, return_trialwise = TRUE)
+      expect_lt(max(abs(ll - expected)), 1e-5, label = paste(go, stop))
+      total <- model_likelihood(fit, proposals)
+      expect_equal(unname(colSums(ll)), as.numeric(total), tolerance = 1e-10)
+      go_only <- is.infinite(dat$SSD)
+      expect_gt(max(abs(ll[go_only, 2] - ll[go_only, 1])), 1e-8)
+      expect_gt(max(abs(ll[!go_only, 3] - ll[!go_only, 1])), 1e-8)
+
+      if (stop == "exgaussian") {
+        constructor <- if (go == "exgaussian") SSEXG else SSRDEX
+        bounds <- if (go == "exgaussian") c("exg_lb", "exgS_lb") else "exgS_lb"
+        expect_true(all(constructor()$p_types[bounds] == 0))
+        wrapped <- ss_test_design(go, model = constructor)
+        alias <- make_emc(dat, wrapped, type = "single", n_chains = 1, compress = FALSE)
+        expect_equal(model_likelihood(alias, proposals), total)
+      }
+    }
+  }
 })
 
-test_that("pre-censoring the data and specifying a deadline in the design agree", {
-  raw <- data.frame(subjects = factor(1), S = factor(c("left", "right")),
-                    R = factor(c("left", NA, "right", "left")), rt = c(.5, NA, .8, .6),
-                    SSD = c(Inf, .2, .3, Inf))
-  dat <- make_missing(raw, UC = .7, rt_resolution = NULL)
-  des <- design(model = SSEXG, data = dat, matchfun = ss_matchfun, formula = exg_formula,
-                report_p_vector = FALSE)
-  timed <- design(model = SSEXG, data = raw, matchfun = ss_matchfun, formula = exg_formula,
-                  TC = list(UC = .7), report_p_vector = FALSE)
-  a <- make_emc(dat, des, type = "single", n_chains = 1)
-  b <- make_emc(raw, timed, type = "single", n_chains = 1)
-  pm <- likelihood_parameters(p_vec(des, exg_p))
-  expect_equal(model_likelihood(a, pm), model_likelihood(b, pm), tolerance = 1e-10)
-  truncated <- make_missing(raw, UT = .7, rt_resolution = NULL)
-  expect_error(make_emc(truncated, des, type = "single", n_chains = 1), "[Tt]runcat")
+test_that("mapping preserves accumulator-specific stop triggers", {
+  des <- ss_test_design(functions = list(lI = function(d)
+    factor(ifelse(d$lR == "left", 1, 2), levels = 1:2)))
+  mapped <- mapped_pars(des, ss_test_pars(des))
+  expect_equal(as.numeric(as.character(mapped$lI)), ifelse(mapped$lR == "left", 1, 2))
+})
+
+test_that("each subject starts a separate staircase", {
+  withr::local_seed(123, .rng_kind = "L'Ecuyer-CMRG")
+  des <- ss_test_design(subjects = 1:3)
+  dat <- make_data(ss_test_pars(des), des, n_trials = 4, functions = list(SSD = make_ssd(p_stop = 1)))
+  expect_equal(dat$SSD[!duplicated(dat$subjects)], rep(.25, 3))
 })

@@ -122,22 +122,22 @@ struct ExGaussian {
 };
 
 inline double dexg(double x,double mu=5.,double sigma=1.,double tau=1.,bool log_d=false) {
+  if (sigma<=0. || tau<=0.) return na_real();
   return ExGaussian(mu,sigma,tau).raw_pdf(x,log_d);
 }
 inline double pexg(double q,double mu=5.,double sigma=1.,double tau=1.,
                    bool lower_tail=true,bool log_p=false) {
+  if (sigma<=0. || tau<=0.) return na_real();
   return ExGaussian(mu,sigma,tau).raw_prob(q,lower_tail,log_p);
 }
 inline double dtexg(double x,double mu=5.,double sigma=1.,double tau=1.,
                     double lower=neg_inf(),double upper=pos_inf(),bool log_d=false) {
-  if (is_neg_inf(lower) && is_pos_inf(upper)) return dexg(x,mu,sigma,tau,log_d);
   if (sigma<=0. || tau<=0. || lower>=upper) return na_real();
   return ExGaussian(mu,sigma,tau,lower,upper).pdf(x,log_d);
 }
 inline double ptexg(double q,double mu=5.,double sigma=1.,double tau=1.,
                     double lower=neg_inf(),double upper=pos_inf(),
                     bool lower_tail=true,bool log_p=false) {
-  if (is_neg_inf(lower) && is_pos_inf(upper)) return pexg(q,mu,sigma,tau,lower_tail,log_p);
   if (sigma<=0. || tau<=0. || lower>=upper) return na_real();
   return ExGaussian(mu,sigma,tau,lower,upper).prob(q,lower_tail,log_p);
 }

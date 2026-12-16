@@ -694,7 +694,9 @@ apply_design_TC <- function(data, design, rt_resolution = NULL) {
 #' @param type A string indicating whether to run a `standard`, `blocked`, `diagonal`, `diagonal-gamma`, `SEM`, `infnt_factor`, or `single` (non-hierarchical) model.
 #' @param n_chains An integer. Specifies the number of mcmc chains to be run (has to be more than 1 to compute `rhat`).
 #' @param compress A Boolean, if `TRUE` (i.e., the default), the data is compressed to speed up likelihood calculations.
+#'   Compression is not supported for stop-signal models and will be turned off automatically.
 #' @param rt_resolution A double. Used for compression, response times will be binned based on this resolution.
+#'   Stop-signal models ignore RT binning and use exact trial-level RTs.
 #' @param group_design A design for group-level mappings, made using `group_design()`.
 #' @param par_groups A vector. Indicates which parameters are allowed to correlate. Could either be a list of character vectors of covariance blocks. Or
 #' a numeric vector, e.g., `c(1,1,1,2,2)` means the covariances
@@ -803,16 +805,21 @@ make_emc <- function(data,design,model=NULL,
     else message(paste0('Models ', which(has_delta_rule), ' contain a delta rule; the corresponding data will not be compressed.'))
     rt_resolution <- 0.001   # no need to downsample resolution when not compressing
   }
-  ## SM END
+  is_stop_signal <- vapply(model, function(m) is_stop_signal_model(m()), logical(1))
+  if (any(compress & is_stop_signal)) {
+    message("Stop-signal models do not support compression. Response times will not be binned.")
+    compress[is_stop_signal] <- FALSE
+  }
 
   dadm_list <- vector(mode="list",length=length(data))
   rt_resolution <- rep(rt_resolution,length.out=length(data))
   for (i in 1:length(dadm_list)) {
     message("Processing data set ",i)
+    resolution <- if (is_stop_signal[i]) NULL else rt_resolution[i]
     if (!is_custom_model(model[[i]]))
-      data[[i]] <- apply_design_TC(data[[i]], design[[i]], rt_resolution[i])
+      data[[i]] <- apply_design_TC(data[[i]], design[[i]], resolution)
     dadm_list[[i]] <- design_model(data = data[[i]], design = design[[i]],
-      compress = compress[[i]], model = model[[i]], rt_resolution = rt_resolution[i],
+      compress = compress[[i]], model = model[[i]], rt_resolution = resolution,
       memory_saver = memory_saver, check_identifiability = TRUE)
     sampled_p_names <- attr(dadm_list[[i]], "sampled_p_names")
     if(length(prior_list) == length(data)){

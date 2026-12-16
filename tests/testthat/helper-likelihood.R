@@ -26,21 +26,22 @@ circular_design <- function(name) {
     formula = lapply(names(circular_parameters[[name]]), function(p) reformulate("1", p)))
 }
 
+# For X = N + E, P(X > x) = P(N > x) + tau * f_X(x).
+exg_reference <- function(x, mu, sigma, tau, lower = -Inf, density = FALSE) {
+  z <- (c(lower, pmax(lower, x)) - mu) / sigma
+  ratio <- sigma / tau
+  mass <- exp(ratio * (ratio / 2 - z) + pnorm(z - ratio, log.p = TRUE))
+  mass[z == -Inf] <- 0
+  survival <- pnorm(-z) + mass
+  if (density) return((x > lower) * mass[-1] / (tau * survival[1]))
+  survival[-1] / survival[1]
+}
+
 # For the two-runner fixtures, integrate over the winning go time. The
 # production integral instead conditions on the stop time.
 ss_response_density <- function(t, p, model, winner) {
   w <- p[winner, ]
   other <- p[3 - winner, ]
-  exg <- function(x, mu, sigma, tau, lower, density = FALSE) {
-    # For X = N + E, P(X > x) = P(N > x) + tau * f_X(x).
-    z <- (c(lower, pmax(lower, x)) - mu) / sigma
-    ratio <- sigma / tau
-    mass <- exp(ratio * (ratio / 2 - z) + pnorm(z - ratio, log.p = TRUE))
-    survival <- pnorm(-z) + mass
-    pdf <- mass / tau
-    if (density) return((x > lower) * pdf[-1] / survival[1])
-    survival[-1] / survival[1]
-  }
   if ("v" %in% names(w)) {
     wald <- function(fun, runner) {
       q <- p[rep(runner, length(t)), , drop = FALSE]
@@ -48,13 +49,19 @@ ss_response_density <- function(t, p, model, winner) {
     }
     go <- wald(dWald, winner) * (1 - wald(pWald, 3 - winner))
   } else {
-    go <- exg(t, w["mu"], w["sigma"], w["tau"], w["exg_lb"], TRUE) *
-      exg(t, other["mu"], other["sigma"], other["tau"], other["exg_lb"])
+    go <- exg_reference(t, w["mu"], w["sigma"], w["tau"], w["exg_lb"], TRUE) *
+      exg_reference(t, other["mu"], other["sigma"], other["tau"], other["exg_lb"])
   }
   go <- go * (1 - w["gf"])
   if (is.infinite(w["SSD"])) return(go)
   st <- t - w["SSD"]
-  survival <- exg(st, w["muS"], w["sigmaS"], w["tauS"], w["exgS_lb"])
+  survival <- switch(model$ss_info$stop_family,
+    exgaussian = exg_reference(st, w["muS"], w["sigmaS"], w["tauS"], w["exgS_lb"]),
+    lognormal = plnorm(st, w["meanlogS"], w["sdlogS"], lower.tail = FALSE),
+    weibull = pweibull(st, w["shapeS"], w["scaleS"], lower.tail = FALSE),
+    normal = pnorm(pmax(st, w["normS_lb"]), w["muS"], w["sigmaS"], lower.tail = FALSE) /
+      pnorm(w["normS_lb"], w["muS"], w["sigmaS"], lower.tail = FALSE)
+  )
   go * (w["tf"] + (1 - w["tf"]) * survival)
 }
 

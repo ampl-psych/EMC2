@@ -190,7 +190,8 @@ profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_mi
   }
   dadm <- dots$dadm
   if (is.null(dadm)) {
-    dadm <- design_model(data, design, verbose = FALSE)
+    dadm <- design_model(data, design, verbose = FALSE,
+                         compress = !is_stop_signal_model(design$model()))
   }
   model <- attr(dadm, "model")
   if (is.null(model)) model <- design$model

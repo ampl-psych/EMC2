@@ -186,9 +186,13 @@ get_pars_oo <- function(p, dadm, model,
   out
 }
 
-get_pars_matrix_oo <- function(p_vector, dadm, model, return_all_pars=FALSE) {
+get_pars_matrix_oo <- function(p_vector, dadm, model, return_all_pars=FALSE,
+                               allow_missing_ssd = FALSE) {
   model_list <- .oo_model_list(model)
   pars <- get_pars_oo(p_vector, dadm, model_list, return_all_pars=return_all_pars)
+  if (allow_missing_ssd && is.null(dadm$SSD) && is_stop_signal_model(model_list)) {
+    dadm$SSD <- Inf
+  }
   pars <- model_list$Ttransform(pars, dadm)
   # pars <- add_bound(pars, model_list$bound, dadm$lR) # now handled in get_pars_wrapper
   .oo_reorder_public_pars(pars, model_list)
