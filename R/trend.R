@@ -765,7 +765,8 @@ register_kernel <- function(kernel_parameters, file, transforms = NULL){
     }
   }
 
-  compiled <- compile_emc2_cpp(file = file)
+  compiled <- new.env(parent = baseenv())
+  Rcpp::sourceCpp(file, env = compiled)
   maker <- ls(compiled, pattern = "^EMC2_make_.+_ptr$")
   if (length(maker) != 1L)
     stop("Export one kernel pointer with EMC2_MAKE_PTR(name).")

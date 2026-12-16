@@ -1,5 +1,10 @@
 test_that("a compiled normal likelihood agrees with R before and after resuming a fit", {
   withr::local_seed(42)
+  # Source tests use the checkout's headers. Rcpp finds installed headers itself.
+  include <- file.path(find.package("EMC2"), "inst", "include")
+  if (dir.exists(include))
+    withr::local_envvar(c(PKG_CPPFLAGS = paste0("-I", shQuote(include))), action = "prefix")
+
   source <- system.file("examples", "normal_likelihood.cpp", package = "EMC2", mustWork = TRUE)
   model <- custom_model(source, c("mu", "log_sd"), pointwise = TRUE)
   dat <- data.frame(subjects = factor(rep(1:2, 4)), y = c(-1.2, .3, -.7, .8, -.7, 1.1, .4, 2))
