@@ -52,7 +52,7 @@ test_that("stop probabilities resolve narrow peaks, long tails and deadlines", {
       }
     }
     p <- c(g, params, SSD = .2)
-    type <- stop_signal(go, stop)$c_name
+    type <- ss_backends[[go]][[stop]]
     expected <- ss_reference_stop_probability(stop, p, survivor, upper)
     actual <- ss_stop_probability(rbind(p, p), 2L, type, upper)
     tolerance <- if (stop == "exgaussian") 1.2e-7 else 1e-7

@@ -11,7 +11,8 @@ ss_test_data <- function() {
 }
 
 ss_test_design <- function(go = "exgaussian", stop = "exgaussian",
-                           model = stop_signal(go, stop), subjects = 1, ...) {
+                           model = if (go == "racing_diffusion") ss_model(go, stop) else
+                             stop_signal(go, stop), subjects = 1, ...) {
   go_formula <- switch(go,
     exgaussian = list(mu ~ lM, sigma ~ 1, tau ~ 1),
     racing_diffusion = list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1, s ~ 1))

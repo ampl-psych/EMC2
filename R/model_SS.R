@@ -321,17 +321,15 @@ ss_model_ttransform <- function(go, model_label) {
 #'
 #' Creates a stop-signal race model by combining a go runner with a stop runner.
 #'
-#' @param go Character string. Go-runner family: `"exgaussian"` or
-#'   `"racing_diffusion"`. The default is `"exgaussian"`.
+#' @param go Character string. Go-runner family. Currently only `"exgaussian"`
+#'   is supported.
 #' @param stop Character string. Stop-runner family: `"exgaussian"`,
 #'   `"lognormal"`, `"weibull"`, or `"normal"`. The default is `"exgaussian"`.
 #'
 #' @details
 #'
 #' The default model is `stop_signal(go = "exgaussian", stop = "exgaussian")`,
-#' which is equivalent to `SSEXG()`. The hybrid racing-diffusion /
-#' ex-Gaussian model `stop_signal(go = "racing_diffusion",
-#' stop = "exgaussian")` is equivalent to `SSRDEX()`.
+#' which is equivalent to `SSEXG()`.
 #'
 #' A stop-signal model is represented as a race between stochastic finishing
 #' times. On go trials, only the go runner is triggered. On stop trials, the go
@@ -347,7 +345,6 @@ ss_model_ttransform <- function(go, model_label) {
 #' | **Family** | **Parameters** | **Interpretation** |
 #' |-----------|----------------|--------------------|
 #' | `"exgaussian"` | `mu`, `sigma`, `tau`, `exg_lb` | Descriptive ex-Gaussian go finish-time distribution. `mu` is the mean of the Gaussian component, `sigma` is the standard deviation of the Gaussian component, `tau` is the mean of the exponential component, and `exg_lb` is the lower bound used for truncation. See `SSEXG()` for the full parameter description. |
-#' | `"racing_diffusion"` | `v`, `B`, `A`, `t0`, `s` | Racing-diffusion go process. `v` is the evidence-accumulation rate, `A` is between-trial variation in start point, `B` is the distance from `A` to the response threshold, `t0` is non-decision time, and `s` is within-trial drift-rate standard deviation. See `SSRDEX()` for the full parameter description. |
 #'
 #' The stop runner can be:
 #'
@@ -377,11 +374,18 @@ ss_model_ttransform <- function(go, model_label) {
 #' Default values are used for parameters that are not explicitly listed in the
 #' `formula` argument of [design()]. They can be inspected with, for example,
 #' `stop_signal()$p_types`, `stop_signal(stop = "lognormal")$p_types`, or
-#' `stop_signal(go = "racing_diffusion", stop = "weibull")$p_types`.
+#' `stop_signal(stop = "weibull")$p_types`.
 #'
 #' @return A model list with all the necessary functions to sample.
 #' @export
 stop_signal <- function(
+    go = "exgaussian",
+    stop = c("exgaussian", "lognormal", "weibull", "normal")
+) {
+  ss_model(match.arg(go), stop)
+}
+
+ss_model <- function(
     go = c("exgaussian", "racing_diffusion"),
     stop = c("exgaussian", "lognormal", "weibull", "normal")
 ) {
@@ -670,5 +674,5 @@ SSEXG <- function() {
 #' @return A model list with all the necessary functions to sample
 #' @export
 SSRDEX <- function() {
-  stop_signal(go = "racing_diffusion", stop = "exgaussian")
+  ss_model(go = "racing_diffusion", stop = "exgaussian")
 }
