@@ -381,12 +381,10 @@ make_data <- function(parameters,design = NULL,n_trials=NULL,data=NULL,expand=1,
     acc_funs <- vapply(design_in$Ffunctions, uses_accumulator, logical(1))
     design_in$Ffunctions <- design_in$Ffunctions[!acc_funs]
 
-    is_stop_signal <- is_stop_signal_model(model())
-
     data <- minimal_design(
       design_in,
       covariates = list(...)$covariates,
-      do_functions = !is_stop_signal,
+      do_functions = FALSE,
       drop_subjects = F,
       n_trials = n_trials,
       add_acc = FALSE,
