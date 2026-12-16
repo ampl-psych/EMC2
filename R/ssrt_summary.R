@@ -98,6 +98,7 @@
 #' sensitivity flag, not a numerical-error test. The detailed `tail_dominated`
 #' column records the flag for `ssrt_mean`; it is NA for other quantities or
 #' when no finite draws are available.
+#' @export
 ssrt_summary <- function(emc,
                          level = c("population", "individual", "condition"),
                          probs = c(0.025, 0.5, 0.975),

@@ -995,6 +995,7 @@ make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signa
 #' `stop_signal(go = "racing_diffusion", stop = "weibull")$p_types`.
 #'
 #' @return A model list with all the necessary functions to sample.
+#' @export
 stop_signal <- function(
     go = c("exgaussian", "racing_diffusion"),
     stop = c("exgaussian", "lognormal", "weibull", "normal"),
@@ -1493,6 +1494,7 @@ rSSexGaussianWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
 #' Verbruggen, F., Aron, A. R., Band, G. P., Beste, C., Bissett, P. G., Brockett, A. T., ... & Boehler, C. N. (2019). A consensus guide to capturing the ability to inhibit actions and impulsive behaviors in the stop-signal task. *elife*, *8*, e46323. \doi{10.7554/eLife.46323}
 #'
 #' @return A model list with all the necessary functions to sample
+#' @export
 SSEXG <- function(exgaussian_approximation = NULL) {
   stop_signal(
     go = "exgaussian",
@@ -1846,6 +1848,7 @@ rSShybridWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
 #' Tanis, C. C., Heathcote, A., Zrubka, M., & Matzke, D. (2024). A hybrid approach to dynamic cognitive psychometrics: Dynamic cognitive psychometrics. *Behavior Research Methods*, *56*(6), 5647-5666. \doi{10.3758/s13428-023-02295-y}
 #'
 #' @return A model list with all the necessary functions to sample
+#' @export
 SSRDEX <- function(exgaussian_approximation = NULL) {
   stop_signal(
     go = "racing_diffusion",
