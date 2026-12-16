@@ -506,6 +506,21 @@ rSS <- function(data, pars, go_sampler, stop_sampler) {
   out
 }
 
+# Saved stop-dist fits call these names with an extra 'ok' argument.
+ss_saved_rfun <- function(go, stop = "exgaussian") {
+  simulate <- ss_model(go, stop)$rfun
+  function(data, pars, ok = NULL) simulate(data, pars)
+}
+
+rSSexGaussian        <- ss_saved_rfun("exgaussian")
+rSSexGaussianLNormal <- ss_saved_rfun("exgaussian", "lognormal")
+rSSexGaussianNormal  <- ss_saved_rfun("exgaussian", "normal")
+rSSexGaussianWeibull <- ss_saved_rfun("exgaussian", "weibull")
+rSShybrid            <- ss_saved_rfun("racing_diffusion")
+rSShybridLNormal     <- ss_saved_rfun("racing_diffusion", "lognormal")
+rSShybridNormal      <- ss_saved_rfun("racing_diffusion", "normal")
+rSShybridWeibull     <- ss_saved_rfun("racing_diffusion", "weibull")
+
 #' The ex-Gaussian race model of the stop signal task
 #'
 #' Model file to estimate the ex-Gaussian race model of stop signal task data in EMC2.
