@@ -156,7 +156,7 @@ ssrt_summary <- function(emc,
   n_population <- as.integer(n_population)
   info <- ssrt_model_info(emc)
   trend <- get_design(emc)[[1]]$model()$trend
-  stop_parameters <- info$stop_columns
+  stop_parameters <- info$stop_parameters
   has_stop_trend <- any(vapply(trend$bases, function(base) {
     base$target_parameter %in% stop_parameters ||
       (identical(base$phase, "premap") &&
@@ -313,13 +313,16 @@ ssrt_model_info <- function(emc) {
   }
   info <- model$ss_info
   lb <- intersect(c("exgS_lb", "normS_lb"), names(model$p_types))
-  if (length(lb)) {
-    value <- if (lb %in% names(design$constants)) design$constants[lb] else model$p_types[lb]
-    info[[lb]] <- do_transform(rbind(value), model$transform)[1L]
+  info$stop_parameters <- c(info$stop_parameters, lb)
+  fixed <- design$constants[intersect(info$stop_parameters, names(design$constants))]
+  if (length(fixed)) {
+    # Constants enter after the pre-transform. Map them once for all draws.
+    fixed[] <- do_transform(rbind(fixed), model$transform)
+    info$fixed <- fixed
   }
-  info$stop_columns <- c(info$stop_parameters, lb)
+  info$sampled <- setdiff(info$stop_parameters, names(fixed))
   info$transforms <- Filter(function(x) {
-    any(x$func[info$stop_columns] != "identity", na.rm = TRUE)
+    any(x$func[info$sampled] != "identity", na.rm = TRUE)
   }, list(model$pre_transform, model$transform))
   info
 }
@@ -358,8 +361,9 @@ ssrt_has_stop_parameter_effects <- function(emc, info) {
 ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   # Condition summaries already use the mapped parameters from par_data_map().
   if (!natural_scale) {
-    pars <- pars[, intersect(info$stop_columns, colnames(pars)), drop = FALSE]
+    pars <- pars[, intersect(info$sampled, colnames(pars)), drop = FALSE]
     for (transform in info$transforms) pars <- do_transform(pars, transform)
+    pars <- add_constants(pars, info$fixed)
   }
   pars <- as.data.frame(pars, check.names = FALSE)
   stop_family <- info$stop_family
@@ -370,8 +374,7 @@ ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   }
 
   if (identical(stop_family, "exgaussian")) {
-    lb <- if ("exgS_lb" %in% names(pars)) pars$exgS_lb else info$exgS_lb
-    out <- ssrt_exgaussian_lower_truncated_moments(pars$muS, pars$sigmaS, pars$tauS, lb)
+    out <- ssrt_exgaussian_lower_truncated_moments(pars$muS, pars$sigmaS, pars$tauS, pars$exgS_lb)
     out$method <- "lower_truncated_exgaussian_analytic"
     return(out)
   }
@@ -390,8 +393,7 @@ ssrt_compute_moments <- function(pars, info, natural_scale = FALSE) {
   }
 
   if (identical(stop_family, "normal")) {
-    lb <- if ("normS_lb" %in% names(pars)) pars$normS_lb else info$normS_lb
-    out <- ssrt_normal_lower_truncated_moments(pars$muS, pars$sigmaS, lb)
+    out <- ssrt_normal_lower_truncated_moments(pars$muS, pars$sigmaS, pars$normS_lb)
     out$method <- "lower_truncated_normal_analytic"
     return(out)
   }
@@ -536,7 +538,8 @@ ssrt_summary_individual <- function(emc, info, probs, stage, thin, filter,
 
   subjects <- dimnames(alpha)[[2]]
   out <- lapply(seq_along(subjects), function(i) {
-    pars <- t(alpha[, i, , drop = FALSE][, 1, ])
+    pars <- matrix(alpha[, i, ], ncol = dim(alpha)[1], byrow = TRUE,
+                   dimnames = list(NULL, dimnames(alpha)[[1]]))
     moments <- ssrt_compute_moments(pars, info)
     summary <- ssrt_summarize_draws(moments, probs)
     cbind(
@@ -744,7 +747,7 @@ ssrt_population_alpha_draws <- function(emc, stage, n_population, thin, filter,
     alpha[, , i] <- t(mvtnorm::rmvnorm(
       n_population,
       mean = mu[par_names, i],
-      sigma = Sigma[, , i]
+      sigma = as.matrix(Sigma[, , i])
     ))
   }
 
@@ -948,8 +951,7 @@ ssrt_summary_population <- function(emc, info, probs, stage, n_population,
          call. = FALSE)
   }
 
-  required <- info$stop_parameters
-  missing <- setdiff(required, intersect(rownames(mu), dimnames(Sigma)[[1]]))
+  missing <- setdiff(info$sampled, intersect(rownames(mu), dimnames(Sigma)[[1]]))
   if (length(missing)) {
     stop("Population SSRT summaries require stop parameters to be directly ",
          "sampled population parameters. Missing: ",
@@ -970,7 +972,7 @@ ssrt_summary_population <- function(emc, info, probs, stage, n_population,
     pop_pars <- mvtnorm::rmvnorm(
       n_population,
       mean = mu[par_names, i],
-      sigma = Sigma[, , i]
+      sigma = as.matrix(Sigma[, , i])
     )
     colnames(pop_pars) <- par_names
     moments <- ssrt_compute_moments(pop_pars, info)
