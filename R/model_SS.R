@@ -209,152 +209,6 @@ apply_grouped_staircase <- function(dts, staircase, accST = NULL) {
   res
 }
 
-
-
-
-
-
-#### Single exGaussian functions ----
-
-
-dexGaussian <- function(rt,pars)
-  # exGaussian pdf. Optional approximation thresholds are off by default.
-{
-  shifted_exp_sigma <- if ("exg_shifted_exp_sigma" %in% colnames(pars)) {
-    pars[, "exg_shifted_exp_sigma"]
-  } else {
-    rep(0, nrow(pars))
-  }
-  normal_ratio <- if ("exg_normal_ratio" %in% colnames(pars)) {
-    pars[, "exg_normal_ratio"]
-  } else {
-    rep(0, nrow(pars))
-  }
-
-  isexp <- shifted_exp_sigma > 0 & pars[,"sigma"] < shifted_exp_sigma
-  rt[isexp] <- dexp(rt[isexp]-pars[isexp,"mu"],1/pars[isexp,"tau"])
-  isnorm <- !isexp & normal_ratio > 0 & pars[,"tau"] < normal_ratio * pars[,"sigma"]
-  rt[isnorm] <- dnorm(rt[isnorm], mean = pars[isnorm,"mu"],
-                      sd = pars[isnorm,"sigma"])
-  isexg <- !(isexp | isnorm)
-  if (any(isexg)) {
-    s2 <- pars[isexg,"sigma"]^2
-    z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
-    rt[isexg] <- exp(
-      pnorm(z/pars[isexg,"sigma"], log.p = TRUE) -
-        log(pars[isexg,"tau"]) -
-        (z + (s2/(2 *  pars[isexg,"tau"])))/pars[isexg,"tau"]
-    )
-  }
-  rt
-}
-
-pexGaussian <- function(rt,pars)
-  # exGaussian cdf. Optional approximation thresholds are off by default.
-{
-  shifted_exp_sigma <- if ("exg_shifted_exp_sigma" %in% colnames(pars)) {
-    pars[, "exg_shifted_exp_sigma"]
-  } else {
-    rep(0, nrow(pars))
-  }
-  normal_ratio <- if ("exg_normal_ratio" %in% colnames(pars)) {
-    pars[, "exg_normal_ratio"]
-  } else {
-    rep(0, nrow(pars))
-  }
-
-  isexp <- shifted_exp_sigma > 0 & pars[,"sigma"] < shifted_exp_sigma
-  rt[isexp] <- pexp(rt[isexp]-pars[isexp,"mu"],1/pars[isexp,"tau"])
-  isnorm <- !isexp & normal_ratio > 0 & pars[,"tau"] < normal_ratio * pars[,"sigma"]
-  rt[isnorm] <- pnorm(rt[isnorm], mean = pars[isnorm,"mu"],
-                      sd = pars[isnorm,"sigma"])
-  isexg <- !(isexp | isnorm)
-  if (any(isexg)) {
-    s2 <- pars[isexg,"sigma"]^2
-    z <- rt[isexg] - pars[isexg,"mu"] - (s2/pars[isexg,"tau"])
-    rt[isexg] <-
-      pnorm((rt[isexg] - pars[isexg,"mu"])/pars[isexg,"sigma"]) -
-      exp(pnorm(z/pars[isexg,"sigma"], log.p = TRUE) +
-            ((pars[isexg,"mu"] + (s2/pars[isexg,"tau"]))^2 - (pars[isexg,"mu"]^2) -
-               2 * rt[isexg] * (s2/pars[isexg,"tau"]))/(2 * s2))
-  }
-  rt
-}
-
-# following adapted from code released with Tanis et al. (2024)
-# https://osf.io/u3k5f/
-# DynamicCognitivePsychometrics/dmc/models/WALD-SSEXG/dists.R: functions dEXG and pEXG
-# for simplicity assuming no upper truncation
-
-dtexGaussian <- function(rt,pars) {
-  out <- Fa <- numeric(length(rt))
-  a <- pars[,"exg_lb"]
-  ok <- (rt>a) & (rt<Inf) & (a<Inf)
-  a_real <- (a>-Inf)
-  Fa[ok & a_real] <- pexGaussian(a[ok & a_real], pars[ok & a_real,,drop=FALSE])
-  normaliser <- 1 - Fa
-  out[ok] <- dexGaussian(rt[ok], pars[ok,,drop=FALSE]) / normaliser[ok]
-  return(out)
-}
-
-ptexGaussian <- function(rt,pars) {
-  out <- Fa <- numeric(length(rt))
-  a <- pars[,"exg_lb"]
-  ok <- (rt>a) & (rt<Inf) & (a<Inf)
-  out[rt==Inf] <- 1
-  a_real <- (a>-Inf)
-  Fa[ok & a_real] <- pexGaussian(a[ok & a_real], pars[ok & a_real,,drop=FALSE])
-  normaliser <- 1 - Fa
-  out[ok] <- (pexGaussian(rt[ok], pars[ok,,drop=FALSE]) - Fa[ok]) / normaliser[ok]
-  return(out)
-}
-
-
-#### Go Single ExGaussian ----
-
-# Go cdf/pdf (strips out NAs and calls d/pexGaussian)
-# Is stripping out rt NAs really necessary?
-
-dtexGaussianG <- function(rt,pars)
-{
-  out <- numeric(length(rt))
-  ok <- !is.na(rt)
-  out[ok] <- dtexGaussian(rt[ok],pars[ok,,drop=FALSE])
-  out
-}
-
-ptexGaussianG <- function(rt,pars)
-{
-  out <- numeric(length(rt))
-  ok <- !is.na(rt)
-  out[ok] <- ptexGaussian(rt[ok],pars[ok,,drop=FALSE])
-  out
-}
-
-
-
-#### Stop Single ExGaussian ----
-dtexGaussianS <- function(rt,pars)
-{
-  rt <- rt - pars[,"SSD"]
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="muS"] <- "mu"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="sigmaS"] <- "sigma"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="tauS"] <- "tau"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="exgS_lb"] <- "exg_lb"
-  dtexGaussian(rt,pars)
-}
-
-
-ptexGaussianS <- function(rt,pars)
-{
-  rt <- rt - pars[,"SSD"]
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="muS"] <- "mu"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="sigmaS"] <- "sigma"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="tauS"] <- "tau"
-  dimnames(pars)[[2]][dimnames(pars)[[2]]=="exgS_lb"] <- "exg_lb"
-  ptexGaussian(rt,pars)
-}
-
 validate_exgaussian_approximation <- function(exgaussian_approximation) {
   if (is.null(exgaussian_approximation)) {
     return(c(exg_normal_ratio = 0, exg_shifted_exp_sigma = 0))
@@ -396,38 +250,6 @@ validate_exgaussian_approximation <- function(exgaussian_approximation) {
 }
 
 
-#### Stop Single Lognormal ----
-dlnormalS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  ok <- (st > 0) & is.finite(st)
-  ok[is.na(ok)] <- FALSE
-  out[ok] <- stats::dlnorm(
-    st[ok],
-    meanlog = pars[ok, "meanlogS"],
-    sdlog = pars[ok, "sdlogS"]
-  )
-  out
-}
-
-
-plnormalS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  out[is.infinite(st) & st > 0] <- 1
-  ok <- (st > 0) & is.finite(st)
-  ok[is.na(ok)] <- FALSE
-  out[ok] <- stats::plnorm(
-    st[ok],
-    meanlog = pars[ok, "meanlogS"],
-    sdlog = pars[ok, "sdlogS"]
-  )
-  out
-}
-
-
 ss_lnormal_stop_spec <- function() {
   list(
     family = "lognormal",
@@ -436,14 +258,6 @@ ss_lnormal_stop_spec <- function() {
     p_types = c(meanlogS = log(.3), sdlogS = log(.25)),
     transform = c(meanlogS = "identity", sdlogS = "exp"),
     minmax = cbind(meanlogS = c(-Inf, Inf), sdlogS = c(1e-4, 3)),
-    dfun = function(rt, pars) {
-      parsS <- pars[, c("meanlogS", "sdlogS", "SSD"), drop = FALSE]
-      dlnormalS(rt, parsS)
-    },
-    pfun = function(rt, pars) {
-      parsS <- pars[, c("meanlogS", "sdlogS", "SSD"), drop = FALSE]
-      plnormalS(rt, parsS)
-    },
     rfun = function(n, stop_pars) {
       stats::rlnorm(n, meanlog = stop_pars[, "meanlogS"], sdlog = stop_pars[, "sdlogS"])
     },
@@ -455,48 +269,6 @@ ss_lnormal_stop_spec <- function() {
              exp(2 * pars[, "meanlogS"] + pars[, "sdlogS"]^2))
     }
   )
-}
-
-
-#### Stop Single Normal ----
-dtnormalS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  lb <- pars[, "normS_lb"]
-  ok <- (st > lb) & is.finite(st) & pars[, "sigmaS"] > 0
-  ok[is.na(ok)] <- FALSE
-  if (any(ok)) {
-    normalizer <- stats::pnorm(
-      lb[ok],
-      mean = pars[ok, "muS"],
-      sd = pars[ok, "sigmaS"],
-      lower.tail = FALSE
-    )
-    out[ok] <- stats::dnorm(
-      st[ok],
-      mean = pars[ok, "muS"],
-      sd = pars[ok, "sigmaS"]
-    ) / normalizer
-  }
-  out
-}
-
-
-ptnormalS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  lb <- pars[, "normS_lb"]
-  out[is.infinite(st) & st > 0] <- 1
-  ok <- (st > lb) & is.finite(st) & pars[, "sigmaS"] > 0
-  ok[is.na(ok)] <- FALSE
-  if (any(ok)) {
-    lower <- stats::pnorm(lb[ok], mean = pars[ok, "muS"], sd = pars[ok, "sigmaS"])
-    upper <- stats::pnorm(st[ok], mean = pars[ok, "muS"], sd = pars[ok, "sigmaS"])
-    out[ok] <- (upper - lower) / (1 - lower)
-  }
-  pmin(pmax(out, 0), 1)
 }
 
 
@@ -532,14 +304,6 @@ ss_normal_stop_spec <- function() {
     tail_transform = c(normS_lb = "identity"),
     tail_minmax = cbind(normS_lb = c(-Inf, Inf)),
     tail_exception = c(normS_lb = -Inf),
-    dfun = function(rt, pars) {
-      parsS <- pars[, c("muS", "sigmaS", "SSD", "normS_lb"), drop = FALSE]
-      dtnormalS(rt, parsS)
-    },
-    pfun = function(rt, pars) {
-      parsS <- pars[, c("muS", "sigmaS", "SSD", "normS_lb"), drop = FALSE]
-      ptnormalS(rt, parsS)
-    },
     rfun = function(n, stop_pars) {
       lower_p <- stats::pnorm(
         stop_pars[, "normS_lb"],
@@ -568,38 +332,6 @@ ss_normal_stop_spec <- function() {
 }
 
 
-#### Stop Single Weibull ----
-dweibullS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  ok <- (st > 0) & is.finite(st)
-  ok[is.na(ok)] <- FALSE
-  out[ok] <- stats::dweibull(
-    st[ok],
-    shape = pars[ok, "shapeS"],
-    scale = pars[ok, "scaleS"]
-  )
-  out
-}
-
-
-pweibullS <- function(rt, pars)
-{
-  st <- rt - pars[, "SSD"]
-  out <- numeric(length(st))
-  out[is.infinite(st) & st > 0] <- 1
-  ok <- (st > 0) & is.finite(st)
-  ok[is.na(ok)] <- FALSE
-  out[ok] <- stats::pweibull(
-    st[ok],
-    shape = pars[ok, "shapeS"],
-    scale = pars[ok, "scaleS"]
-  )
-  out
-}
-
-
 ss_weibull_stop_spec <- function() {
   list(
     family = "weibull",
@@ -608,14 +340,6 @@ ss_weibull_stop_spec <- function() {
     p_types = c(shapeS = log(2), scaleS = log(.25)),
     transform = c(shapeS = "exp", scaleS = "exp"),
     minmax = cbind(shapeS = c(1e-4, Inf), scaleS = c(1e-4, Inf)),
-    dfun = function(rt, pars) {
-      parsS <- pars[, c("shapeS", "scaleS", "SSD"), drop = FALSE]
-      dweibullS(rt, parsS)
-    },
-    pfun = function(rt, pars) {
-      parsS <- pars[, c("shapeS", "scaleS", "SSD"), drop = FALSE]
-      pweibullS(rt, parsS)
-    },
     rfun = function(n, stop_pars) {
       stats::rweibull(n, shape = stop_pars[, "shapeS"], scale = stop_pars[, "scaleS"])
     },
@@ -646,20 +370,6 @@ ss_exgaussian_stop_spec <- function(exg_approximation = c(
     tail_transform = c(exgS_lb = "identity"),
     tail_minmax = cbind(exgS_lb = c(-Inf, Inf)),
     tail_exception = c(exgS_lb = -Inf),
-    dfun = function(rt, pars) {
-      parsS <- pars[, c(
-        "muS", "sigmaS", "tauS", "SSD", "exgS_lb",
-        "exg_normal_ratio", "exg_shifted_exp_sigma"
-      ), drop = FALSE]
-      dtexGaussianS(rt, parsS)
-    },
-    pfun = function(rt, pars) {
-      parsS <- pars[, c(
-        "muS", "sigmaS", "tauS", "SSD", "exgS_lb",
-        "exg_normal_ratio", "exg_shifted_exp_sigma"
-      ), drop = FALSE]
-      ptexGaussianS(rt, parsS)
-    },
     approximation_p_types = exg_approximation,
     approximation_transform = c(
       exg_normal_ratio = "identity",
@@ -728,9 +438,7 @@ ss_go_spec <- function(go, exg_approximation = c(
       approximation_exception = c(
         exg_normal_ratio = 0,
         exg_shifted_exp_sigma = 0
-      ),
-      dfun = function(rt, pars) dtexGaussianG(rt, pars),
-      pfun = function(rt, pars) ptexGaussianG(rt, pars)
+      )
     ),
     racing_diffusion = list(
       family = "racing_diffusion",
@@ -742,9 +450,7 @@ ss_go_spec <- function(go, exg_approximation = c(
         v = c(1e-3, Inf), B = c(0, Inf), A = c(1e-4, Inf),
         t0 = c(0.05, Inf), s = c(0, Inf)
       ),
-      exception = c(v = 0, A = 0),
-      dfun = function(rt, pars) dRDM(rt, pars),
-      pfun = function(rt, pars) pRDM(rt, pars)
+      exception = c(v = 0, A = 0)
     )
   )
 }
@@ -890,10 +596,6 @@ make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signa
     transform = list(func = transform),
     bound = list(minmax = minmax, exception = exception),
     Ttransform = ss_model_ttransform(go_spec, model_label),
-    dfunG = go_spec$dfun,
-    pfunG = go_spec$pfun,
-    dfunS = stop_spec$dfun,
-    pfunS = stop_spec$pfun,
     rfun = ss_model_rfun(go_spec, stop_spec),
     ss_info = list(
       go_family = go_spec$family,

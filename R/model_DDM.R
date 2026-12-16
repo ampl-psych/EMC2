@@ -83,31 +83,6 @@ rDDM <- function(R,pars,ok=rep(TRUE,length(R)), precision=5e-3)
   return(out)
 }
 
-
-dDDM <- function(rt,R,pars,precision=5e-3)
-  # DDM density for response factor R with rt
-  # lower is mapped to first level of R and upper to second
-  # test
-  # pars=cbind.data.frame(a=c(1,1),v=c(-1,1),t0=c(.2,.2),z=c(.5,.5),d=c(0,0),
-  #                       sz=c(0,0),sv=c(0,0),st0=c(0,0),s=c(1,1))
-  # R <- factor(c("left","right")); rt=c(1,1)
-{
-  levels(R) <- c("lower","upper")
-  res <- WienR::dWDM(rt, response=as.character(R), a = pars[,"a"]/pars[, "s"], v = pars[,"v"]/pars[, "s"], t0 = pars[,"t0"], w = pars[,"Z"],
-       sw = pars[,"SZ"], sv = pars[,"sv"]/pars[, "s"],st0 = pars[,"st0"], precision = precision)$value
-  return(res)
-}
-
-pDDM <- function(rt,R,pars,precision=5e-3)
-  # DDM cdf for response factor R with rt
-  # lower is mapped to first level of R and upper to second
-{
-  levels(R) <- c("lower","upper")
-  WienR::pWDM(rt, response=as.character(R), a = pars[,"a"]/pars[, "s"], v = pars[,"v"]/pars[, "s"], t0 = pars[,"t0"], w = pars[,"Z"],
-              sw = pars[,"SZ"], sv = pars[,"sv"]/pars[, "s"],st0 = pars[,"st0"], precision = precision)$value
-}
-
-
 #' The Diffusion Decision Model
 #'
 #' Model file to estimate the Diffusion Decision Model (DDM) in EMC2.
@@ -170,10 +145,6 @@ DDM <- function(){
       pars
     },
     # Random function
-    rfun=function(data=NULL,pars) rDDM(data$R,pars, attr(pars, "ok")),
-    # Density function (PDF)
-    dfun=function(rt,R,pars) dDDM(rt,R,pars),
-    # Probability function (CDF)
-    pfun=function(rt,R,pars) pDDM(rt,R,pars)
+    rfun=function(data=NULL,pars) rDDM(data$R,pars, attr(pars, "ok"))
   )
 }

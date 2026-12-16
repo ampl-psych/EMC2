@@ -101,7 +101,7 @@ test_that("SSEXG: staircase SSDs survive into the dadm and compression is invari
   expect_equal(llF[["cpp"]], llF[["reference"]], tolerance = 1e-8)
 })
 
-test_that("censored RDM (non-SS) likelihood is compression invariant and matches R", {
+test_that("censored RDM (non-SS) likelihood is compression invariant and matches Wald probabilities", {
   des <- ss_design(RDM, formula = list(v ~ lM, B ~ 1, A ~ 1, t0 ~ 1))
   p <- p_vec(des, c(log(3), log(1), log(1), log(0.5), log(0.2)))
   set.seed(5)
@@ -117,26 +117,20 @@ test_that("censored RDM (non-SS) likelihood is compression invariant and matches
   }
   llF <- ll_of(FALSE); llT <- ll_of(TRUE)
   expect_equal(llF$ll, llT$ll, tolerance = 1e-10)
-  # hand computation: observed = pdf(winner) * S(losers); code 1 = 1 - S_race(LC);
-  # code 2 = S_race(UC)
+  # Both runners have the same fixed Wald parameters in this design.
   dadm <- llF$dadm
-  pars <- get_pars_matrix_oo(p, dadm, des$model())
-  nacc <- 2; n_tr <- nrow(dadm) / nacc
-  ll_r <- numeric(n_tr)
-  for (t in seq_len(n_tr)) {
-    rows <- ((t - 1) * nacc + 1):(t * nacc)
-    P <- pars[rows, , drop = FALSE]
-    miss <- dadm$missingness[rows[1]]
-    if (is.na(miss)) {
-      w <- dadm$winner[rows]
-      ll_r[t] <- log(dRDM(dadm$rt[rows[1]], P[w, , drop = FALSE])) +
-        sum(log(1 - pRDM(dadm$rt[rows[1]], P[!w, , drop = FALSE])))
-    } else if (miss == 2L) {
-      ll_r[t] <- log(prod(1 - pRDM(rep(dadm$UC[rows[1]], nacc), P)))
-    } else if (miss == 1L) {
-      ll_r[t] <- log(1 - prod(1 - pRDM(rep(dadm$LC[rows[1]], nacc), P)))
-    }
-  }
+  rows <- seq(1L, nrow(dadm), by = 2L)
+  rt <- dadm$rt[rows]
+  missing <- dadm$missingness[rows]
+  observed <- rt[is.na(missing)]
+  v <- rep(3, length(observed))
+  B <- rep(1, length(observed))
+  A <- rep(.5, length(observed))
+  t0 <- rep(.2, length(observed))
+  ll_r <- log(dWald(observed, v, B, A, t0)) + log1p(-pWald(observed, v, B, A, t0))
+  early <- 1 - (1 - pWald(.4, 3, 1, .5, .2))^2
+  late <- (1 - pWald(.85, 3, 1, .5, .2))^2
+  ll_r <- c(ll_r, rep(log(early), sum(missing %in% 1L)), rep(log(late), sum(missing %in% 2L)))
   expect_equal(sum(pmax(ll_r, log(1e-10))), llF$ll, tolerance = 1e-10)
 })
 
