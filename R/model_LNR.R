@@ -1,23 +1,3 @@
-
-dLNR <- function(rt,pars){
-  rt <- rt - pars[,"t0"]
-  out <- numeric(length(rt))
-  ok <- rt > 0
-  ok[is.na(ok) | is.infinite(rt)] <- FALSE
-  out[ok] <- stats::dlnorm(rt[ok],meanlog=pars[ok,"m"],sdlog=pars[ok,"s"])
-  out
-}
-
-pLNR <- function(rt,pars){
-  rt <- rt - pars[,"t0"]
-  out <- numeric(length(rt))
-  ok <- rt > 0
-  ok[is.na(ok) | is.infinite(rt)] <- FALSE
-  out[ok] <- stats::plnorm(rt[ok],meanlog=pars[ok,"m"],sdlog=pars[ok,"s"])
-  out
-
-}
-
 rLNR <- function(lR,pars,p_types=c("m","s","t0"),ok=rep(TRUE,dim(pars)[1])){
   if (!all(p_types %in% dimnames(pars)[[2]]))
     stop("pars must have columns ",paste(p_types,collapse = " "))
@@ -95,14 +75,7 @@ LNR <- function() {
     # Trial dependent parameter transform
     Ttransform = function(pars,dadm) pars,
     # Random function for racing accumulators
-    rfun=function(data=NULL,pars) rLNR(data$lR, pars, ok = attr(pars, "ok")),
-    # Density function (PDF) for single accumulator
-    dfun=function(rt,pars) dLNR(rt,pars),
-    # Probability function (CDF) for single accumulator
-    pfun=function(rt,pars) pLNR(rt,pars),
-    # Race likelihood combining pfun and dfun
-    log_likelihood=function(pars,dadm, model, min_ll=log(1e-10))
-      log_likelihood_race(pars=pars, dadm = dadm, model = model, min_ll = min_ll)
+    rfun=function(data=NULL,pars) rLNR(data$lR, pars, ok = attr(pars, "ok"))
   )
 }
 

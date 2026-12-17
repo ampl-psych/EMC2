@@ -5,10 +5,6 @@
     invisible(.Call(`_EMC2_emc2_build_info`))
 }
 
-EMC2_call_custom_trend <- function(trend_pars, input, funptrSEXP) {
-    .Call(`_EMC2_EMC2_call_custom_trend`, trend_pars, input, funptrSEXP)
-}
-
 sp_new <- function(iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm) {
     .Call(`_EMC2_sp_new`, iter, lambda_varimax, q, p, dim_all_c, all_c, lambda_hat, st, cost_matrix, perm)
 }
@@ -37,60 +33,8 @@ pWald <- function(t, v, B, A, t0) {
     .Call(`_EMC2_pWald`, t, v, B, A, t0)
 }
 
-pEXG <- function(q, mu = 5., sigma = 1., tau = 1., lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pEXG`, q, mu, sigma, tau, lower_tail, log_p)
-}
-
-dEXG <- function(x, mu = 5., sigma = 1., tau = 1., log_d = FALSE) {
-    .Call(`_EMC2_dEXG`, x, mu, sigma, tau, log_d)
-}
-
-dEXGrace <- function(dt, mu, sigma, tau) {
-    .Call(`_EMC2_dEXGrace`, dt, mu, sigma, tau)
-}
-
-stopfn_exg <- function(t, mu, sigma, tau, SSD) {
-    .Call(`_EMC2_stopfn_exg`, t, mu, sigma, tau, SSD)
-}
-
-pEXG_RDEX <- function(q, mu = 5., sigma = 1., tau = 1., lower_tail = TRUE, log_p = FALSE) {
-    .Call(`_EMC2_pEXG_RDEX`, q, mu, sigma, tau, lower_tail, log_p)
-}
-
-dEXG_RDEX <- function(x, mu = 5., sigma = 1., tau = 1., log_d = FALSE) {
-    .Call(`_EMC2_dEXG_RDEX`, x, mu, sigma, tau, log_d)
-}
-
-pigt0_RDEX <- function(t, k = 1., l = 1.) {
-    .Call(`_EMC2_pigt0_RDEX`, t, k, l)
-}
-
-digt0_RDEX <- function(t, k = 1., l = 1.) {
-    .Call(`_EMC2_digt0_RDEX`, t, k, l)
-}
-
-pigt_RDEX <- function(t, k = 1, l = 1, a = .1, threshold = 1e-10) {
-    .Call(`_EMC2_pigt_RDEX`, t, k, l, a, threshold)
-}
-
-digt_RDEX <- function(t, k = 1., l = 1., a = .1, threshold = 1e-10) {
-    .Call(`_EMC2_digt_RDEX`, t, k, l, a, threshold)
-}
-
-dWald_RDEX <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_dWald_RDEX`, t, v, B, A, t0)
-}
-
-pWald_RDEX <- function(t, v, B, A, t0) {
-    .Call(`_EMC2_pWald_RDEX`, t, v, B, A, t0)
-}
-
-dRDEXrace <- function(dt, mu, sigma, tau, v, B, A, t0, exgWinner = TRUE) {
-    .Call(`_EMC2_dRDEXrace`, dt, mu, sigma, tau, v, B, A, t0, exgWinner)
-}
-
-stopfn_rdex <- function(t, n_acc, mu, sigma, tau, v, B, A, t0, SSD) {
-    .Call(`_EMC2_stopfn_rdex`, t, n_acc, mu, sigma, tau, v, B, A, t0, SSD)
+c_multinomial_probit_probs <- function(utility) {
+    .Call(`_EMC2_c_multinomial_probit_probs`, utility)
 }
 
 fft_convolve_equiv_cpp <- function(x, y, conj_flag = TRUE) {
@@ -117,16 +61,96 @@ construct_design_matrix <- function(frame_times, events, has_derivative, min_ons
     .Call(`_EMC2_construct_design_matrix`, frame_times, events, has_derivative, min_onset, oversampling, time_length, onset, delay, undershoot, dispersion, u_dispersion, ratio, add_intercept)
 }
 
+custom_likelihood_valid <- function(pointer) {
+    .Call(`_EMC2_custom_likelihood_valid`, pointer)
+}
+
 do_transform <- function(pars, transform) {
     .Call(`_EMC2_do_transform`, pars, transform)
 }
 
-calc_ll <- function(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend = NULL) {
-    .Call(`_EMC2_calc_ll`, particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend)
+mri_run_starts <- function(data) {
+    .Call(`_EMC2_mri_run_starts`, data)
+}
+
+ss_stop_probability <- function(pars, n_acc, type, upper) {
+    .Call(`_EMC2_ss_stop_probability`, pars, n_acc, type, upper)
+}
+
+calc_ll <- function(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend = NULL, return_trialwise = FALSE, custom = NULL, pointwise = TRUE) {
+    .Call(`_EMC2_calc_ll`, particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, return_trialwise, custom, pointwise)
+}
+
+calc_ll_multithreaded <- function(particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend = NULL, return_trialwise = FALSE, n_threads = -1L) {
+    .Call(`_EMC2_calc_ll_multithreaded`, particle_matrix, data, constants, designs, type, bounds, transforms, pretransforms, p_types, min_ll, trend, return_trialwise, n_threads)
 }
 
 get_pars_c_wrapper <- function(particle_matrix, data, constants, designs, bounds, transforms, pretransforms, trend = NULL, return_kernel_matrix = FALSE, return_all_pars = FALSE, kernel_output_codes = 1L) {
     .Call(`_EMC2_get_pars_c_wrapper`, particle_matrix, data, constants, designs, bounds, transforms, pretransforms, trend, return_kernel_matrix, return_all_pars, kernel_output_codes)
+}
+
+omp_diagnostics <- function(n_threads = -1L) {
+    invisible(.Call(`_EMC2_omp_diagnostics`, n_threads))
+}
+
+rCDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
+    .Call(`_EMC2_rCDM`, pars, ok, dt, max_steps)
+}
+
+rSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
+    .Call(`_EMC2_rSDM`, pars, ok, dt, max_steps)
+}
+
+rPSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
+    .Call(`_EMC2_rPSDM`, pars, ok, dt, max_steps)
+}
+
+rPHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
+    .Call(`_EMC2_rPHSDM`, pars, ok, dt, max_steps)
+}
+
+rHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
+    .Call(`_EMC2_rHSDM`, pars, ok, dt, max_steps)
+}
+
+native_run_hyper <- function(sampler, alpha, iter) {
+    .Call(`_EMC2_native_run_hyper`, sampler, alpha, iter)
+}
+
+native_chain_proposals <- function(emc, alpha, likelihood, do_block, stage) {
+    .Call(`_EMC2_native_chain_proposals`, emc, alpha, likelihood, do_block, stage)
+}
+
+native_eff_proposals <- function(emc, samples) {
+    .Call(`_EMC2_native_eff_proposals`, emc, samples)
+}
+
+native_sub_blocking <- function(emc, n_blocks) {
+    .Call(`_EMC2_native_sub_blocking`, emc, n_blocks)
+}
+
+native_conditionals <- function(samples, type, subject, iteration, indices) {
+    .Call(`_EMC2_native_conditionals`, samples, type, subject, iteration, indices)
+}
+
+native_group_means <- function(sampler, means, random = NULL) {
+    .Call(`_EMC2_native_group_means`, sampler, means, random)
+}
+
+native_lik_prec <- function(emc, history_idx, ll_inputs, n_cores) {
+    .Call(`_EMC2_native_lik_prec`, emc, history_idx, ll_inputs, n_cores)
+}
+
+native_sampler_contexts <- function(inputs, n_chains, n_cores) {
+    .Call(`_EMC2_native_sampler_contexts`, inputs, n_chains, n_cores)
+}
+
+native_run_chains <- function(args, cache, stage, iter, cores_for_chains, verboseProgress) {
+    .Call(`_EMC2_native_run_chains`, args, cache, stage, iter, cores_for_chains, verboseProgress)
+}
+
+native_init_chains <- function(emc, cache, start_mu, start_var, particles, force) {
+    .Call(`_EMC2_native_init_chains`, emc, cache, start_mu, start_var, particles, force)
 }
 
 c_add_charvectors <- function(x, y) {

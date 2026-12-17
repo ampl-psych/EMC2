@@ -1,3 +1,41 @@
+# EMC2 (development)
+
+## Trends
+
+-   Build trends with `make_kernel()` and `make_base()`, then pass the bases to `make_trend()`. Register custom C++ kernels with `register_kernel()`.
+
+## Custom models
+
+-   `custom_model()` compiles native C++ likelihoods for hierarchical and joint models, retaining parallel sampling. Data are supplied already coded as numeric columns. Simulators and pointwise likelihoods are optional, with clear errors when prediction or WAIC requires a missing capability.
+-   `EMC2/wald.hpp` exposes native point-start Wald log densities and log survivors for custom likelihoods.
+
+## Numerical accuracy
+
+-   Improved tail accuracy and fixed truncation and censoring calculations.
+-   Removed pnorm precision modes and fast-math build options.
+
+## Sampler
+
+-   `burn`, `adapt` and `sample` use exact ensemble and importance-resampling kernels, fixing biased posterior spreads and stuck chains. Burn and adaptation share proposal machinery; `preburn` retains the search kernel.
+-   Curvature is estimated within each chain. Joint updates automatically learn multiple weak directions and include a broad prior-scale translation, without additional sampler arguments.
+-   New fits use a mixture of per-chain history proposals by default. History is refreshed after the final warmup block and then frozen. Set `history_proposals = FALSE` to disable it.
+-   Independent particle draws now follow their mixture probabilities without forcing a draw from every component. Parameter blocks update sequentially, and shared likelihoods are counted once.
+-   Forked sampling now advances L'Ecuyer-CMRG streams between batches and uses separate participant substreams.
+-   Sample proposals are built from `adapt`, tuned for 100 more adapt iterations, then fixed. Hierarchical adaptation checks subject-level Rhat over the last 250 draws (target 1.2; stops after three checks without improvement or 1000 iterations). Disable this check with `options(emc.adapt_converge = FALSE)`.
+-   Hierarchical subject proposals follow the current group mean and covariance using estimated likelihood precision. `lik_precision()` brackets finite-difference steps and avoids spurious curvature at model bounds.
+-   Standard hierarchical models add exact scale moves and, without a group-level design, location moves to improve funnel mixing. Tuning ends before sampling. Disable with `options(emc.scale_move = FALSE)`; state is stored in `attr(samples, "scale_move")`.
+-   Summaries, plots and stopping rules now share split-Rhat without coda's correction or transform. Stop checks are computed in one pass. `stop_criteria$gd_quantile` optionally uses a subject-level quantile; other parameters still use their largest Rhat.
+-   Singular group-covariance draws are retried up to 3 times; `on_singular = list(max_retries = 0)` disables retries.
+-   Windows workers now receive the `emc.*` options.
+-   SBC plot bands use directly computed binomial quantiles and root-finding for simultaneous coverage.
+-   The long posterior-preservation test runs locally and is skipped on CRAN and CI.
+
+## New features (cens_trunc2-SS-dEXG3mu)
+
+-   New built-in trend kernels `slin_incr` (`k = min(1, k_sat * c)`) and `slin_decr` (`k = -min(1, k_sat * c)`); non-finite covariates give 0. With a `lin` base and `design(transform = list(func = c(<target>.w = "exp")))` they give a rise (or fall) that saturates, e.g. the dEXG3 stop-signal model (`muS = muS(0) + d * min(1, k * SSD)`).
+-   `make_ssd()` generators can be given to `design(functions = list(SSD = ...))`: they are pre-trial design functions that run the staircase trial by trial in `make_data()` (`conditional_on_data = FALSE`), so parameters that depend on SSD see the realised SSD. `make_ssd()` gains a `UC` argument for the late-response rule. `make_data(functions = )` keeps the vectorised staircase for models without a trend on SSD.
+-   `get_data()` keeps `make_ssd()` columns (observed SSDs are data), so `predict(conditional_on_data = TRUE)` predicts at the observed delays.
+
 # EMC2 3.5
 
 ## Bug fixes

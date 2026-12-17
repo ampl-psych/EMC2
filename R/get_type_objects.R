@@ -23,11 +23,6 @@ get_objects <- function(type, selection = NULL, sample_prior = F, design = NULL,
       stage = stage, N = N,
       sampler = sampler, ...
     )
-  } else if (type == "factor") {
-    out <- get_objects_factor(selection, sample_prior, return_prior, design, prior,
-      stage = stage, N = N,
-      sampler = sampler, ...
-    )
   } else if (type == "SEM") {
     out <- get_objects_SEM(selection, sample_prior, return_prior, design, prior,
       stage = stage, N = N,
@@ -40,39 +35,29 @@ get_objects <- function(type, selection = NULL, sample_prior = F, design = NULL,
 }
 
 add_prior_names <- function(prior, design, ...) {
-  dots <- list(...)
   pnames <- names(sampled_pars(design))
   # If there is a group_design add its names
   gnames <- add_group_par_names(pnames, list(...)$group_design)
-  nuisance <- is.element(seq_len(length(pnames)), unique(c(dots$nuisance, dots$nuisance_non_hyper)))
-  # This might be a weird place to set the nuisance parameters in the prior,
-  # but it's the most efficient for now
   for (pri in names(prior)) {
     if (is.null(dim(prior[[pri]]))) {
       if (length(pnames) == length(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][!nuisance]
-        names(prior[[pri]]) <- pnames[!nuisance]
+        names(prior[[pri]]) <- pnames
       }
       if (length(gnames) == length(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][!nuisance]
-        names(prior[[pri]]) <- gnames[!nuisance]
+        names(prior[[pri]]) <- gnames
       }
     } else {
       if (length(pnames) == nrow(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][!nuisance, , drop = FALSE]
-        rownames(prior[[pri]]) <- pnames[!nuisance]
+        rownames(prior[[pri]]) <- pnames
       }
       if (length(pnames) == ncol(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][, !nuisance, drop = FALSE]
-        colnames(prior[[pri]]) <- pnames[!nuisance]
+        colnames(prior[[pri]]) <- pnames
       }
       if (length(gnames) == nrow(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][!nuisance, , drop = FALSE]
-        rownames(prior[[pri]]) <- gnames[!nuisance]
+        rownames(prior[[pri]]) <- gnames
       }
       if (length(gnames) == ncol(prior[[pri]])) {
-        prior[[pri]] <- prior[[pri]][, !nuisance, drop = FALSE]
-        colnames(prior[[pri]]) <- gnames[!nuisance]
+        colnames(prior[[pri]]) <- gnames
       }
     }
   }
@@ -139,9 +124,7 @@ get_objects_standard <- function(selection, sample_prior, return_prior, design =
         design = design,
         sample = FALSE,
         prior = prior,
-        group_design = dots$group_design,
-        nuisance = dots$nuisance,
-        nuisance_non_hyper = dots$nuisance_non_hyper
+        group_design = dots$group_design
       )
     }
     prior$descriptions <- list(
@@ -173,9 +156,8 @@ get_objects_standard <- function(selection, sample_prior, return_prior, design =
   } else {
     if (!selection %in% acc_selection) stop(paste0("selection must be in : ", paste(acc_selection, collapse = ", ")))
     if (sample_prior) {
-      if (!is.null(sampler$par_groups)) {
-        dots$par_groups <- sampler$par_groups
-        dots$group_design <- sampler$group_design
+      if (!is.null(sampler[[1]]$par_group)) {
+        dots$par_groups <- sampler[[1]]$par_group
       }
       if (selection == "alpha" & !is.null(sampler)) {
         mu <- get_pars(sampler, selection = "beta", stage = stage, map = FALSE, return_mcmc = FALSE, merge_chains = TRUE, ...)
@@ -292,86 +274,6 @@ get_objects_single <- function(selection, sample_prior, return_prior, design = N
   }
 }
 
-get_objects_factor <- function(selection, sample_prior, return_prior, design = NULL,
-                               prior = NULL, stage = "sample", N = 1e5, sampler = NULL, ...) {
-  acc_selection <- c(
-    "mu", "sigma2", "covariance", "correlation", "alpha", "Sigma", "loadings", "residuals", "LL",
-    "std_loadings"
-  )
-  if (return_prior & !sample_prior) {
-    if (is.null(list(...)$return_info)) prior$prior <- do.call(get_prior_factor, c(list(design = design, sample = F, prior = prior), fix_dots(list(...), get_prior_factor)))
-    prior$descriptions <- list(
-      theta_mu_mean = "mean of the group-level mean prior",
-      theta_mu_var = "variance of the group-level mean prior",
-      lambda_var = "variance of the factor loadings",
-      as = "shape of inverse-gamma prior on the residual variances",
-      bs = "rate of inverse-gamma prior on the residual variances",
-      ap = "shape prior of inverse gamma on factor variances",
-      bp = "rate prior of inverse gamma on factor variances"
-    )
-    prior$types <- list(
-      mu = c("theta_mu_mean", "theta_mu_var"),
-      loadings = c("lambda_var", "ap", "bp"),
-      residuals = c("as", "bs")
-    )
-    prior$type_descriptions <- list(
-      mu = "Group-level mean",
-      loadings = "Factor loadings",
-      residuals = "Residual errors on the variances"
-    )
-    if (!is.null(list(...)$return_info)) {
-      return(prior[c("types", "type_descriptions", "descriptions")])
-    }
-    prior$prior <- add_prior_names(prior$prior, design, ...)
-    return(prior)
-  } else {
-    if (!selection %in% acc_selection) stop(paste0("selection must be in : ", paste(acc_selection, collapse = ", ")))
-    if (sample_prior) {
-      if (selection == "alpha" & !is.null(sampler)) {
-        mu <- get_pars(sampler, selection = "mu", stage = stage, map = FALSE, return_mcmc = FALSE, merge_chains = TRUE, ...)
-        var <- get_pars(sampler,
-          selection = "Sigma", stage = stage, map = FALSE, return_mcmc = FALSE, merge_chains = TRUE,
-          remove_dup = FALSE, remove_constants = FALSE, ...
-        )
-        sub_names <- names(sampler[[1]]$data)
-        sampler <- list(list(samples = list(alpha = get_alphas(mu, var, sub_names))))
-      } else {
-        dots <- list(...)
-        if (!is.null(sampler)) {
-          dots <- add_defaults(dots, Lambda_mat = attr(sampler[[1]], "Lambda_mat"))
-        }
-        sampler <- list(list(samples = do.call(
-          get_prior_factor,
-          c(list(
-            prior = prior, design = design,
-            selection = selection, N = N
-          ), fix_dots(dots, get_prior_factor))
-        )))
-      }
-      sampler[[1]]$prior <- prior
-      class(sampler) <- "emc"
-      return(sampler)
-    }
-    idx <- get_idx(sampler, stage)
-    if (selection == "loadings") {
-      return(lapply(sampler, FUN = function(x) {
-        return(x$samples$lambda[, , idx, drop = FALSE])
-      }))
-    }
-    if (selection == "residuals") {
-      return(lapply(sampler, FUN = function(x) {
-        return(1 / x$samples$epsilon_inv[, idx])
-      }))
-    }
-    if (selection == "std_loadings") {
-      return(lapply(sampler, FUN = function(x) standardize_loadings(x$samples$lambda[, , idx, drop = F], 1 / x$samples$epsilon_inv[, idx])))
-    }
-    return(get_base(sampler, idx, selection))
-  }
-}
-
-
-
 get_objects_infnt_factor <- function(selection, sample_prior, return_prior, design = NULL,
                                      prior = NULL, stage = "sample", N = 1e5, sampler = NULL, ...) {
   acc_selection <- c(
@@ -418,12 +320,14 @@ get_objects_infnt_factor <- function(selection, sample_prior, return_prior, desi
         sub_names <- names(sampler[[1]]$data)
         sampler <- list(list(samples = list(alpha = get_alphas(mu, var, sub_names))))
       } else {
+        dots <- list(...)
+        if (!is.null(sampler)) dots <- add_defaults(dots, n_factors = attr(sampler[[1]], "max_factors"))
         sampler <- list(list(samples = do.call(
           get_prior_infnt_factor,
           c(list(
             prior = prior, design = design,
             selection = selection, N = N
-          ), fix_dots(list(...), get_prior_infnt_factor))
+          ), fix_dots(dots, get_prior_infnt_factor))
         )))
       }
       sampler[[1]]$prior <- prior
@@ -457,22 +361,27 @@ get_objects_SEM <- function(selection, sample_prior, return_prior, design = NULL
     "factor_regressors", "structural_regressors", "mu_implied", "LL"
   )
   if (return_prior & !sample_prior) {
+    dots <- list(...)
+    for (nm in intersect(names(dots), c("lambda_mean", "lambda_var", "a_d", "b_d"))) {
+      prior[[nm]] <- dots[[nm]]
+    }
     if (is.null(list(...)$return_info)) prior$prior <- do.call(get_prior_SEM, c(list(design = design, sample = F, prior = prior), fix_dots(list(...), get_prior_SEM)))
     prior$descriptions <- list(
       theta_mu_mean = "mean of the group-level mean prior",
       theta_mu_var = "variance of the group-level mean prior",
-      lambda_var = "variance of the factor loadings",
+      lambda_mean = "mean of free factor loadings; scalar, per-factor vector, or parameter-by-factor matrix (default 0)",
+      lambda_var = "variance of free factor loadings; scalar, per-factor vector, or parameter-by-factor matrix",
       K_var = "variance of the parameter regressors",
       G_var = "variance of the factor regressors",
       B_var = "variance of structural regressors",
-      a_d = "shape prior of inverse gamma/inverse wishart on factor variances",
-      b_d = "rate prior of inverse gamma/inverse wishart on factor variances",
+      a_d = "inverse-gamma shape / inverse-Wishart degrees of freedom; scalar or per-factor vector, constant within correlated groups",
+      b_d = "inverse-gamma rate / inverse-Wishart scale diagonal; scalar or per-factor vector",
       a_e = "shape prior of inverse gamma on residuals",
       b_e = "rate prior of inverse gamma on residuals"
     )
     prior$types <- list(
       mu = c("theta_mu_mean", "theta_mu_var"),
-      loadings = c("theta_lambda_var"),
+      loadings = c("lambda_mean", "lambda_var"),
       residuals = c("a_e", "b_e"),
       factor_residuals = c("a_d", "b_d"),
       regressors = c("K_var"),
@@ -491,19 +400,32 @@ get_objects_SEM <- function(selection, sample_prior, return_prior, design = NULL
     if (!is.null(list(...)$return_info)) {
       return(prior[c("types", "type_descriptions", "descriptions")])
     }
-    prior$prior <- add_prior_names(prior$prior, design, ...)
+    parameter_priors <- c("theta_mu_mean", "theta_mu_var", "a_e", "b_e")
+    prior$prior[parameter_priors] <- add_prior_names(prior$prior[parameter_priors], design, ...)
     return(prior)
   } else {
     if (!selection %in% acc_selection) stop(paste0("selection must be in : ", paste(acc_selection, collapse = ", ")))
     if (sample_prior) {
       if (selection == "alpha" & !is.null(sampler)) {
-        mu <- get_pars(sampler, selection = "mu_implied", stage = stage, map = FALSE, return_mcmc = FALSE, merge_chains = TRUE, ...)
-        var <- get_pars(sampler,
-          selection = "Sigma", stage = stage, map = FALSE, return_mcmc = FALSE, merge_chains = TRUE,
-          remove_dup = FALSE, remove_constants = FALSE, ...
-        )
-        sub_names <- names(sampler[[1]]$data)
-        sampler <- list(list(samples = list(alpha = get_alphas(mu, var, sub_names))))
+        dots <- list(...)
+        idx <- drop(do.call(filter_emc, c(list(matrix(get_idx(sampler, stage), 1L)),
+                                          fix_dots(dots, filter_emc))))
+        chains <- if (is.null(dots$chain)) seq_along(sampler) else dots$chain
+        first <- sampler[[1]]
+        p <- first$n_pars
+        n <- first$n_subjects
+        alpha <- array(NA_real_, c(p, n, length(idx) * length(chains)),
+                       list(first$par_names, names(first$data), NULL))
+        draw <- 0L
+        for (chain in chains) for (i in idx) {
+          samples <- sampler[[chain]]$samples
+          moments <- sem_moments(samples$theta_mu[,i], samples$lambda[,,i],
+            samples$B[,,i], samples$K[,,i], samples$G[,,i], samples$epsilon_inv[,i],
+            samples$delta_inv[,,i], first$sem_settings$covariates, population = FALSE)
+          draw <- draw + 1L
+          alpha[,,draw] <- moments$mu + t(mvtnorm::rmvnorm(n, sigma = moments$var))
+        }
+        sampler <- list(list(samples = list(alpha = alpha)))
       } else {
         dots <- list(...)
         if (!is.null(sampler)) {
@@ -649,7 +571,7 @@ get_alphas <- function(mu, var, sub_names = NULL, N = ncol(mu),
     alpha <- array(NA_real_, dim = c(p, n_subs, n_iter))
     has_var_time <- length(dim(var)) == 3
     for (i in 1:n_iter) {
-      sigma_i <- if (has_var_time) var[, , i] else var
+      sigma_i <- if (has_var_time) matrix(var[, , i], p, p) else var
       alpha[, , i] <- t(mvtnorm::rmvnorm(n_subs, mean = mu[, i], sigma = sigma_i))
     }
     dimnames(alpha) <- list(rownames(mu), sub_names, NULL)

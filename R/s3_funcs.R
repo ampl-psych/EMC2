@@ -18,6 +18,10 @@ print.emc <- function(x, ...){
 #'
 #' Computes quantiles, `Rhat` and `ESS` for selected model parameters.
 #'
+#' With `map = TRUE`, group summaries describe the fitted participants'
+#' mapped parameters, not population moments. The default is `map = FALSE`.
+#' See [get_pars()] for the interpretation of mapped group summaries.
+#'
 #' Note that if `selection = alpha` and `by_subject = TRUE` (default)
 #' is used, summary statistics are computed at the individual level.
 #" Only the first subject's summary output is printed
@@ -78,6 +82,10 @@ summary.emc <- function(object, selection = c("mu", "sigma2", "alpha"), probs = 
 #' Plot Function for emc Objects
 #'
 #' Makes trace plots for model parameters.
+#'
+#' For fitted objects, `map = TRUE` plots group summaries across the fitted
+#' participants' mapped parameters, not population moments. The default is
+#' `map = FALSE`. See [get_pars()] for details.
 #'
 #' If an emc object that has not been run with `fit` yet is supplied
 #' prior plots will be returned.
@@ -148,6 +156,7 @@ predict.emc <- function(object,hyper=FALSE,n_post=50,n_cores=1,
   # #' @param UCdirection Boolean, default TRUE, set LC rt to Inf, else to NA
   # #' @param expand Integer. Default is 1, exact same design for each subject. Larger values will replicate designs, so more trials per subject.
   emc <- object
+  require_model_capability(emc[[1]]$model, "simulate", "Prediction")
   dots <- list(...)
   data <- dots$data
   dots$data <- NULL
@@ -223,18 +232,27 @@ To override this behavior, pass `conditional_on_data=TRUE` to predict().')
         }
       }
     }
-    simDat <- suppressWarnings(mclapply(1:n_post,function(i){
-      do.call(make_data, c(list(pars[[i]],design=design[[j]],data=data[[j]]), fix_dots(dots, make_data)))
-    },mc.cores=n_cores))
-    in_bounds <- !sapply(simDat, is.logical)
-    if(all(!in_bounds)) stop("All samples fall outside of model bounds")
-    if(any(!in_bounds)){
-      good_post <- sample(1:n_post, sum(!in_bounds))
-      simDat[!in_bounds] <- suppressWarnings(mclapply(good_post,function(i){
-        do.call(make_data, c(list(pars[[i]],design=design[[j]],data=data[[j]], check_bounds = TRUE), fix_dots(dots, make_data)))
-      },mc.cores=n_cores))
+    # An rfun may refuse a draw it cannot simulate (e.g. rDDM with s ~ 0); the
+    # error is returned as a condition from the worker rather than lost in it
+    sim_one <- function(i, ...) tryCatch(
+      do.call(make_data, c(list(pars[[i]],design=design[[j]],data=data[[j]], ...), fix_dots(dots, make_data))),
+      error = function(e) e)
+    simDat <- suppressWarnings(mclapply(1:n_post, sim_one, mc.cores=n_cores))
+    failed <- function(x) is.logical(x) || inherits(x, "condition") || inherits(x, "try-error")
+    in_bounds <- !sapply(simDat, failed)
+    if(all(!in_bounds)) {
+      errs <- unique(unlist(lapply(simDat, function(x) if (inherits(x, "condition")) conditionMessage(x))))
+      stop("All samples fall outside of model bounds, or could not be simulated",
+           if (length(errs)) paste0(": ", paste(errs, collapse = " | ")) else "")
     }
-    out <- cbind(postn=rep(1:n_post,times=unlist(lapply(simDat,function(x)dim(x)[1]))),do.call(rbind,simDat))
+    post_idx <- 1:n_post
+    if(any(!in_bounds)){
+      good_post <- sample(which(in_bounds), sum(!in_bounds), replace = TRUE)
+      simDat[!in_bounds] <- suppressWarnings(mclapply(good_post, sim_one, check_bounds = TRUE, mc.cores=n_cores))
+      post_idx[!in_bounds] <- good_post
+    }
+    keep <- !sapply(simDat, failed)
+    out <- cbind(postn=rep(post_idx[keep],times=unlist(lapply(simDat[keep],function(x)dim(x)[1]))),do.call(rbind,simDat[keep]))
     if (n_post==1) pars <- pars[[1]]
     attr(out,"pars") <- pars
     if(return_trialwise_parameters) attr(out, 'trialwise_parameters') <- lapply(simDat, function(x) attr(x, "trialwise_parameters"))
@@ -407,6 +425,10 @@ parameters.emc <- function(x,selection = "mu", N = NULL, resample = FALSE, ...)
 
 #' Return Data Frame of Parameters
 #'
+#' With `map = TRUE`, group summaries describe the finite set of fitted or
+#' simulated participants, not population moments. Both fitted and prior
+#' objects default to `map = FALSE`. See [get_pars()] for details.
+#'
 #' @param x An emc or emc.prior object
 #' @param selection String designating parameter type (e.g. mu, sigma2, correlation, alpha)
 #' @param N Integer. How many samples to take from the posterior/prior. If `NULL` will return the full posterior
@@ -428,11 +450,11 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
                     search_width = 1, step_size = 100, verbose = TRUE, fileName = NULL,
                     particle_factor=50, cores_per_chain = 1,
                     cores_for_chains = length(emc), max_tries = 20,
-                    thin = FALSE,
+                    thin = FALSE, on_singular = NULL, history_proposals = TRUE,
                     ...){
 
   dots <- add_defaults(list(...), n_blocks = 1, verboseProgress = FALSE,
-                       trim = TRUE, r_cores = 1)
+                       trim = TRUE)
   t_start <- Sys.time()
   stages_names <- c("preburn", "burn", "adapt", "sample")
   if(!is.null(stop_criteria) & !any(names(stop_criteria) %in% stages_names)){
@@ -447,7 +469,8 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
   }
 
   stop_criteria <- stop_criteria[stages_names]
-  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria, MoreArgs = list(type = emc[[1]]$type))
+  stop_criteria <- mapply(get_stop_criteria, stages_names, stop_criteria,
+                          MoreArgs = list(type = emc[[1]]$type), SIMPLIFY = FALSE)
   if(is.null(stop_criteria[["sample"]]$iter)) stop_criteria[["sample"]]$iter <- iter
   names(stop_criteria) <- stages_names
   if (is.character(emc)) {
@@ -460,14 +483,30 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
   } else{
     last_stage <- stage
   }
+  previous_history <- emc[[1]]$history_proposals %||% history_proposals
+  if(missing(history_proposals)) history_proposals <- previous_history
+  if(!is.logical(history_proposals) || length(history_proposals) != 1 || is.na(history_proposals))
+    stop("history_proposals must be TRUE or FALSE")
+  if(history_proposals != previous_history){
+    emc[[1]]$sample_kernel <- NULL
+    for(i in seq_along(emc)) attr(emc[[i]]$samples, "pm_settings") <- NULL
+    # Use the latest draws as warmup history for the changed mixture.
+    if(get_last_stage(emc) %in% c("adapt", "sample")){
+      emc <- subset(emc, stage = get_last_stage(emc))
+      for(i in seq_along(emc)) emc[[i]]$samples$stage[] <- "burn"
+      last_stage <- "adapt"
+    }
+  }
+  emc[[1]]$history_proposals <- history_proposals
   stages <- c('preburn', 'burn', 'adapt', 'sample')
   to_run <- stages[which(stages == last_stage):length(stages)]
+  context <- sampler_contexts(restore_duplicates(emc), cores_per_chain)
   for(stage in to_run){
     emc <- run_emc(emc, stage = stage, stop_criteria[[stage]], cores_for_chains = cores_for_chains, search_width = search_width,
                    step_size = step_size,  verbose = verbose, verboseProgress = dots$verboseProgress,
                    fileName = fileName, particle_factor =  particle_factor, trim = dots$trim,
                    cores_per_chain = cores_per_chain, max_tries = max_tries, thin = thin, n_blocks = dots$n_blocks,
-                   r_cores = dots$r_cores)
+                   on_singular = on_singular, .context = context)
   }
   if (verbose) {
     # Re-use check_progress to get final Rhat and ESS for the sample stage,
@@ -480,17 +519,17 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
       step_size  = step_size,
       n_cores    = cores_per_chain * cores_for_chains,
       verbose    = FALSE,
-      progress   = NULL,
-      n_blocks   = dots$n_blocks
+      progress   = NULL
     )
 
     gd      <- final_progress$gd$gd
     gd_final <- NULL
     if (!is.null(stop_criteria[["sample"]]$mean_gd)) gd_final <- sprintf("Mean Rhat=%.3f", mean(gd))
-    if (!is.null(stop_criteria[["sample"]]$max_gd))  gd_final <- sprintf("Max Rhat=%.3f",  max(gd))
+    if (!is.null(stop_criteria[["sample"]]$max_gd))  gd_final <- rhat_message(final_progress$gd$rule, gd)
 
-    ess_message <- if (!is.null(final_progress$curr_min_es)) {
-      sprintf("min ESS=%d", round(final_progress$curr_min_es))
+    ess_message <- if (!is.null(final_progress$curr_min_es) &&
+                       is.finite(final_progress$curr_min_es)) {
+      sprintf("min ESS=%.0f", final_progress$curr_min_es)
     } else NULL
 
     final_iters <- chain_n(emc)[1, "sample"]
@@ -522,13 +561,38 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #'
 #' ``max_gd`` (numeric): The max Gelman-Rubin diagnostic across all parameters in the selection
 #'
+#' ``gd_quantile`` (numeric in (0, 1], only with ``max_gd``): use this quantile of the
+#' subject-level (``alpha``) diagnostics. All other selected parameters must still
+#' pass ``max_gd``. Default ``NULL`` uses the maximum throughout.
+#'
+#' ``mean_gd`` and ``max_gd`` use the split-Rhat reported by [gd_summary()], checked
+#' every ``step_size`` iterations. After a failed check, the first third of the stage's
+#' draws is dropped only if all stopping criteria pass on the remaining draws.
+#'
 #' ``min_unique`` (integer): The minimum number of unique samples in the MCMC chains across all parameters in the selection
+#'
+#' Hierarchical models also require the largest subject-parameter Rhat over the last
+#' 250 ``adapt`` iterations to fall below 1.2, unless three checks show no improvement
+#' or 1000 iterations are reached. ``options(emc.adapt_converge = FALSE)`` disables
+#' this extra condition. The ``sample`` proposals are then built and fixed.
+#'
+#' If mixing is poor, ``adapt`` compares coupled subject proposals and covariance
+#' rotations in two rounds of 50 iterations per schedule. Each round measures
+#' multi-chain ESS and mean squared jump distance per second. Squared jumps
+#' are divided by each parameter's variance over the previous 250 adaptation
+#' draws per chain. The lowest rate across parameters is used for each measure.
+#' A more expensive schedule must improve both rates beyond a 5% tolerance.
+#' Move counts and scales are fixed before ``sample`` and preserved on continuation.
 #'
 #' ``min_es`` (integer): The minimum number of effective samples across all parameters in the selection
 #'
 #' ``omit_mpsrf`` (Boolean): Whether to include the multivariate point-scale reduction factor in the Gelman-Rubin diagnostic. Default is ``FALSE``.
 #'
 #' ``iter`` (integer): The number of MCMC samples to collect.
+#'
+#' Chains share fixed likelihood inputs in one process. Each chain has its own
+#' native RNG, seeded from R, with its state saved in the samples for resuming fits.
+#' Resuming with a different C++ library seeds fresh chain RNGs from R.
 #'
 #' The estimation is performed using particle-metropolis within-Gibbs sampling.
 #' For sampling details see:
@@ -550,23 +614,33 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #' This fine-tunes the width of the search space to obtain the desired acceptance probability.
 #' 1 is the default width, increases lead to broader search.
 #' @param step_size An integer. After each step, the stopping requirements as specified
-#' by ``stop_criteria`` are checked and proposal distributions are updated. Defaults to 100.
+#' by ``stop_criteria`` are checked and, in the stages before `sample`, proposal distributions are updated. Defaults to 100.
 #' @param verbose Logical. Whether to print messages between each step with the current status regarding the ``stop_criteria``.
 #' @param fileName A string. If specified, will auto-save emc object at this location on every iteration.
 #' @param particle_factor An integer. ``particle_factor`` multiplied by the square
 #' root of the number of sampled parameters determines the number of particles used.
 #' @param cores_per_chain An integer. How many cores to use per chain. Parallelizes across
-#' participant calculations. Only available on Linux or Mac OS. For Windows, only
-#' parallelization across chains (``cores_for_chains``) is available.
+#' participant calculations using native threads.
 #' @param cores_for_chains An integer. How many cores to use across chains.
 #' Defaults to the number of chains. The total number of cores used is equal to ``cores_per_chain`` * ``cores_for_chains``.
 #' @param max_tries An integer. How many times should it try to meet the finish
-#' conditions as specified by ``stop_criteria``? Defaults to 20. ``max_tries`` is
-#' ignored if the required number of iterations has not been reached yet.
+#' conditions as specified by ``stop_criteria``? Defaults to 20. In ``sample``, this
+#' limit applies even if the requested number of draws has not been reached. In
+#' earlier stages, the requested number of iterations must be reached first.
 #' @param stop_criteria A list. Defines the stopping criteria and for which types
 #' of parameters these should hold. See the details and examples section.
 #' @param thin A boolean. If `TRUE` will automatically thin the MCMC samples, closely matched to the ESS.
 #' Can also be set to a double, in which case 1/thin of the chain will be removed (does not have to be an integer).
+#' @param on_singular A list or `NULL` (default). Controls recovery when the group-level
+#' covariance becomes computationally singular during sampling. `NULL`: up to 3 re-draws of the
+#' group step, then an error.
+#' A list may set `max_retries` (integer, re-draw the group step on failure).
+#' @param history_proposals Logical. Add a mixture of per-chain history proposals
+#' during burn, adaptation and sampling. Defaults to `TRUE` for new fits.
+#' Resumed fits keep the saved setting. Changing it after adaptation
+#' uses the previous draws as warmup history and restarts adaptation. Mixture weights
+#' are learned during warmup. History is refreshed after the final warmup block,
+#' then proposals and tuning are fixed during sampling.
 #' @param ... Additional optional arguments
 #' @return An emc object
 #' @examples \donttest{
@@ -588,6 +662,9 @@ fit.emc <- function(emc, stage = NULL, iter = 1000, stop_criteria = NULL,
 #' # LNR_s <- fit(LNR_s, cores_for_chains = 1, stop_criteria = list(
 #' #   preburn = list(iter = 10), burn = list(mean_gd = 2.5), adapt = list(min_unique = 20),
 #' #   sample = list(iter = 25, max_gd = 2)), verbose = FALSE, particle_factor = 30, step_size = 25)
+#'
+#' # For a transient singular group covariance during burn, retry the group step:
+#' # LNR_s <- fit(LNR_s, on_singular = list(max_retries = 3))
 #'}
 #' @export
 fit <- function(emc, ...){
@@ -1005,6 +1082,12 @@ credint.emc <- function(x, selection="mu", probs = c(0.025, .5, .975),
 #' Returns the Gelman-Rubin diagnostics (otherwise known as the R-hat) of the selected parameter type;
 #' i.e. the ratio of between to within MCMC chain variance.
 #'
+#' Uses split-Rhat: halve each chain and compute `sqrt(((n - 1) / n * W + B / n) / W)`,
+#' where `n` is the half-chain length, `W` the mean within-half-chain variance and
+#' `B / n` the variance of the half-chain means. The same statistic drives `fit()`'s
+#' stop rules. It omits the degrees-of-freedom correction and log transform used by
+#' `coda::gelman.diag()` in EMC2 up to version 3.4.1, so values may be lower.
+#'
 #' See: Gelman, A and Rubin, DB (1992)
 #' Inference from iterative simulation using multiple sequences, *Statistical Science*, 7, 457-511.
 #'
@@ -1012,7 +1095,7 @@ credint.emc <- function(x, selection="mu", probs = c(0.025, .5, .975),
 #'
 #' @param emc An emc object
 #' @param selection A Character vector. Indicates which parameter types to check (e.g., `alpha`, `mu`, `sigma2`, `correlation`).
-#' @param omit_mpsrf Boolean. If `TRUE` also returns the multivariate point scale reduction factor (see `?coda::gelman.diag`).
+#' @param omit_mpsrf Boolean. If `FALSE` also returns the multivariate point scale reduction factor (see `?coda::gelman.diag`) of the halved chains.
 #' @param stat A string. Should correspond to a function that can be applied to a vector,
 #' which will be performed on the vector/rows or columns of the matrix of the parameters
 #' @param stat_only Boolean. If `TRUE` will only return the result of the applied stat function,
@@ -1049,6 +1132,10 @@ ess_summary <- function(emc, ...){
 #' Returns the quantiles of the selected parameter type.
 #' Full range of possible samples manipulations described in `get_pars`.
 #'
+#' For fitted objects, `map = FALSE` is the default. With `map = TRUE`, group
+#' intervals quantify uncertainty in statistics of the fitted participants'
+#' mapped parameters, not population moments. See [get_pars()] for details.
+#'
 #' @inheritParams gd_summary.emc
 #' @param x An emc or emc.prior object
 #' @param probs A vector. Indicates which quantiles to return from the posterior.
@@ -1061,6 +1148,15 @@ credint <- function(x, ...){
   UseMethod("credint")
 }
 
+# Design-function columns are dropped from returned data because they can be
+# re-derived, except stop-signal delays from make_ssd(): these are drawn at
+# random per trial (or by a staircase) and are part of the observed data.
+.rederivable_functions <- function(design) {
+  fn <- design$Ffunctions
+  if (is.null(fn)) return(character(0))
+  names(fn)[!vapply(fn, inherits, logical(1), "emc_ssd_function")]
+}
+
 #' @rdname get_data
 #' @export
 get_data.emc <- function(emc) {
@@ -1071,6 +1167,7 @@ get_data.emc <- function(emc) {
       design <- get_design(emc)[[i]]
       tmp <- do.call(rbind,lapply(emc[[1]]$data,function(x){
         cur <- x[[i]]
+        if (is_custom_model(design$model)) return(cur)
         if(!is.null(cur$winner) && (length(unique(cur$lR)) > 1)){
           cur <- cur[cur$winner,]
         }
@@ -1079,13 +1176,15 @@ get_data.emc <- function(emc) {
         return(cur[expand,])
       }))
       row.names(tmp) <- NULL
-      tmp <- tmp[,!(colnames(tmp) %in% c("trials","lR","lM", "winner", "SlR", "RACE", names(design$Ffunctions)))]
+      if (!is_custom_model(design$model))
+        tmp <- tmp[,!(colnames(tmp) %in% c("trials","lR","lM", "winner", "SlR", "RACE", .rederivable_functions(design))), drop = FALSE]
       dat[[i]] <- tmp
     }
     names(dat) <- get_joint_names(emc)
   } else{
     design <- get_design(emc)[[1]]
     dat <- do.call(rbind,lapply(emc[[1]]$data,function(x){
+      if (is_custom_model(design$model)) return(x)
       if(!is.null(x$winner) && (length(unique(x$lR)) > 1)){
         # Only expand winner for race models
         x <- x[x$winner,]
@@ -1096,7 +1195,8 @@ get_data.emc <- function(emc) {
       return(x[expand,])
     }))
     row.names(dat) <- NULL
-    dat <- dat[,!(colnames(dat) %in% c("trials","lR","lM","winner", "SlR", "RACE", names(design$Ffunctions)))]
+    if (!is_custom_model(design$model))
+      dat <- dat[,!(colnames(dat) %in% c("trials","lR","lM","winner", "SlR", "RACE", .rederivable_functions(design))), drop = FALSE]
   }
   return(dat)
 }

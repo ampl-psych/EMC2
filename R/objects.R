@@ -1,20 +1,9 @@
 filter_obj <- function(obj, idx){
   dims <- dim(obj)
-  dim_names <- dimnames(obj)
   if(is.null(dims)) return(obj)
-  if(length(dims) == 2){
-    if(nrow(obj) == ncol(obj)){
-      if(nrow(obj) == 1) return(obj)
-      if(nrow(obj) > 1){
-        if(mean(abs(abs(rowSums(obj/max(obj))) - abs(colSums(obj/max(obj))))) < .01) return(obj)
-      }
-    }
-  }
-  obj <- obj[slice.index(obj, length(dims)) %in% idx]
-  dims[length(dims)] <- length(idx)
-  dim(obj) <- dims
-  dimnames(obj) <- dim_names # Give back to the community
-  return(obj)
+  index <- lapply(dims, seq_len)
+  index[[length(dims)]] <- idx
+  do.call("[", c(list(obj), index, list(drop = FALSE)))
 }
 
 remove_samples <- function(samples, stage = "sample", filter = NULL, thin = 1,
@@ -40,12 +29,12 @@ remove_samples <- function(samples, stage = "sample", filter = NULL, thin = 1,
   }
   if(keep_stages) filter_idx <- c(which(!(samples$samples$stage %in% stage)), filter_idx)
 
-  if(any(samples$nuisance)) {
-    samples$sampler_nuis$samples <- base::rapply(samples$sampler_nuis$samples, f = function(x) filter_obj(x, filter_idx), how = "replace")
-    samples$sampler_nuis$samples$idx <- length(filter_idx)
-  }
   stage <- samples$samples$stage
+  last_theta_var_inv <- samples$samples$last_theta_var_inv
+  samples$samples$last_theta_var_inv <- NULL
   samples$samples <- base::rapply(samples$samples, f = function(x) filter_obj(x, filter_idx), how = "replace")
+  if(tail(filter_idx, 1) == samples$samples$idx)
+    samples$samples$last_theta_var_inv <- last_theta_var_inv
   samples$samples$stage <- stage[filter_idx]
   samples$samples$idx <- length(filter_idx)
   return(samples)
@@ -72,12 +61,6 @@ merge_chains <- function(emc){
   sampled_objects <- setNames(do.call(mapply, c(abind, lapply(sampled_objects, '[', keys))), keys)
   sampled_objects$idx <- sum(sampled_objects$idx)
   out_samples$samples <- sampled_objects
-  if(any(out_samples$nuisance)){
-    sampled_objects <- lapply(emc, FUN = function(x) return(x$sampler_nuis$samples))
-    keys <- unique(unlist(lapply(sampled_objects, names)))
-    sampled_objects <- setNames(do.call(mapply, c(abind, lapply(sampled_objects, '[', keys))), keys)
-    out_samples$sampler_nuis$samples <- sampled_objects
-  }
   return(out_samples)
 }
 
@@ -103,11 +86,10 @@ chain_n <- function(emc)
   }))
 }
 
-extract_samples <- function(sampler, stage = c("adapt", "sample"), max_n_sample = NULL, n_chains) {
+extract_samples <- function(sampler, stage = c("adapt", "sample"), max_n_sample = NULL, n_chains, full_filter = NULL) {
   type <- sampler$type
   samples <- sampler$samples
-  nuis_type <- sampler$sampler_nuis$type
-  if("sample" %in% stage & !is.null(max_n_sample)){
+  if(is.null(full_filter) && "sample" %in% stage && !is.null(max_n_sample)){
     sample_filter <- which(samples$stage %in% "sample" & seq_along(samples$stage) <= samples$idx)
     adapt_filter <- which(samples$stage %in% "adapt" & seq_along(samples$stage) <= samples$idx)
     if(length(sample_filter) > max_n_sample){
@@ -120,18 +102,10 @@ extract_samples <- function(sampler, stage = c("adapt", "sample"), max_n_sample 
     } else{
       full_filter <- c(adapt_filter, sample_filter)
     }
-  } else{
+  } else if(is.null(full_filter)){
     full_filter <- which(samples$stage %in% stage & seq_along(samples$stage) <= samples$idx)
   }
-  if(any(sampler$nuisance)){
-    nuisance <- sampler$nuisance
-    suppressWarnings(sampler$sampler_nuis$samples$alpha <- sampler$samples$alpha[nuisance,,,drop = F])
-    sampler$samples$alpha <- sampler$samples$alpha[!nuisance,,]
-    out <- filtered_samples(sampler, full_filter, type = type)
-    out$nuisance <- filtered_samples(sampler$sampler_nuis, full_filter, type = nuis_type)
-  } else{
-    out <-  filtered_samples(sampler, full_filter, type = type)
-  }
+  out <- filtered_samples(sampler, full_filter, type = type)
   return(out)
 }
 
@@ -345,10 +319,12 @@ fix_dots <- function(dots, fun, exclude = "", consider_dots = TRUE){
 #' within the range are kept.
 #' @param length.out Integer. Alternatively to thinning, you can also select a
 #' desired length of the MCMC chains, which will be thinned appropriately.
-#' @param map Boolean. If `TRUE` parameters will be mapped back to the cells of
-#' the experimental design using the design matrices.
-#' Otherwise the sampled parameters are returned.
-#' Only works for `selection = mu` or `selection = alpha`.
+#' @param map Logical, character vector, formula, or list. If `TRUE`, participant
+#' parameters are mapped to the cells of the experimental design. Character
+#' vectors, formulas, and lists specify aggregation over design variables.
+#' If `FALSE` (default), sampled parameters are returned.
+#' Mapping applies to `selection = "alpha"`, `"mu"`, `"sigma2"`, `"Sigma"`,
+#' `"covariance"`, and `"correlation"`. See Details for group summaries.
 #' @param add_recalculated Boolean. If `TRUE` will also add recalculated parameters,
 #' such as b in the LBA (b = B + A; see `?LBA`), or z in the DDM z = Z*A (see `?DDM`)
 #' only works when `map = TRUE`
@@ -370,11 +346,29 @@ fix_dots <- function(dots, fun, exclude = "", consider_dots = TRUE){
 #' @param covariates Only needed with `plot` for priors and covariates in the design
 #' @param chain Integer. Which of the chain(s) to return
 #'
+#' @details
+#' With mapping enabled, `selection = "alpha"` returns mapped participant
+#' parameters. Group summaries are calculated across these participants
+#' separately at each draw. For `selection = "mu"`, the result is their
+#' arithmetic mean. `"Sigma"` returns their sample covariance matrix;
+#' `"sigma2"`, `"covariance"`, and `"correlation"` return the corresponding
+#' variances, off-diagonal covariances, and correlations.
+#'
+#' These group summaries describe the finite participant sample, not population
+#' moments on the mapped scale. For fitted objects, their intervals quantify
+#' uncertainty in statistics of the fitted participants. For prior objects,
+#' mapped group summaries describe finite sets of simulated participants.
+#' `map = FALSE` returns the sampled group parameters on the sampling scale,
+#' not population moments on the mapped scale.
+#'
+#' This interpretation also applies to character, formula, and list mappings,
+#' and when `add_recalculated = TRUE` enables mapping.
+#'
 #' @return An mcmc.list object of the selected parameter types with the specified manipulations
 #' @export
 #'
 #' @examples
-#' # E.g. get the group-level mean parameters mapped back to the design
+#' # Mean of the fitted participants' mapped parameters at each draw
 #' get_pars(samples_LNR, stage = "sample", map = TRUE, selection = "mu")
 #'
 #' # Or return the flattened correlation, with 10 iterations per chain
@@ -491,23 +485,14 @@ concat_emc <- function(emc1, emc2, step_size, stage){
   for(i in 1:length(emc1)){
     sampled_objects <- list(emc1[[i]]$samples, emc2[[i]]$samples)
     keys <- unique(unlist(lapply(sampled_objects, names)))
-    sampled_objects <- do.call(mapply, c(abind, lapply(sampled_objects, '[', keys)))
+    sampled_objects <- setNames(do.call(mapply, c(abind, lapply(sampled_objects, '[', keys))), keys)
     sampled_objects$idx <- sum(sampled_objects$idx)
     attr(sampled_objects, "pm_settings") <- attr(emc2[[i]]$samples, "pm_settings")
+    attr(sampled_objects, "scale_move") <- attr(emc2[[i]]$samples, "scale_move")
+    attr(sampled_objects, "extra_moves") <- attr(emc2[[i]]$samples, "extra_moves")
+    attr(sampled_objects, "rng") <- attr(emc2[[i]]$samples, "rng")
     out_samples[[i]]$samples <- sampled_objects
     out_samples[[i]]$samples$last_theta_var_inv <- emc2[[i]]$samples$last_theta_var_inv
-    if(any(out_samples[[1]]$nuisance)){
-      sampled_objects <- list(emc1[[i]]$sampler_nuis$samples, emc2[[i]]$sampler_nuis$samples)
-      keys <- unique(unlist(lapply(sampled_objects, names)))
-      sampled_objects <- do.call(mapply, c(abind, lapply(sampled_objects, '[', keys)))
-      if(!is.list(sampled_objects)){ # deals with niche case where there's only item and this drops list making
-        sampled_objects <- list(idx= sum(sampled_objects))
-      } else{
-        sampled_objects$idx <- sum(sampled_objects$idx)
-      }
-      out_samples[[i]]$sampler_nuis$samples <- sampled_objects
-      out_samples[[i]]$sampler_nuis$samples$last_theta_var_inv <- emc2[[i]]$sampler_nuis$samples$last_theta_var_inv
-    }
   }
   rm(emc1); rm(emc2)
   return(out_samples)

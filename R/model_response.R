@@ -25,10 +25,6 @@ is_choice_only_model_type <- function(x) {
   model_type(x) %in% c("ORDERED", "MULTINOMIAL")
 }
 
-.by_trial_index <- function(trials) {
-  split(seq_along(trials), trials)
-}
-
 model_sampled_by_default <- function(model) {
   model_list <- .model_list(model)
   sampled <- model_list$sampled_by_default

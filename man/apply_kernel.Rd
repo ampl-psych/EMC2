@@ -2,35 +2,24 @@
 % Please edit documentation in R/trend.R
 \name{apply_kernel}
 \alias{apply_kernel}
-\title{Apply a kernel implied in an emc object}
+\title{Apply a single kernel to one subject's data}
 \usage{
-apply_kernel(kernel_pars, emc, subject = 1, input_pars = NULL, trend_n = 1)
+apply_kernel(kernel_pars, emc, subject = 1, input_pars = NULL)
 }
 \arguments{
-\item{kernel_pars}{A named vector of kernel parameters on the natural scale.
+\item{kernel_pars}{A named vector of kernel parameters on the sampled scale.
 Use \code{NULL} for kernels that do not require parameters.}
 
 \item{emc}{An \code{emc}.}
 
 \item{subject}{Subject index for which to apply the kernel. Defaults to \code{1}.}
 
-\item{input_pars}{Optional parameter matrix containing externally supplied
-parameter values (e.g., trend parameters). Only needed for custom kernels.}
-
-\item{trend_n}{Integer specifying which trend to apply when multiple trends
-exist in the model. Defaults to \code{1}. A warning is issued if the model
-contains more than one trend.}
+\item{input_pars}{Optional matrix with named columns for parameters used as
+kernel inputs. Values are taken from the first row on the sampled scale.}
 }
 \value{
-Returns a kernel matrix produced by the corresponding implementation.
+A matrix containing the first output stream of the kernel.
 }
 \description{
-This function extracts the appropriate trend, and applies its implied kernel
-using either the pure R implementation or the Rcpp version.
-When \code{mode = "compare"}, the function checks whether the
-two implementations produce identical output.
-}
-\details{
-Applies the trend-specific kernel associated with an \code{emc} model to the
-a subject's data and returns the resulting kernel matrix.
+Apply a single kernel to one subject's data
 }

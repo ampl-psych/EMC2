@@ -16,11 +16,11 @@ design(
   covariates = NULL,
   functions = NULL,
   report_p_vector = TRUE,
-  custom_p_vector = NULL,
   trend = NULL,
   transform = NULL,
   bound = NULL,
   parameter_design = NULL,
+  TC = NULL,
   ...
 )
 }
@@ -38,7 +38,7 @@ Example: \code{list(subjects=levels(dat$subjects), condition=levels(dat$conditio
 \item{Rlevels}{A character vector. Contains the response factor levels.
 Example: \code{c("right", "left")}}
 
-\item{model}{A function, specifies the model type.
+\item{model}{A function or model object, specifies the model type.
 Choose from the drift diffusion model\code{DDM()},
 the log-normal race model (\code{LNR()}), the linear ballistic model (\code{LBA()}),
 the racing diffusion model \code{RDM()}, or define your own
@@ -69,10 +69,7 @@ the factors argument. These new factors can then be used in \code{formula}.}
 \item{report_p_vector}{Boolean. If TRUE (default), it returns the vector of
 parameters to be estimated.}
 
-\item{custom_p_vector}{A character vector. If specified, a custom likelihood
-function can be supplied.}
-
-\item{trend}{A trend list, as made by \code{\link{make_trend}}}
+\item{trend}{An \code{emc2_trend} object created by \code{\link[=make_trend]{make_trend()}}.}
 
 \item{transform}{A list with custom transformations to be applied to the parameters of the model,
 if the conventional transformations aren't desired.
@@ -106,6 +103,9 @@ components:
     )
   )
   }}
+
+\item{TC}{List of truncation/censoring arguments passed to \code{make_missing}
+(e.g. \code{list(LT=0.1, UC=2)}). NULL (default) means no truncation or censoring is applied.}
 
 \item{...}{Additional, optional arguments}
 }

@@ -39,6 +39,23 @@ suppress_output <- function(expr) {
 
 rDDM <- function(R,pars,ok=rep(TRUE,length(R)), precision=5e-3)
 {
+  # WienR::rWDM() does not terminate (uninterruptibly, in compiled code) once the
+  # boundary separation in diffusion units, a/s, exceeds ~1e4 -- and it is called
+  # inside suppress_output(), so nothing is visible. Fits whose s has collapsed
+  # towards 0 produce a/s ~ 1e9. Treat such trials as out of bounds instead.
+  a_s <- pars[, "a"] / pars[, "s"]
+  unsim <- ok & !(is.finite(a_s) & a_s <= 1e3 &
+                  is.finite(pars[, "v"] / pars[, "s"]) & is.finite(pars[, "sv"] / pars[, "s"]))
+  if (any(unsim)) {
+    msg <- paste0(sum(unsim), " of ", length(ok), " trial(s) have a/s > 1000 (s close to 0?), which the ",
+                  "Wiener sampler cannot simulate")
+    # Same rule as make_data() applies to out-of-bound parameters: a few such
+    # trials are dropped, more than 10% is a refusal (warnings raised inside
+    # predict()'s forked workers never reach the caller, an error does)
+    if (mean(unsim) > .1) stop(msg)
+    warning(msg, "; they are dropped")
+    ok[unsim] <- FALSE
+  }
   pars <- pars[ok,,drop=FALSE]
   R <- R[ok]
   pars <- as.matrix(pars);
@@ -53,7 +70,7 @@ rDDM <- function(R,pars,ok=rep(TRUE,length(R)), precision=5e-3)
     for(id in unique(idx)){
       is_id <- which(idx == id)
       cur_pars <- pars_tmp[is_id[1],]
-      tmp <- suppress_output(rWDM(N = length(is_id), a = cur_pars["a"]/cur_pars[ "s"], v = cur_pars["v"]/cur_pars[ "s"], t0 = cur_pars["t0"],
+      tmp <- suppress_output(WienR::rWDM(N = length(is_id), a = cur_pars["a"]/cur_pars[ "s"], v = cur_pars["v"]/cur_pars[ "s"], t0 = cur_pars["t0"],
                                   w = cur_pars["Z"], sw = cur_pars["SZ"], sv = cur_pars["sv"]/cur_pars[ "s"],
                                   st0 = cur_pars["st0"], precision = precision, method="p-ars"))
       tmp <- data.frame(R = tmp$response, rt = tmp$q)
@@ -65,31 +82,6 @@ rDDM <- function(R,pars,ok=rep(TRUE,length(R)), precision=5e-3)
   out$R <- factor(out$R, labels = levels(R), levels = c("lower", "upper"))
   return(out)
 }
-
-
-dDDM <- function(rt,R,pars,precision=5e-3)
-  # DDM density for response factor R with rt
-  # lower is mapped to first level of R and upper to second
-  # test
-  # pars=cbind.data.frame(a=c(1,1),v=c(-1,1),t0=c(.2,.2),z=c(.5,.5),d=c(0,0),
-  #                       sz=c(0,0),sv=c(0,0),st0=c(0,0),s=c(1,1))
-  # R <- factor(c("left","right")); rt=c(1,1)
-{
-  levels(R) <- c("lower","upper")
-  res <- dWDM(rt, response=as.character(R), a = pars[,"a"]/pars[, "s"], v = pars[,"v"]/pars[, "s"], t0 = pars[,"t0"], w = pars[,"Z"],
-       sw = pars[,"SZ"], sv = pars[,"sv"]/pars[, "s"],st0 = pars[,"st0"], precision = precision)$value
-  return(res)
-}
-
-pDDM <- function(rt,R,pars,precision=5e-3)
-  # DDM cdf for response factor R with rt
-  # lower is mapped to first level of R and upper to second
-{
-  levels(R) <- c("lower","upper")
-  pWDM(rt, response=as.character(R), a = pars[,"a"]/pars[, "s"], v = pars[,"v"]/pars[, "s"], t0 = pars[,"t0"], w = pars[,"Z"],
-              sw = pars[,"SZ"], sv = pars[,"sv"]/pars[, "s"],st0 = pars[,"st0"], precision = precision)$value
-}
-
 
 #' The Diffusion Decision Model
 #'
@@ -153,97 +145,6 @@ DDM <- function(){
       pars
     },
     # Random function
-    rfun=function(data=NULL,pars) rDDM(data$R,pars, attr(pars, "ok")),
-    # Density function (PDF)
-    dfun=function(rt,R,pars) dDDM(rt,R,pars),
-    # Probability function (CDF)
-    pfun=function(rt,R,pars) pDDM(rt,R,pars),
-    log_likelihood=function(pars,dadm,model,min_ll=log(1e-10)){
-      log_likelihood_ddm(pars=pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
-  )
-}
-
-#### GNG ----
-
-#' The GNG (go/nogo) Diffusion Decision Model
-#'
-#' In the GNG paradigm one of the two possible choices results in a response
-#' being withheld (a non-response), which is indicated in the data by an NA for
-#' the rt, with the corresponding level of the R (response) factor still being
-#' specified. For example, suppose the go response is coded as "yes" and nogo is
-#' coded as "no", then for a non-response (R,rt) = ("no",NA) and for a response
-#' e.g., (R,rt) = ("yes",1.36). The GNG paradigm must also have a response
-#' # window (i.e., a length of time, TIMEOUT period, after which withholding is
-#' assumed).
-#'
-#' The model used is described in the following paper, with the addition of
-#' modeling the TIMEOUT (which is considered but not used in this paper).
-#'
-#' Gomez, P., Ratcliff, R., & Perea, M. (2007). A Model of the Go/No-Go Task.
-#' Journal of Experimental Psychology: General, 136(3), 389–413.
-#' https://doi.org/10.1037/0096-3445.136.3.389
-#'
-#' The likelihood of non-responses requires and evaluation of the DDM cdf,
-#' specifically 1 - p(hitting the yes boundary before TIMEOUT).
-#'
-#' To use these models three functions must be supplied in the design's function
-#' argument with the names TIMEOUT, Rnogo and Rgo. For example, assuming a
-#' 2.5 second timeout, and R factor with levels c("no","yes") and "no" mapping
-#' to a non-response.
-#'
-#' TIMEOUT=function(d)rep(2.5,nrow(d))
-#' Rnogo=function(d)factor(rep("no",nrow(d)),levels=c("no","yes"))
-#' Rgo=function(d)factor(rep("yes",nrow(d)),levels=c("no","yes")))
-#'
-#' See the help for DDM for further details. At present this model is not fully
-#' implemented in C, so is a little slower to use than the DDM, but not greatly.
-#'
-#' @return A model list with all the necessary functions to sample
-#' @examples
-#' dGNG <- design(Rlevels = c("left","right"),
-#'                factors=list(subjects=1,S=c("left","right")),
-#'                functions=list(
-#'                TIMEOUT=function(d)rep(2.5,nrow(d)),
-#'                # no go response level
-#'                Rnogo=function(d)factor(rep("left",nrow(d)),levels=c("left","right")),
-#'                # go response level
-#'                Rgo=function(d)factor(rep("right",nrow(d)),levels=c("left","right"))),
-#'                formula=list(v~S,a~1, Z~1, t0~1),
-#'                model=DDMGNG)
-#'
-#' p_vector <- sampled_pars(dGNG)
-#' @export
-DDMGNG <- function(){
-  list(
-    type="DDM",
-    p_types=c("v" = 1,"a" = log(1),"sv" = log(0),"t0" = log(0),"st0" = log(0),
-              "s" = log(1),"Z" = qnorm(0.5),"SZ" = qnorm(0)),
-    # Trial dependent parameter transform
-    transform=list(func=c(v = "identity",a = "exp",sv = "exp",t0 = "exp",
-                          st0 = "exp",s = "exp",Z = "pnorm",SZ = "pnorm")),
-    bound=list(minmax=cbind(v=c(-20,20),a=c(0,10),Z=c(.001,.999),t0=c(0.05,Inf),
-                            sv=c(.01,10),s=c(0,Inf),SZ=c(.001,.999),st0=c(0,.5)),
-               exception=c(sv=0,SZ=0,st0=0)),
-    Ttransform = function(pars,dadm) {
-      pars[,"SZ"] <- 2*pars[,"SZ"]*apply(cbind(pars[,"Z"],1-pars[,"Z"]),1,min)
-      pars <- cbind(pars,z=pars[,"Z"]*pars[,"a"], sz = pars[,"SZ"]*pars[,"a"],
-                    TIMEOUT=dadm$TIMEOUT,Rnogo=as.numeric(dadm$Rnogo))
-      pars
-    },
-    # Random function
-    rfun=function(data,pars) {
-      out <- rDDM(data$R,pars, attr(pars, "ok"))
-      out$rt[out$rt>pars[,"TIMEOUT"]] <- NA
-      out$rt[as.numeric(out$R)==pars[,"Rnogo"]] <- NA
-      out
-    },
-    # Density function (PDF)
-    dfun=function(rt,R,pars) dDDM(rt,R,pars),
-    # Probability function (CDF)
-    pfun=function(rt,R,pars) pDDM(rt,R,pars),
-    log_likelihood=function(pars,dadm,model,min_ll=log(1e-10)){
-      log_likelihood_ddmgng(pars=pars, dadm = dadm, model = model, min_ll = min_ll)
-    }
+    rfun=function(data=NULL,pars) rDDM(data$R,pars, attr(pars, "ok"))
   )
 }

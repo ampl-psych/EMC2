@@ -1,24 +1,16 @@
 default_memory_columns <- function() {
-  c("subjects", "trials", "rt", "R", "lR", "winner", "lM", "RACE", "TIMEOUT", "Rgo")
+  c("subjects", "trials", "rt", "R", "lR", "winner", "lM", "RACE",
+    # censoring/truncation and stop-signal columns read by the likelihood
+    "LT", "UT", "LC", "UC", "missingness", "SSD", "lI")
 }
 
 resolve_memory_columns <- function(dadm, model) {
   keep <- default_memory_columns()
-  if (!is.null(model) && !is.function(model) && !is.null(model$trend)) {
-    trend <- model$trend
-    covs <- unique(unlist(lapply(trend, function(x) x$covariate)))
-    ats <- unique(unlist(lapply(trend, function(x) x$at)))
-    covs <- covs[!is.na(covs)]
-    ats <- ats[!is.na(ats)]
-    keep <- c(keep, covs, ats)
+  for (kernel in model$trend$kernels) {
+    keep <- c(keep, kernel$cov_names, kernel$at,
+              kernel$kernel_args$q_reset_column, kernel$kernel_args$belief_reset_column)
   }
-  keep <- unique(keep)
   intersect(names(dadm), keep)
-}
-
-has_trend_map <- function(model) {
-  if (is.null(model) || is.function(model) || is.null(model$trend)) return(FALSE)
-  any(vapply(model$trend, function(x) !is.null(x$map) && length(x$map) > 0, logical(1)))
 }
 
 build_design_pool <- function(dadm, designs) {
@@ -130,7 +122,9 @@ get_designs_expanded <- function(dadm, model = NULL, order = c("model", "stored"
   if (order == "model" && !is.null(model)) {
     if (is.function(model)) model <- model()
     p_types <- names(model$p_types)
-    if (!is.null(names(designs)) && all(p_types %in% names(designs))) {
+
+    # all design entries are in p_types (not vice versa!) --> no parameter redesign
+    if (!is.null(names(designs)) && all(names(designs) %in% p_types)) {
       out <- lapply(p_types, function(p) {
         x <- designs[[p]]
         if (is.null(x)) return(NULL)
@@ -142,12 +136,14 @@ get_designs_expanded <- function(dadm, model = NULL, order = c("model", "stored"
       return(out)
     }
   }
+  # else - could include parameter redesigns
   out <- lapply(designs, function(x) {
     if (is.null(x)) return(NULL)
     exp <- attr(x, "expand")
     if (is.null(exp)) return(x)
     x_exp <- x[exp, , drop = FALSE]
     attr(x_exp, "parameter_design") <- attr(x, "parameter_design")
+    x_exp
   })
   names(out) <- names(designs)
   return(out)

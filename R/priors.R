@@ -443,12 +443,17 @@ print.emc.prior <- function(x, ...) {
 #'
 #' Takes a prior object and plots the selected implied prior
 #'
+#' The default is `map = TRUE`. For group selections, each draw summarizes a
+#' finite set of simulated participants' mapped parameters, not population
+#' moments. Use `map = FALSE` for the sampled group parameters on the sampling
+#' scale. See [get_pars()] for details.
+#'
 #' @param x An `emc_prior` element
 #' @param do_plot Boolean. If `FALSE` will only return prior samples and omit plotting.
 #' @param covariates dataframe/functions as specified by the design
 #' @inheritParams plot_pars
 #' @param ... Optional arguments that can be passed to get_pars, histogram, plot.default (see par()),
-#' or arguments required for the types of models e.g. n_factors for type = "factor"
+#' or arguments required for the types of models e.g. n_factors for type = "infnt_factor"
 #' @return An invisible mcmc.list object with prior samples of the selected type
 #' @export
 #'
@@ -472,7 +477,7 @@ print.emc.prior <- function(x, ...) {
 #' prior_DDMaE <- prior(design_DDMaE, mu_mean = p_vector, mu_sd = psd)
 #' # Now we can plot all sorts of (implied) priors
 #' plot(prior_DDMaE, selection = "mu", N = 1e2)
-#' plot(prior_DDMaE, selection = "mu", mapped = FALSE, N = 1e2)
+#' plot(prior_DDMaE, selection = "mu", map = FALSE, N = 1e2)
 #' # We can also plot the implied prior on the participant level effects.
 #' plot(prior_DDMaE, selection = "alpha", col = "green", N = 1e2)
 #' }
@@ -566,11 +571,17 @@ parameters.emc.prior <- function(x, selection = "mu", N = 1000, covariates = NUL
     selection = selection,
     type = type, covariates = covariates
   ), fix_dots(dots, get_pars)))
-  if (selection == "alpha") samples <- samples[, 1, ]
+  if (selection == "alpha") samples <- matrix(samples[, 1, ], nrow = dim(samples)[1],
+                                               dimnames = list(dimnames(samples)[[1]], NULL))
   return(as.data.frame(t(samples)))
 }
 
 #' @rdname credint
+#' @details
+#' Prior objects default to `map = TRUE`. For group selections, the quantiles
+#' describe statistics of finite sets of simulated participants' mapped
+#' parameters, not population moments. Use `map = FALSE` for the sampled group
+#' parameters on the sampling scale.
 #' @param N An integer. Number of samples to use for the quantile calculation (only for prior.emc objects)
 #' @param covariates A list of covariates to use for the quantile calculation (only for prior.emc objects)
 #' @export
@@ -601,28 +612,46 @@ predict.emc.prior <- function(object, data = NULL, n_post = 50, n_cores = 1,
   if (is.data.frame(data)) data <- list(data)
   prior <- object
   design <- get_design(prior)
+  require_model_capability(lapply(design, `[[`, "model"), "simulate", "Prior prediction")
   dots <- add_defaults(list(...), selection = "alpha")
   post_out <- vector("list", length(design))
   for (k in 1:length(design)) {
     subjects <- design[[k]]$Ffactors$subjects
+    if (is_custom_model(design[[k]]$model) && !is.null(data[[k]]))
+      subjects <- design[[k]]$Ffactors$subjects <- unique(as.character(data[[k]]$subjects))
     n_subjects <- length(subjects)
     dots$merge_chains <- TRUE
     dots$by_subject <- TRUE
     samps <- do.call(parameters, c(list(object, N = n_subjects * n_post), dots))
+    if (is_custom_model(design[[k]]$model)) {
+      samps <- as.matrix(samps)
+      rownames(samps) <- NULL
+      if (length(design) > 1L) {
+        samps <- samps[, startsWith(colnames(samps), paste0(names(design)[k], "|")), drop = FALSE]
+        colnames(samps) <- sub(".*[|]", "", colnames(samps))
+      }
+    }
     simDat <- suppressWarnings(mclapply(1:n_post, function(i) {
-      do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), ], design = design[[k]], data = data[[k]], n_trials = n_trials, check_bounds = TRUE), fix_dots(dots, make_data)))
+      do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), , drop = FALSE], design = design[[k]], data = data[[k]], n_trials = n_trials, check_bounds = TRUE), fix_dots(dots, make_data)))
     }, mc.cores = n_cores))
     # These were returned as FALSE since their parameter values fell outside of model bounds
     in_bounds <- !sapply(simDat, is.logical)
     if (all(!in_bounds)) stop("All prior samples fall outside of model bounds, choose a more informative prior")
     if (sum(!in_bounds) > (length(in_bounds) / 2)) warning("Most prior samples fall outside of model bounds, choose a more informative prior")
+    post_idx <- 1:n_post
     if (any(!in_bounds)) {
       good_post <- sample(1:n_post, sum(!in_bounds))
       simDat[!in_bounds] <- suppressWarnings(mclapply(good_post, function(i) {
-        do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), ], design = design[[k]], data = data[[k]], n_trials = n_trials), fix_dots(dots, make_data)))
+        do.call(make_data, c(list(samps[(1 + ((i - 1) * n_subjects)):(i * n_subjects), , drop = FALSE], design = design[[k]], data = data[[k]], n_trials = n_trials), fix_dots(dots, make_data)))
       }, mc.cores = n_cores))
+      post_idx[!in_bounds] <- good_post
     }
-    out <- cbind(postn = rep(1:n_post, times = unlist(lapply(simDat, function(x) dim(x)[1]))), do.call(rbind, simDat))
+    # datasets with parameter values outside model bounds should can't be used
+    still_in_bounds <- !sapply(simDat, is.logical)
+    out <- cbind(postn = rep(post_idx[still_in_bounds],
+                             times = unlist(lapply(simDat[still_in_bounds],
+                                                   function(x) dim(x)[1]))), do.call(rbind, simDat[still_in_bounds]))
+    # out <- cbind(postn = rep(post_idx, times = unlist(lapply(simDat, function(x) dim(x)[1]))), do.call(rbind, simDat))
     attr(out, "pars") <- samps
     post_out[[k]] <- out
   }

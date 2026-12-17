@@ -17,6 +17,9 @@ autocorrelation, and a standard deviation parameter for the noise.
 \details{
 The AR(1) model accounts for temporal autocorrelation in the data, where each timepoint
 is correlated with the previous timepoint according to the rho parameter.
+Changes in \code{run} or \code{subjects} start an independent sequence, with the first
+observation drawn from the stationary distribution. Without \code{run}, each subject
+is treated as one sequence. Rows must be in time order and equally spaced within runs.
 }
 \examples{
 # Create an AR(1) GLM model for fMRI data

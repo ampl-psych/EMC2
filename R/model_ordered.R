@@ -1,7 +1,3 @@
-.ordered_interval_prob <- function(lower, upper, pars, cdf_fun) {
-  cdf_fun(upper, pars) - cdf_fun(lower, pars)
-}
-
 .ordered_cut_transform <- function(raw_cut, lR) {
   nr <- length(levels(lR))
   if (length(raw_cut) %% nr != 0) {
@@ -88,14 +84,6 @@
   data.frame(R = R)
 }
 
-.ordered_probit_cdf <- function(x, pars) {
-  pnorm(x, mean = pars[, "location"], sd = pars[, "scale"])
-}
-
-.ordered_logit_cdf <- function(x, pars) {
-  stats::plogis(x, location = pars[, "location"], scale = pars[, "scale"])
-}
-
 .ordered_probit_rng <- function(pars) {
   rnorm(nrow(pars), pars[, "location"], pars[, "scale"])
 }
@@ -109,7 +97,6 @@
 .ordered_model <- function(link = c("probit", "logit")) {
   link <- match.arg(link)
 
-  cdf_fun <- switch(link, probit = .ordered_probit_cdf, logit = .ordered_logit_cdf)
   rng_fun <- switch(link, probit = .ordered_probit_rng, logit = .ordered_logit_rng)
   qfun <- switch(link, probit = qnorm, logit = stats::qlogis)
 
@@ -131,14 +118,8 @@
     rfun = function(data = NULL, pars) {
       .ordered_rng(data$lR, pars, rng_fun)
     },
-    pfun = function(lower, upper, pars) {
-      .ordered_interval_prob(lower, upper, pars, cdf_fun)
-    },
     qfun = function(p) {
       qfun(p)
-    },
-    log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-      log_likelihood_ordered(pars = pars, dadm = dadm, model = model, min_ll = min_ll, lower = -Inf)
     }
   )
 }

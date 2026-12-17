@@ -42,6 +42,16 @@ A list of posterior quantiles for each parameter group in the selected parameter
 Returns the quantiles of the selected parameter type.
 Full range of possible samples manipulations described in \code{get_pars}.
 }
+\details{
+Prior objects default to \code{map = TRUE}. For group selections, the quantiles
+describe statistics of finite sets of simulated participants' mapped
+parameters, not population moments. Use \code{map = FALSE} for the sampled group
+parameters on the sampling scale.
+
+For fitted objects, \code{map = FALSE} is the default. With \code{map = TRUE}, group
+intervals quantify uncertainty in statistics of the fitted participants'
+mapped parameters, not population moments. See \code{\link[=get_pars]{get_pars()}} for details.
+}
 \examples{
 credint(samples_LNR)
 }

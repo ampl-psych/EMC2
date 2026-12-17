@@ -134,7 +134,8 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' Likelihood Profile Plots
 #'
 #' Creates likelihood profile plots from a design and the experimental data by
-#' varying one model parameter while holding all others constant.
+#' varying one model parameter while holding all others constant. Profiles use
+#' the same compiled likelihood as model fitting.
 #'
 #' @param data A dataframe. Experimental data used, needed for the design mapping
 #' @param design A design list. Created using ``design``.
@@ -145,7 +146,7 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' @param p_max Named vector. If specified will instead use these values for maximum range of the selected parameters.
 #' @param use_par Character vector. If specified will only plot the profiles for the specified parameters.
 #' @param n_point Integer. Number of evenly spaced points at which to calculate likelihood
-#' @param n_cores Number of likelihood points evenly spaced between the minimum and maximum likelihood range.
+#' @param n_cores Number of cores used to evaluate the likelihood profile.
 #' @param true_args A list. Optional additional arguments that can be passed to plot.default for the plotting of the true vertical line.
 #' @param round Integer. To how many digits will the output be rounded.
 #' @param ... Optional additional arguments that can be passed to plot.default.
@@ -165,58 +166,76 @@ pairs_posterior <- function(emc, selection="alpha", scale_subjects=TRUE,
 #' }
 #' @export
 
-profile_plot <- function(data, design, p_vector, range = .5, layout = NA,
-                         p_min = NULL,p_max = NULL, use_par = NULL,
-                         n_point=100,n_cores=1, round = 3,
-                         true_args = list(),
-                         ...)
-
+profile_plot <- function (data, design, p_vector, range = 0.5, layout = NA, p_min = NULL,
+                          p_max = NULL, use_par = NULL, n_point = 100, n_cores = 1,
+                          round = 3, true_args = list(), ...)
 {
-  oldpar <- par(no.readonly = TRUE) # code line i
-  on.exit(par(oldpar)) # code line i + 1
+  oldpar <- par(no.readonly = TRUE)
+  on.exit(par(oldpar))
   dots <- list(...)
-  lfun <- function(i,x,p_vector,pname,dadm) {
-    p_vector[pname] <- x[i]
-    calc_ll_R(p_vector, attr(dadm, "model")(), dadm)
-  }
-  if(!identical(names(p_min), names(p_max))) stop("p_min and p_max should be specified for the same parameters")
-  if(!is.null(names(p_min)) & length(p_min) == length(use_par)) names(p_min) <- use_par
-  if(!is.null(names(p_max)) & length(p_max) == length(use_par)) names(p_max) <- use_par
-  if(is.null(use_par)) use_par <- names(p_vector)
-  if(any(is.na(layout))){
+  if (!identical(names(p_min), names(p_max)))
+    stop("p_min and p_max should be specified for the same parameters")
+  if (!is.null(names(p_min)) & length(p_min) == length(use_par))
+    names(p_min) <- use_par
+  if (!is.null(names(p_max)) & length(p_max) == length(use_par))
+    names(p_max) <- use_par
+  if (is.null(use_par))
+    use_par <- names(p_vector)
+  if (any(is.na(layout))) {
     par(mfrow = coda_setmfrow(Nchains = 1, Nparms = length(use_par),
                               nplots = 1))
-  } else{par(mfrow=layout)}
-  if(is.null(dots$dadm)){
-    dadm <- design_model(data, design, verbose = FALSE)
-  } else{
-    dadm <- dots$dadm
   }
-  out <- data.frame(true = rep(NA, length(use_par)), max = rep(NA, length(use_par)), miss = rep(NA, length(use_par)))
+  else {
+    par(mfrow = layout)
+  }
+  dadm <- dots$dadm
+  if (is.null(dadm)) {
+    dadm <- design_model(data, design, verbose = FALSE,
+                         compress = !is_stop_signal_model(design$model()))
+  }
+  model <- attr(dadm, "model")
+  if (is.null(model)) model <- design$model
+  if (!is.null(attr(dadm, "design_matrix"))) {
+    # fMRI sampling designs are built separately for each subject.
+    dadm$subjects <- factor(dadm$subjects)
+    dadms <- dm_list(dadm)
+  } else {
+    dadms <- list(dadm)
+  }
+  out <- data.frame(true = rep(NA, length(use_par)), max = NA_real_, miss = NA_real_)
   rownames(out) <- use_par
-  for(p in 1:length(p_vector)){
+  for (p in 1:length(p_vector)) {
     cur_name <- names(p_vector)[p]
-    if(cur_name %in% use_par){
+    if (cur_name %in% use_par) {
       cur_par <- p_vector[p]
       pmax_cur <- cur_par + range/2
       pmin_cur <- cur_par - range/2
-      if(!is.null(p_min)){
-        if(!is.na(p_min[cur_name])){
+      if (!is.null(p_min)) {
+        if (!is.na(p_min[cur_name])) {
           pmin_cur <- p_min[cur_name]
         }
       }
-      if(!is.null(p_max)){
-        if(!is.na(p_max[cur_name])){
+      if (!is.null(p_max)) {
+        if (!is.na(p_max[cur_name])) {
           pmax_cur <- p_max[cur_name]
         }
       }
-      x <- seq(pmin_cur,pmax_cur,length.out=n_point)
+      x <- seq(pmin_cur, pmax_cur, length.out = n_point)
       x <- c(x, cur_par)
       x <- unique(sort(x))
-      ll <- unlist(mclapply(1:length(x),lfun,dadm=dadm,x=x,p_vector=p_vector,pname=cur_name,mc.cores = n_cores))
-      do.call(plot, c(list(x,ll), fix_dots_plot(add_defaults(dots, type="l",xlab=cur_name,ylab="LL"))))
-      do.call(abline, c(list(v=cur_par), fix_dots_plot(add_defaults(true_args, lty = 2))))
-      out[cur_name,] <- c(p_vector[cur_name], x[which.max(ll)], p_vector[cur_name] - x[which.max(ll)])
+      batches <- parallel::splitIndices(length(x), min(n_cores, length(x)))
+      ll <- unlist(mclapply(batches, function(i) {
+        proposals <- matrix(p_vector, nrow = length(i), ncol = length(p_vector),
+                            byrow = TRUE, dimnames = list(NULL, names(p_vector)))
+        proposals[, cur_name] <- x[i]
+        Reduce(`+`, lapply(dadms, calc_ll_manager, proposals = proposals, model = model))
+      }, mc.cores = n_cores), use.names = FALSE)
+      do.call(plot, c(list(x, ll), fix_dots_plot(add_defaults(dots,
+                                                              type = "l", xlab = cur_name, ylab = "LL"))))
+      do.call(abline, c(list(v = cur_par), fix_dots_plot(add_defaults(true_args,
+                                                                      lty = 2))))
+      out[cur_name, ] <- c(p_vector[cur_name], x[which.max(ll)],
+                           p_vector[cur_name] - x[which.max(ll)])
     }
   }
   return(round(out, 3))
@@ -226,6 +245,10 @@ profile_plot <- function(data, design, p_vector, range = .5, layout = NA,
 #'
 #' Plots the posterior and prior density for selected parameters of a model.
 #' Full range of samples manipulations described in `get_pars`.
+#'
+#' With `map = TRUE`, group densities describe summaries across the fitted or
+#' simulated participants' mapped parameters, not population moments.
+#' The default is `map = FALSE`. See [get_pars()] for details.
 #'
 #' @param emc An emc object
 #' @param layout A vector indicating which layout to use as in par(mfrow = layout). If NA, will automatically generate an appropriate layout.

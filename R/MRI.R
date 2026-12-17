@@ -662,16 +662,6 @@ MRI <- function(){
         # with mean 0 and standard deviation sigma.
         y_sim <- y_hat + rnorm(n = length(y_hat), mean = 0, sd = sigma)
         return(y_sim)
-      },
-      log_likelihood=function(pars, dadm, model, min_ll=log(1e-10)){
-        # Here pars already contains the mapped design contributions.
-        y <- as.matrix(dadm[,!colnames(dadm) %in% c("subjects", 'run', 'time', "trials")])
-        # grab the right parameters
-        sigma <- pars[,ncol(pars)]
-        betas <- pars[,-ncol(pars)]
-        y_hat <- rowSums(betas)
-        ll <- sum(pmax(dnorm(as.matrix(y), mean = y_hat, sd = sigma, log = T), min_ll))
-        return(ll)
       }
     )
   )
@@ -685,6 +675,9 @@ MRI <- function(){
 #'
 #' The AR(1) model accounts for temporal autocorrelation in the data, where each timepoint
 #' is correlated with the previous timepoint according to the rho parameter.
+#' Changes in `run` or `subjects` start an independent sequence, with the first
+#' observation drawn from the stationary distribution. Without `run`, each subject
+#' is treated as one sequence. Rows must be in time order and equally spaced within runs.
 #'
 #' @return A list containing the model specifications
 #'
@@ -706,64 +699,22 @@ MRI_AR1 <- function(){
       bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf), rho = c(0.0001, 1)),
                  exception=c(rho=0)),
       Ttransform = function(pars, dadm) return(pars),
-      rfun=function(pars){
+      rfun=function(pars, data = NULL){
         n <- nrow(pars)
         m <- ncol(pars)
-
-        # - betas: columns 1 to (m-2)
-        # - rho: column (m-1)
-        # - sigma: column m (stationary standard deviation)
         betas <- pars[,1:(m-2), drop = FALSE]
         rho   <- pars[,m-1]
         sigma <- pars[,m]
-
-        # Compute the linear predictor (sum of beta contributions) and center it.
         y_hat <- rowSums(betas)
-        # y_hat <- y_hat - mean(y_hat)
-
-        # Allocate a vector for simulated data
-        y_sim <- numeric(n)
-
-        # Simulate the first observation
-        y_sim[1] <- y_hat[1] + rnorm(1, mean = 0, sd = sigma[1])
-
-        # Loop through time for the remaining observations
-        for (t in 2:n) {
-          # The conditional mean for observation t
-          cond_mean <- y_hat[t] + rho[t] * (y_sim[t - 1] - y_hat[t - 1])
-          # The conditional standard deviation for observation t
-          cond_sd <- sigma[t] * sqrt(1 - rho[t]^2)
-          # Simulate
-          y_sim[t] <- cond_mean + rnorm(1, mean = 0, sd = cond_sd)
+        first <- if (is.null(data)) 1L else head(mri_run_starts(data), -1L) + 1L
+        rho[first] <- 0
+        innovations <- rnorm(n, sd = sigma * sqrt(1 - rho^2))
+        residual <- 0
+        for (t in seq_len(n)) {
+          residual <- rho[t] * residual + innovations[t]
+          y_hat[t] <- y_hat[t] + residual
         }
-        return(y_sim)
-      },
-      log_likelihood = function(pars, dadm, model, min_ll = log(1e-10)) {
-        # Here pars already contains the mapped design contributions.
-
-        # Extract observed data (as a vector)
-        y <- as.vector(as.matrix(dadm[, !colnames(dadm) %in% c("subjects", "run", "time", "trials")]))
-        n <- length(y)
-
-        m <- ncol(pars)
-        betas <- pars[, 1:(m - 2), drop = FALSE]
-        rho   <- pars[, m - 1]
-        sigma <- pars[, m]
-
-        y_hat <- rowSums(betas)
-        # y_hat <- y_hat - mean(y_hat)
-
-        # Log-likelihood for the first observation
-        ll <- numeric(n)
-        ll[1] <- dnorm(y[1], mean = y_hat[1], sd = sigma[1], log = TRUE)
-
-        # For observations t = 2:n, compute conditional means
-        cond_mean <- y_hat[-1] + rho[-1] * (y[-n] - y_hat[-n])
-        cond_sd   <- sigma[-1] * sqrt(1 - rho[-1]^2)
-        ll[-1] <- dnorm(y[-1], mean = cond_mean, sd = cond_sd, log = TRUE)
-
-        ll <- pmax(ll, min_ll)
-        return(sum(ll))
+        return(y_hat)
       }
     )
   )
@@ -1293,8 +1244,11 @@ make_data_fMRI <- function(parameters, model, data, design, ...){
   # if(is.null(attr(design, "design_matrix"))){
   #   stop("for fMRI simulation the original design needs to be passed to the simulation function")
   # }
-  pars <- get_pars_matrix_oo(parameters, data, model())
-  data[, !colnames(data) %in% c("subjects", "run", "time", "trials")] <- model()$rfun(pars)
+  specification <- model()
+  pars <- get_pars_matrix_oo(parameters, data, specification)
+  simulated <- if (specification$type == "MRI_AR1") specification$rfun(pars, data) else
+    specification$rfun(pars)
+  data[, !colnames(data) %in% c("subjects", "run", "time", "trials")] <- simulated
   return(data)
 }
 

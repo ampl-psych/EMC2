@@ -28,13 +28,19 @@
 \item{N}{Integer. How many prior samples to draw}
 
 \item{...}{Optional arguments that can be passed to get_pars, histogram, plot.default (see par()),
-or arguments required for the types of models e.g. n_factors for type = "factor"}
+or arguments required for the types of models e.g. n_factors for type = "infnt_factor"}
 }
 \value{
 An invisible mcmc.list object with prior samples of the selected type
 }
 \description{
 Takes a prior object and plots the selected implied prior
+}
+\details{
+The default is \code{map = TRUE}. For group selections, each draw summarizes a
+finite set of simulated participants' mapped parameters, not population
+moments. Use \code{map = FALSE} for the sampled group parameters on the sampling
+scale. See \code{\link[=get_pars]{get_pars()}} for details.
 }
 \examples{
 \donttest{
@@ -57,7 +63,7 @@ psd <- c(
 prior_DDMaE <- prior(design_DDMaE, mu_mean = p_vector, mu_sd = psd)
 # Now we can plot all sorts of (implied) priors
 plot(prior_DDMaE, selection = "mu", N = 1e2)
-plot(prior_DDMaE, selection = "mu", mapped = FALSE, N = 1e2)
+plot(prior_DDMaE, selection = "mu", map = FALSE, N = 1e2)
 # We can also plot the implied prior on the participant level effects.
 plot(prior_DDMaE, selection = "alpha", col = "green", N = 1e2)
 }
