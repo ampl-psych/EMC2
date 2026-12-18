@@ -1,9 +1,9 @@
-# EMC2 (development)
+# EMC2 3.6.0
 
 ## Bug fixes
 
 - Fixed important issues in the sampler that could lead to overestimated posterior standard deviations and chains getting stuck, particularly in higher-dimensional models.
-- Fixed the calculation of BPIC and DIC when `use_best_fit = TRUE`, which previously selected the worst-fitting posterior draw instead of the best-fitting draw. Already included in 3.5. See [#155](https://github.com/ampl-psych/EMC2/issues/155).
+- `compare()`, `compare_subject()` and `add_ICs_MLL()` now default to `use_best_fit = FALSE`. Setting `TRUE` makes results depend on chain length which is undesirable. Set `use_best_fit = TRUE` for the previous behaviour.
 - Fixed an issue where specifying priors could change a diagonal model into a full covariance model. See [#208](https://github.com/ampl-psych/EMC2/issues/208).
 - Fixed several issues with truncation, censoring and missing responses.
 - Fixed issues with resuming interrupted fits and specifying stopping criteria.
@@ -29,8 +29,8 @@
 
 ## Breaking changes
 
-- `compare()`, `compare_subject()` and `add_ICs_MLL()` now default to `use_best_fit = FALSE`. DIC and BPIC use the deviance at the posterior mean of the parameters. Set `use_best_fit = TRUE` for the previous behaviour.
-- Removed `DDMGNG()` and `type = "factor"`.
+
+- Removed `DDMGNG()`  (now specify with missingness = 4 as a censored DDM) and `type = "factor"` (now specify through type = "SEM").
 - Replaced R-based custom likelihoods with `custom_model()`.
 - Replaced `register_trend()` and the previous `make_trend()` interface.
 - Replaced the `staircase` argument in `make_data()` with `make_ssd()`.
