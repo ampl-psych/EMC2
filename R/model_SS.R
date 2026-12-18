@@ -446,13 +446,6 @@ ss_lnormal_stop_spec <- function() {
     },
     rfun = function(pars, rows) {
       stats::rlnorm(length(rows), pars[rows, "meanlogS"], pars[rows, "sdlogS"])
-    },
-    mean = function(pars) {
-      exp(pars[, "meanlogS"] + pars[, "sdlogS"]^2 / 2)
-    },
-    sd = function(pars) {
-      sqrt((exp(pars[, "sdlogS"]^2) - 1) *
-             exp(2 * pars[, "meanlogS"] + pars[, "sdlogS"]^2))
     }
   )
 }
@@ -500,26 +493,6 @@ ptnormalS <- function(rt, pars)
 }
 
 
-ss_normal_lower_truncated_moments <- function(mu, sigma, lb) {
-  n <- max(length(mu), length(sigma), length(lb))
-  mu <- rep(mu, length.out = n)
-  sigma <- rep(sigma, length.out = n)
-  lb <- rep(lb, length.out = n)
-
-  alpha <- (lb - mu) / sigma
-  normalizer <- stats::pnorm(alpha, lower.tail = FALSE)
-  lambda <- stats::dnorm(alpha) / normalizer
-  mean <- mu + sigma * lambda
-  variance <- sigma^2 * (1 + alpha * lambda - lambda^2)
-
-  data.frame(
-    mean = mean,
-    sd = sqrt(pmax(variance, 0)),
-    stringsAsFactors = FALSE
-  )
-}
-
-
 ss_normal_stop_spec <- function() {
   list(
     family = "normal",
@@ -545,18 +518,6 @@ ss_normal_stop_spec <- function() {
       sigma <- pars[rows, "sigmaS"]
       lower <- stats::pnorm(pars[rows, "normS_lb"], mu, sigma)
       stats::qnorm(stats::runif(length(rows), lower, 1), mu, sigma)
-    },
-    mean = function(pars) {
-      moments <- ss_normal_lower_truncated_moments(
-        pars[, "muS"], pars[, "sigmaS"], pars[, "normS_lb"]
-      )
-      moments$mean
-    },
-    sd = function(pars) {
-      moments <- ss_normal_lower_truncated_moments(
-        pars[, "muS"], pars[, "sigmaS"], pars[, "normS_lb"]
-      )
-      moments$sd
     }
   )
 }
@@ -612,14 +573,6 @@ ss_weibull_stop_spec <- function() {
     },
     rfun = function(pars, rows) {
       stats::rweibull(length(rows), pars[rows, "shapeS"], pars[rows, "scaleS"])
-    },
-    mean = function(pars) {
-      pars[, "scaleS"] * gamma(1 + 1 / pars[, "shapeS"])
-    },
-    sd = function(pars) {
-      pars[, "scaleS"] *
-        sqrt(gamma(1 + 2 / pars[, "shapeS"]) -
-               gamma(1 + 1 / pars[, "shapeS"])^2)
     }
   )
 }
@@ -670,12 +623,6 @@ ss_exgaussian_stop_spec <- function(exg_approximation = c(
     rfun = function(pars, rows) {
       rtexG(length(rows), pars[rows, "muS"], pars[rows, "sigmaS"],
             pars[rows, "tauS"], pars[rows, "exgS_lb"])
-    },
-    mean = function(pars) {
-      pars[, "muS"] + pars[, "tauS"]
-    },
-    sd = function(pars) {
-      sqrt(pars[, "sigmaS"]^2 + pars[, "tauS"]^2)
     }
   )
 }
@@ -883,8 +830,6 @@ make_stop_signal_model <- function(go_spec, stop_spec, model_label = "stop_signa
       stop_family = stop_spec$family,
       go_parameters = go_spec$parameters,
       stop_parameters = stop_spec$parameters,
-      stop_mean = stop_spec$mean,
-      stop_sd = stop_spec$sd,
       exgaussian_approximation = approximation_p_types
     )
   )
