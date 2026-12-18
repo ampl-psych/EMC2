@@ -106,14 +106,14 @@ the design holds the generator) re-runs the staircase.
 }
 \examples{
 # Fixed SSDs sampled on 25\% of trials
-ssd_fixed <- EMC2:::make_ssd(values = c(.26, .35, .46), p = rep(.25 / 3, 3), staircase = FALSE)
+ssd_fixed <- make_ssd(values = c(.26, .35, .46), p = rep(.25 / 3, 3), staircase = FALSE)
 
 # Staircase with default parameters operating per subject and stimulus
-ssd_stair <- EMC2:::make_ssd(factors = c("subjects", "S"))
+ssd_stair <- make_ssd(factors = c("subjects", "S"))
 
 # Different starting SSDs for participants with IDs "a" and "b".
 # Names must match participant IDs; other settings retain their defaults.
-ssd_by_subject <- EMC2:::make_ssd(
+ssd_by_subject <- make_ssd(
   factors = "subjects",
   staircase = list(
     a = list(SSD0 = .15),

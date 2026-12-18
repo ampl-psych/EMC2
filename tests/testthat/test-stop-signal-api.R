@@ -1,10 +1,11 @@
-test_that("stop_signal accepts the supported model combinations", {
+test_that("public and internal SS constructors accept their supported combinations", {
   go_families <- c("exgaussian", "racing_diffusion")
   stop_families <- c("exgaussian", "lognormal", "weibull", "normal")
 
   for (go in go_families) {
+    factory <- if (go == "exgaussian") stop_signal else ss_model
     for (stop in stop_families) {
-      model <- stop_signal(go = go, stop = stop)
+      model <- factory(go = go, stop = stop)
 
       expect_type(model, "list")
       expect_identical(model$ss_info$go_family, go)
@@ -17,11 +18,12 @@ test_that("stop_signal accepts the supported model combinations", {
 })
 
 test_that("stop_signal rejects unsupported model families", {
-  expect_error(stop_signal(go = "wald"), "'arg' should be one of")
+  for (go in c("wald", "racing_diffusion"))
+    expect_error(stop_signal(go = go), "'arg' should be")
   expect_error(stop_signal(stop = "wald"), "'arg' should be one of")
 })
 
-test_that("stop_signal exposes the expected parameter names", {
+test_that("public and internal SS constructors expose the expected parameter names", {
   expect_named(
     stop_signal(go = "exgaussian", stop = "exgaussian")$p_types,
     c(
@@ -51,22 +53,22 @@ test_that("stop_signal exposes the expected parameter names", {
     )
   )
   expect_named(
-    stop_signal(go = "racing_diffusion", stop = "exgaussian")$p_types,
+    SSRDEX()$p_types,
     c(
       "v", "B", "A", "t0", "s", "muS", "sigmaS", "tauS", "tf", "gf",
       "exgS_lb", "exg_normal_ratio", "exg_shifted_exp_sigma"
     )
   )
   expect_named(
-    stop_signal(go = "racing_diffusion", stop = "lognormal")$p_types,
+    ss_model(go = "racing_diffusion", stop = "lognormal")$p_types,
     c("v", "B", "A", "t0", "s", "meanlogS", "sdlogS", "tf", "gf")
   )
   expect_named(
-    stop_signal(go = "racing_diffusion", stop = "weibull")$p_types,
+    ss_model(go = "racing_diffusion", stop = "weibull")$p_types,
     c("v", "B", "A", "t0", "s", "shapeS", "scaleS", "tf", "gf")
   )
   expect_named(
-    stop_signal(go = "racing_diffusion", stop = "normal")$p_types,
+    ss_model(go = "racing_diffusion", stop = "normal")$p_types,
     c("v", "B", "A", "t0", "s", "muS", "sigmaS", "tf", "gf", "normS_lb")
   )
 })
@@ -107,7 +109,7 @@ test_that("ex-Gaussian approximations are off by default and opt-in", {
   expect_equal(unname(model$bound$exception["exg_shifted_exp_sigma"]), 0)
 
   expect_warning(
-    stop_signal(
+    ss_model(
       go = "racing_diffusion",
       stop = "normal",
       exgaussian_approximation = list(normal_ratio = .05)
@@ -131,20 +133,20 @@ test_that("lognormal stop sdlog has a numerical upper guardrail", {
     c(1e-4, 3)
   )
   expect_equal(
-    stop_signal(go = "racing_diffusion", stop = "lognormal")$bound$minmax[, "sdlogS"],
+    ss_model(go = "racing_diffusion", stop = "lognormal")$bound$minmax[, "sdlogS"],
     c(1e-4, 3)
   )
 })
 
-test_that("stop_signal routes only existing C++ stop-signal backends", {
+test_that("public and internal SS constructors route to existing C++ backends", {
   expect_identical(stop_signal(go = "exgaussian", stop = "exgaussian")$c_name, "SSEXG")
   expect_identical(stop_signal(go = "exgaussian", stop = "lognormal")$c_name, "SSLNORM")
   expect_identical(stop_signal(go = "exgaussian", stop = "weibull")$c_name, "SSWEIBULL")
   expect_identical(stop_signal(go = "exgaussian", stop = "normal")$c_name, "SSNORM")
-  expect_identical(stop_signal(go = "racing_diffusion", stop = "exgaussian")$c_name, "SSRDEX")
-  expect_identical(stop_signal(go = "racing_diffusion", stop = "lognormal")$c_name, "SSRDLNORM")
-  expect_identical(stop_signal(go = "racing_diffusion", stop = "weibull")$c_name, "SSRDWEIBULL")
-  expect_identical(stop_signal(go = "racing_diffusion", stop = "normal")$c_name, "SSRDNORM")
+  expect_identical(SSRDEX()$c_name, "SSRDEX")
+  expect_identical(ss_model(go = "racing_diffusion", stop = "lognormal")$c_name, "SSRDLNORM")
+  expect_identical(ss_model(go = "racing_diffusion", stop = "weibull")$c_name, "SSRDWEIBULL")
+  expect_identical(ss_model(go = "racing_diffusion", stop = "normal")$c_name, "SSRDNORM")
 })
 
 test_that("SSEXG and SSRDEX use zero lower bounds by default", {
@@ -159,9 +161,10 @@ test_that("legacy, direct and wrapped SS constructors agree through fitting", {
                    exponential = list(shifted_exponential_sigma = .1))
   for (go in c("exgaussian", "racing_diffusion")) {
     constructor <- if (go == "exgaussian") SSEXG else SSRDEX
+    factory <- if (go == "exgaussian") stop_signal else ss_model
     for (setting in settings) {
       legacy <- suppressWarnings(constructor(exgaussian_approximation = setting))
-      direct <- suppressWarnings(stop_signal(go = go, exgaussian_approximation = setting))
+      direct <- suppressWarnings(factory(go = go, exgaussian_approximation = setting))
       for (field in c("p_types", "transform", "bound", "ss_info"))
         expect_identical(legacy[[field]], direct[[field]], info = paste(go, field))
       expect_identical(legacy$c_name, direct$c_name)
@@ -169,7 +172,7 @@ test_that("legacy, direct and wrapped SS constructors agree through fitting", {
       designs <- list(
         ss_test_design(go, model = direct),
         ss_test_design(go, model = function() suppressWarnings(
-          stop_signal(go = go, exgaussian_approximation = setting))),
+          factory(go = go, exgaussian_approximation = setting))),
         ss_test_design(go, model = function() suppressWarnings(
           constructor(exgaussian_approximation = setting)))
       )

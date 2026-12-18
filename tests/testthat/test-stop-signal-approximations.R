@@ -16,7 +16,7 @@ approx_ss_design <- function(go = "exgaussian", approximation = NULL,
                     c(varying, paste0(varying, "_Sright")))
   suppressMessages(design(
     model = function() withCallingHandlers(
-      stop_signal(go = go, stop = "exgaussian", exgaussian_approximation = approximation),
+      ss_model(go = go, stop = "exgaussian", exgaussian_approximation = approximation),
       warning = function(w) {
         if (startsWith(conditionMessage(w), "Using the ex-Gaussian normal approximation"))
           invokeRestart("muffleWarning")

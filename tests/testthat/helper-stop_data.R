@@ -61,7 +61,7 @@ ss_test_data <- function() {
   )
 }
 
-ss_test_design <- function(go, model = stop_signal(go = go)) {
+ss_test_design <- function(go, model = if (go == "racing_diffusion") SSRDEX() else stop_signal(go = go)) {
   go_formula <- if (go == "exgaussian") {
     list(mu ~ lM, sigma ~ 1, tau ~ 1)
   } else {

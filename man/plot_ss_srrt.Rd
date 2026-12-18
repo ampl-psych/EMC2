@@ -178,17 +178,17 @@ dat <- data.frame(
   R = factor(rep(c("go", NA, "go", NA, "go", "go", "go", "go"), 2)),
   rt = rep(c(.40, NA, .45, NA, .50, .55, .60, .65), 2)
 )
-EMC2:::plot_ss_srrt(dat, ssd_binning = "value",
+plot_ss_srrt(dat, ssd_binning = "value",
                     to_plot = "data", use_lim = "data")
-EMC2:::plot_ss_srrt(dat, on_duplicate_quantiles = "value",
+plot_ss_srrt(dat, on_duplicate_quantiles = "value",
                     to_plot = "data", use_lim = "data")
-EMC2:::plot_ss_srrt(dat, on_duplicate_quantiles = "reduce",
+plot_ss_srrt(dat, on_duplicate_quantiles = "reduce",
                     to_plot = "data", use_lim = "data")
 
 # Overlay each combination of difficulty and age group.
 dat$difficulty <- factor(rep(c("easy", "difficult"), length.out = nrow(dat)))
 dat$age_group <- factor(ifelse(dat$subjects == "1", "younger", "older"))
-EMC2:::plot_ss_srrt(
+plot_ss_srrt(
   dat,
   functions = list(
     condition = function(d) interaction(

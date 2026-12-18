@@ -14,7 +14,7 @@ make_sslnorm_cpp_design <- function() {
 
 make_ssrdlnorm_cpp_design <- function() {
   design(
-    model = function() stop_signal(go = "racing_diffusion", stop = "lognormal"),
+    model = function() ss_model(go = "racing_diffusion", stop = "lognormal"),
     factors = list(subjects = 1, S = c("left", "right")),
     Rlevels = c("left", "right"),
     matchfun = function(d) as.numeric(d$S) == as.numeric(d$lR),

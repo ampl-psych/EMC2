@@ -50,7 +50,7 @@ test_that("shared stop integrals agree with independent R quadrature", {
       }
     }
     for (family in names(cases)) {
-      type <- stop_signal(go = go, stop = family)$c_name
+      type <- ss_model(go = go, stop = family)$c_name
       for (s in cases[[family]]) {
         p <- c(g, s, SSD = .2)
         pars <- rbind(p, p)
