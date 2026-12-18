@@ -218,10 +218,10 @@ summary(emc_ord)
     ##  alpha 1 
     ##                  2.5%    50%  97.5%  Rhat  ESS
     ## location_Slow  -1.596 -0.883 -0.144 0.999 2157
-    ## location_Smid  -0.730 -0.030  0.704 1.000 1871
-    ## location_Shigh  0.566  1.320  2.086 1.000 1974
-    ## cut_lRlow      -1.050 -0.363  0.333 1.000 2155
-    ## cut_lRmid      -0.030  0.167  0.348 1.001 1907
+    ## location_Smid  -0.730 -0.030  0.704 0.999 1871
+    ## location_Shigh  0.566  1.320  2.086 0.999 1974
+    ## cut_lRlow      -1.050 -0.363  0.333 0.999 2155
+    ## cut_lRmid      -0.030  0.167  0.348 1.000 1907
 
 [`plot_pars()`](https://ampl-psych.github.io/EMC2/reference/plot_pars.md)
 compares the posterior to the generating values:

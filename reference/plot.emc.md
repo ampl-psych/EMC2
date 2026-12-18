@@ -47,6 +47,12 @@ A trace/acf plot of the selected MCMC chains
 
 ## Details
 
+For fitted objects, `map = TRUE` plots group summaries across the fitted
+participants' mapped parameters, not population moments. The default is
+`map = FALSE`. See
+[`get_pars()`](https://ampl-psych.github.io/EMC2/reference/get_pars.md)
+for details.
+
 If an emc object that has not been run with `fit` yet is supplied prior
 plots will be returned.
 

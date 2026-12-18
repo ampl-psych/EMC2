@@ -23,9 +23,9 @@ run_hyper(
 
 - type:
 
-  A string indicating whether to run a `standard` group-level,
-  `blocked`, `diagonal`, `factor`, or `single` (i.e., non-hierarchical)
-  model.
+  A string indicating whether to run a `standard`, `blocked`,
+  `diagonal`, `diagonal-gamma`, `SEM`, `infnt_factor`, or `single`
+  (non-hierarchical) model.
 
 - data:
 

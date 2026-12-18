@@ -10,9 +10,10 @@ compare(
   sList,
   stage = "sample",
   filter = NULL,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   type = "conditional",
   BayesFactor = TRUE,
+  WAIC = TRUE,
   cores_for_props = 4,
   cores_per_prop = 1,
   print_summary = TRUE,
@@ -41,11 +42,9 @@ compare(
 
 - use_best_fit:
 
-  Boolean; defaults to `TRUE` If `TRUE`, uses the smaller of (i) the
-  deviance at the posterior mean parameters and (ii) the lowest deviance
-  across posterior draws (i.e., the best-fitting draw). If `FALSE`, uses
-  only the deviance at the posterior mean parameters (i.e., standard
-  DIC/BPIC).
+  By default (`FALSE`), DIC and BPIC use the deviance at the posterior
+  mean of each participant's parameters. If `TRUE`, use the deviance of
+  that participant's best-fitting posterior draw when it is lower.
 
 - type:
 
@@ -58,6 +57,12 @@ compare(
   Boolean, defaults to `TRUE`. Include marginal deviance (`-2 * log`
   marginal likelihood) as estimated using WARP-III bridge sampling.
   Usually takes a minute per model added to calculate
+
+- WAIC:
+
+  Boolean, defaults to `TRUE`. Include WAIC (Watanabe-Akaike Information
+  Criterion) computed via the `loo` package. Requires computing
+  per-trial log-likelihoods across all posterior samples.
 
 - cores_for_props:
 
@@ -100,18 +105,19 @@ likelihood only ("conditional", default) or (b) the joint likelihood
 including the hierarchical prior over subject-level parameters ("joint",
 non-standard, experimental).
 
-If `use_best_fit = TRUE` (default), the deviance anchor is taken as the
-better of the deviance at the posterior mean parameters and the
-best-fitting posterior draw. If `FALSE`, the deviance at the posterior
-mean parameters is used (standard DIC/BPIC).
+If the model already contains DIC and BPIC values saved by
+[`add_ICs_MLL()`](https://ampl-psych.github.io/EMC2/reference/add_ICs_MLL.md),
+`compare()` reuses them. Run
+[`add_ICs_MLL()`](https://ampl-psych.github.io/EMC2/reference/add_ICs_MLL.md)
+again to change `use_best_fit`.
 
 ## Examples
 
 ``` r
 # \donttest{
 compare(list(samples_LNR), cores_for_props = 1)
-#>     MD wMD  DIC wDIC BPIC wBPIC EffectiveN meanD Dmean minD
-#> 1 -571   1 -621    1 -606     1         15  -636  -648 -651
+#>     MD wMD WAIC wWAIC  DIC wDIC BPIC wBPIC EffectiveN meanD Dmean minD
+#> 1 -571   1 -622     1 -624    1 -612     1         12  -636  -648 -651
 # Typically we would define a list of two (or more) different models:
 # # Here the full model is an emc object with the hypothesized effect
 # # The null model is an emc object without the hypothesized effect

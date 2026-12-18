@@ -34,11 +34,13 @@ trend_help()
 ```
 
     ## Available kernels:
-    ##   custom: Custom C++ kernel: provided via register_trend().
+    ##   custom: Custom C++ kernel registered with register_kernel().
     ##   lin_decr: Decreasing linear kernel: k = -c
     ##   lin_incr: Increasing linear kernel: k = c
     ##   exp_decr: Decreasing exponential kernel: k = exp(-d_ed * c)
     ##   exp_incr: Increasing exponential kernel: k = 1 - exp(-d_ei * c)
+    ##   slin_incr: Increasing saturating linear kernel: k = min(1, k_sat * c)
+    ##   slin_decr: Decreasing saturating linear kernel: k = -min(1, k_sat * c)
     ##   pow_decr: Decreasing power kernel: k = (1 + c)^(-d_pd)
     ##   pow_incr: Increasing power kernel: k = 1 - (1 + c)^(-d_pi)
     ##   poly2: Quadratic polynomial: k = d1 * c + d2 * c^2
@@ -81,14 +83,10 @@ not evaluated here).
 
 ``` r
 
-# Example trend: log-mean increases linearly with trial
-trend_quick <- make_trend(
-  par_names = "m",
-  cov_names = "trial_nr",
-  kernels   = "lin_incr",
-  bases     = "lin",
-  phase     = "pretransform"
-)
+# Example trend: log-mean increases linearly with trial. First make the kernel
+kernel_quick <- make_kernel(cov_names="trial_nr", type="lin_incr")
+base_quick <- make_base(target_parameter="m", type="lin", kernel=kernel_quick, phase="pretransform")
+trend_quick <- make_trend(base_quick)
 
 data <- get_data(samples_LNR)
 # This does not take subject id into account
@@ -141,28 +139,30 @@ design_trend <- design(
 
 ## Defining a Trend
 
-A trend is created using the
+A kernel is defined using the
+[`make_kernel()`](https://ampl-psych.github.io/EMC2/reference/make_kernel.md)
+function which takes the main arguments `cov_names` (which covariates
+the kernel should be applied to) and `type` (which type of kernel). A
+base is defined with the
+[`make_base()`](https://ampl-psych.github.io/EMC2/reference/make_base.md)
+function, which takes as main arguments the `target_parameter` (which
+cognitive model parameter it needs to be applied to), `type` (the base
+function type), and the kernel created by
+[`make_kernel()`](https://ampl-psych.github.io/EMC2/reference/make_kernel.md).
+Finally,
 [`make_trend()`](https://ampl-psych.github.io/EMC2/reference/make_trend.md)
-function with the following main arguments:
-
-- `par_names`: Which cognitive model parameters to apply the trend to
-- `cov_names`: Which covariates to use for each trend
-- `kernels`: Which kernel function to use for each trend
-- `bases`: Optional base functions for each trend
+creates a trend object, and takes all bases created.
 
 Let’s take the following example:
 
 ``` r
 
-trend_lin_decr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "lin_incr",
-  bases = "lin"
-)
+lin_incr_kernel <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
+lin_base <- make_base(target_parameter = "v", type = "lin", kernel = lin_incr_kernel)
+trend_lin_incr <- make_trend(lin_base)
 ```
 
-This trend applies a linear increasing kernel to `v` using `trial` as
+This trend applies a linear increasing kernel to `v` using `trial_nr` as
 input. This captures a hypothesis that the drift rate (`v`) increases
 over trials. To see how the trend is formulated use
 [`trend_help()`](https://ampl-psych.github.io/EMC2/reference/trend_help.md).
@@ -175,7 +175,8 @@ trend_help(kernel = "lin_incr")
     ## Description: 
     ## Increasing linear kernel: k = c 
     ##  
-    ## Available bases, first is the default: 
+    ## Output streams: 1 
+    ## Suggested bases: 
     ## lin, centered 
     ## 
 
@@ -202,7 +203,7 @@ trend_help(base = "lin")
     ## 
 
 Together these specify how the trend affects the model parameter. With
-base `lin`, the mapping is `v <- v + B0 * k`, where `B0` is the base
+base `lin`, the mapping is `v <- v + w * k`, where `v.w` is the base
 parameter and `k` comes from the kernel (here `k = c`, the covariate).
 Although this separation may seem verbose for simple cases, it makes
 more complex specifications clear and composable.
@@ -214,7 +215,7 @@ function.
 
 ``` r
 
-get_trend_pnames(trend_lin_decr)
+get_trend_pnames(trend_lin_incr)
 ```
 
     ## [1] "v.w"
@@ -231,19 +232,11 @@ parameters change as a function of covariates.
 
 ``` r
 
-# Linear decreasing trend
-trend_lin_decr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "lin_decr"
-)
+# Linear decreasing kernel
+kernel_decr <- make_kernel(cov_names = "trial_nr", type = "lin_decr")
 
-# Linear increasing trend
-trend_lin_incr <- make_trend(
-  par_names = "v",
-  cov_names = "trial",
-  kernels = "lin_incr"
-)
+# Linear increasing kernel
+kernel_incr <- make_kernel(cov_names = "trial_nr", type = "lin_incr")
 ```
 
 Linear trends model straight‑line relationships between parameters and
@@ -258,18 +251,10 @@ bases and phases and keeps specifications local to parameters.
 ``` r
 
 # Exponential decreasing trend
-trend_exp_decr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "exp_decr"
-)
+kernel_exp_decr <- make_kernel(cov_names = "trial_nr", type = "exp_decr")
 
 # Exponential increasing trend
-trend_exp_incr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "exp_incr"
-)
+kernel_exp_incr <- make_kernel(cov_names = "trial_nr", type = "exp_incr")
 ```
 
 Exponential trends are useful for rapid initial changes that level off.
@@ -280,47 +265,49 @@ Exponential trends are useful for rapid initial changes that level off.
 ``` r
 
 # Power decreasing trend
-trend_pow_decr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "pow_decr"
-)
+kernel_pow_decr <- make_kernel(cov_names = "trial_nr", type = "pow_decr")
 
 # Power increasing trend
-trend_pow_incr <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "pow_incr"
-)
+kernel_pow_incr <- make_kernel(cov_names = "trial_nr", type = "pow_incr")
 ```
 
 Power trends provide another way to model non‑linear relationships,
 often used for practice effects.
+
+### Saturating Linear Trends
+
+``` r
+
+# Linear rise that saturates: k = min(1, k_sat * c)
+kernel_slin_incr <- make_kernel(cov_names = "trial_nr", type = "slin_incr")
+# and its mirror image: k = -min(1, k_sat * c)
+kernel_slin_decr <- make_kernel(cov_names = "trial_nr", type = "slin_decr")
+```
+
+`slin_incr` rises linearly at rate `k_sat` (log-scaled) and is flat at 1
+once the covariate exceeds `1/k_sat`; `slin_decr` is its negative. A
+non-finite covariate (`NA`, `Inf`) gives 0, so rows on which the
+covariate is undefined keep the untrended parameter value. This is the
+ramp of the dEXG3 stop-signal model, in which the stop runner’s mean
+rises with the stop-signal delay (`SSD = Inf` on go trials):
+`make_base("muS", "lin", make_kernel("SSD", "slin_incr"), phase = "posttransform")`
+with `design(transform = list(func = c(muS.w = "exp")))` for a positive
+rise; the `slin_decr` version with the same transform gives a shift that
+is always negative (e.g. a trigger-failure probability that falls with
+SSD on the probit scale, `phase = "pretransform"`).
 
 ### Polynomial Trends
 
 ``` r
 
 # Quadratic trend
-trend_poly2 <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "poly2"
-)
+kernel_poly2 <- make_kernel(cov_names = "trial_nr", type = "poly2")
 
 # Cubic trend
-trend_poly3 <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "poly3"
-)
+kernel_poly3 <- make_kernel(cov_names = "trial_nr", type = "poly3")
 
 # Quartic trend
-trend_poly4 <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "poly4"
-)
+kernel_poly4 <- make_kernel(cov_names = "trial_nr", type = "poly4")
 ```
 
 Polynomial trends allow for complex relationships, including multiple
@@ -331,44 +318,34 @@ turning points. Use higher orders cautiously to avoid overfitting.
 ``` r
 
 # Standard delta learning rule
-trend_delta <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "delta"
-)
+kernel_delta <- make_kernel(cov_names = "trial_nr", type = "delta")
 
 # Dual learning rate delta rule
-trend_delta2 <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels = "delta2lr"
-)
+kernel_delta2lr <- make_kernel(cov_names = "trial_nr", type = "delta2lr")
 ```
 
 Delta rules are useful for modelling learning processes. The standard
-delta rule updates each trial based on prediction error. The dual‑kernel
-rule uses fast and slow learning rates, switching between them based on
-discrepancies.
+delta rule updates each trial based on prediction error. The `delta2lr`
+kernel uses separate learning rates for positive and negative prediction
+errors.
 
-Each kernel has supported bases. You can leave bases to defaults or set
-them explicitly. Changing bases can reflect different interpretations of
-how `k` enters the parameter.
+Each kernel has supported bases. Changing bases can reflect different
+interpretations of how `k` enters the parameter.
 
 ## Multiple Trends
 
 Some models have multiple parameters that are affected by the same
 covariate. In this case, we can specify multiple trends for the same
-covariate. Note that with the kernels argument, we can specify different
-kernels for each parameter.
+covariate.
 
 ``` r
 
 # Applying different trends to multiple parameters
-trend_multi <- make_trend(
-  par_names = c("v", "t0"),
-  cov_names = c("trial_nr"),
-  kernels = c("exp_incr", "poly2")
-)
+kernel1 <- make_kernel("trial_nr", "exp_incr")
+kernel2 <- make_kernel("trial_nr", "poly2")
+base1 <- make_base("v", type="lin", kernel=kernel1)
+base2 <- make_base("t0", type="lin", kernel=kernel2)
+trend_multi <- make_trend(base1, base2)
 ```
 
 Alternatively, different parameters may be affected by different
@@ -377,11 +354,11 @@ covariates:
 ``` r
 
 # Specifying different covariates for each trend
-trend_multi <- make_trend(
-  par_names = c("v", "t0"),
-  cov_names = c("trial_nr", "covariate1"),
-  kernels = c("exp_incr", "poly2")
-)
+kernel1 <- make_kernel("trial_nr", "exp_incr")
+kernel2 <- make_kernel("covariate1", "poly2")
+base1 <- make_base("v", type="lin", kernel=kernel1)
+base2 <- make_base("t0", type="lin", kernel=kernel2)
+trend_multi <- make_trend(base1, base2)
 ```
 
 Lastly, a single parameter may be affected by multiple covariates:
@@ -389,11 +366,11 @@ Lastly, a single parameter may be affected by multiple covariates:
 ``` r
 
 # Specifying multiple covariates for a trend
-trend_multi <- make_trend(
-  par_names = c("v", "t0"),
-  cov_names = list(c("trial", "covariate1"), "covariate1"),
-  kernels = c("exp_incr", "poly2")
-)
+kernel1 <- make_kernel(c("trial_nr", "covariate1"), "exp_incr")
+kernel2 <- make_kernel("covariate1", "poly2")
+base1 <- make_base("v", type="lin", kernel=kernel1)
+base2 <- make_base("t0", type="lin", kernel=kernel2)
+trend_multi <- make_trend(base1, base2)
 ```
 
 ### Sharing Parameters
@@ -404,32 +381,30 @@ example, share a base parameter across different target parameters:
 ``` r
 
 # Sharing parameters between trends
-trend_shared <- make_trend(
-  par_names = c("v", "a"),
-  cov_names = "trial_nr",
-  kernels = c("exp_incr", "exp_incr"),
-  shared = list(intercept = list("v.B0", "a.B0"))
-)
+kernel1 <- make_kernel("trial_nr", "exp_incr")
+base1 <- make_base("v", type="lin", kernel=kernel1)
+base2 <- make_base("a", type="lin", kernel=kernel1)
+trend_shared <- make_trend(base1, base2, shared = list(weight = c("v.w", "a.w")))
 ```
 
-This shares `B0` between `v` and `a` trends. Instead of two `B0`
-parameters, there is one named `intercept`. Use
-[`get_trend_pnames()`](https://ampl-psych.github.io/EMC2/reference/get_trend_pnames.md)
-to inspect the generated names:
+    ## Warning in make_trend(base1, base2, shared = list(weight = c("v.w", "a.w"))): A
+    ## kernel is referenced by bases targeting 'v' and 'a'. Its parameter names will
+    ## be prefixed with 'v'. Consider using `shared` to give them a meaningful shared
+    ## name.
+
+Both bases use the same `weight`. Reusing `kernel1` also gives them a
+single rate parameter, `v.d_ei`, named after the first target.
 
 ``` r
 
 get_trend_pnames(trend_shared)
 ```
 
-    ## [1] "v.w"       "v.d_ei"    "a.w"       "a.d_ei"    "intercept"
-
-We can also specify multiple shared parameters, for example
-`shared = list(intercept = list("v.B0", "a.B0"), slope = list("v.d_ei", "a.d_ei"))`.
+    ## [1] "v.d_ei" "weight"
 
 ## Phases
 
-Control when a trend is applied via the `phase` argument:
+Control when a base is applied via the `phase` argument:
 
 - `premap`: before parameter mapping (i.e., modifies raw parameter
   vectors)
@@ -438,29 +413,30 @@ Control when a trend is applied via the `phase` argument:
 
 ``` r
 
-# Pre-mapping trend
-trend_premap <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels   = "exp_incr",
-  phase     = "premap"
-)
+example_kernel <- make_kernel("trial_nr", "exp_incr")
 
-# Pre-transform trend
-trend_pretrans <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels   = "exp_incr",
-  phase     = "pretransform"
-)
+# Pre-mapping base
+base_premap <- make_base(target_parameter = "v",
+                         type = "lin",
+                         kernel = example_kernel,
+                         phase="premap")
+trend_premap <- make_trend(base_premap)
 
-# Post-transform trend
-trend_posttrans <- make_trend(
-  par_names = "v",
-  cov_names = "trial_nr",
-  kernels   = "exp_incr",
-  phase     = "posttransform"
-)
+# Pre-transform base
+base_pretrans <- make_base(target_parameter = "v",
+                         type = "lin",
+                         kernel = example_kernel,
+                         phase = "pretransform")
+
+trend_pretrans <- make_trend(base_pretrans)
+
+# Post-transform base
+base_posttrans <- make_base(target_parameter = "v",
+                         type = "lin",
+                         kernel = example_kernel,
+                         phase = "posttransform")
+
+trend_posttrans <- make_trend(base_posttrans)
 ```
 
 Phases change how trends interact with mapping and transformations. For
@@ -471,37 +447,29 @@ parameter scale.
 ## Parameter Inputs (`par_input`)
 
 Trends can also depend on other parameters via `par_input`. For example,
-use `t0` as an input to a trend on `m`:
+use `t0` as an input to a trend on `v`:
 
 ``` r
 
-trend_par_input <- make_trend(
-  par_names = "m",
-  cov_names = NULL,
-  kernels   = "lin_incr",
-  par_input = list("t0"),
-  phase     = "pretransform"
-)
+kernel_par_input <- make_kernel(cov_names=NULL, type="lin_incr", par_input="t0")
+trend_par_input <- make_trend(make_base("v", "lin", kernel=kernel_par_input, phase="pretransform"))
 ```
 
 The input matrix provided to the kernel will contain the covariate
 columns (none here) followed by the `par_input` columns (here `t0`).
 
-### Apply a trend only at a factor level (`at`)
+### Apply a kernel only at a factor level (`at`)
 
-Use `at` to apply a trend only for rows at a specific factor level
+Use `at` to apply a kernel only for rows at a specific factor level
 (e.g., first level of `lR`) and expand its contribution to the other
 levels within the same subject.
 
 ``` r
 
-trend_at <- make_trend(
-  par_names = c("m"),
-  cov_names = list("covariate1"),
-  kernels   = c("exp_incr"),
-  phase     = "pretransform",
-  at        = "lR"   # apply only at first level of lR, then expand within subject
-)
+kernel_at <- make_kernel("covariate1", type="exp_incr", at="lR")
+trend_at <- make_trend(make_base(target_parameter = "m",
+                                 type = "lin",
+                                 kernel = kernel_at))
 ```
 
 This is useful when a covariate (or its effect) should only be applied
@@ -511,42 +479,21 @@ applied to the first level of the factor.
 
 ### Multiple contributions to the same parameter
 
-You can place multiple trend entries on the same target parameter. Their
-kernel outputs will be summed (after any optional per‑column map
-weights) before the base is applied.
+You can place multiple bases, each with their own kernel, on the same
+target parameter. You can mix up phases and additional kernel arguments
+like `at`:
 
 ``` r
 
-trend_multi_same_par <- make_trend(
-  par_names = c("m", "m"),
-  cov_names = list("covariate1", c("covariate2")),  # second entry could also use par_input
-  kernels   = c("exp_incr", "delta"),
-  phase     = "pretransform",
-  at        = "lR"
-)
+kernel1 <- make_kernel("covariate1", "exp_incr", at="lR")
+kernel2 <- make_kernel("covariate2", "delta")
+base1 <- make_base(target_parameter = "m", type = "lin", kernel = kernel1, phase="pretransform")
+base2 <- make_base(target_parameter = "m", type = "lin", kernel = kernel2)
+trend_multi_same_par <- make_trend(base1, base2)
 ```
 
 In the internal input matrix, covariate columns come first, followed by
-any `par_input` columns. The per‑column kernel contributions are summed
-row‑wise.
-
-### Phase per trend entry
-
-Instead of one `phase` for all entries, you can provide a vector
-matching `par_names`:
-
-``` r
-
-trend_phases <- make_trend(
-  par_names = c("m", "s", "t0"),
-  cov_names = list("covariate1", "covariate1", "covariate2"),
-  kernels   = c("lin_incr", "exp_decr", "pow_incr"),
-  phase     = c("premap", "pretransform", "posttransform")
-)
-```
-
-Non‑`premap` targets must be actual model parameter names (checked in
-the code), since these act after mapping.
+any `par_input` columns.
 
 ### Sharing kernel parameters (not only base weights)
 
@@ -555,11 +502,13 @@ example, share `d1` across two parameters:
 
 ``` r
 
-trend_shared_kernel <- make_trend(
-  par_names = c("m", "s"),
-  cov_names = list("covariate1", "covariate2"),
-  kernels   = c("poly3", "poly4"),
-  shared    = list(shrd = list("m.d1", "s.d1"))
+kernel1 <- make_kernel("covariate1", "poly3")
+kernel2 <- make_kernel("covariate2", "poly4")
+base1 <- make_base("m", "lin", kernel=kernel1)
+base2 <- make_base("s", "lin", kernel=kernel2)
+
+trend_shared_kernel <- make_trend(base1, base2, 
+                                  shared = list(shrd = c("m.d1", "s.d1"))
 )
 ```
 
@@ -572,8 +521,9 @@ will include the shared name once (here `shrd`) and remove duplicates.
 For sequential kernels (learning rules), when a covariate value is `NA`
 on trial t, the last-known updated covariate value is carried over (in
 delta rules, this may be the `q0` value if no update has taken place
-yet). For non-sequential kernels (`lin`, `exp`, `pow`, `poly`),
-`NA`-values contribute 0.
+yet). Non-sequential kernels (`lin`, `exp`, `pow`, `poly`) do not allow
+`NA`-values - we cannot know whether they should contribute 0 or some
+other value (e.g., the mean of the covariate?).
 
 In custom kernels, the user needs to handle `NA` values (e.g., it is
 good practice to check for `ISNAN()` on each trial) themselves. EMC2
@@ -592,12 +542,8 @@ whether the covariate should be set to 0 or some other value.
 ``` r
 
 # Example delta trend, capturing trial-wise dynamics
-trend_delta <- make_trend(
-  par_names = "m",
-  cov_names = "trial_nr",
-  kernels   = "delta",
-  phase     = "pretransform"
-)
+kernel_delta <- make_kernel("trial_nr", "delta")
+trend_delta <- make_trend(make_base("m", "lin", kernel=kernel_delta, phase="pretransform"))
 
 design_delta <- design(
   factors    = list(subjects = 1, S = 1:2),
@@ -611,11 +557,11 @@ design_delta <- design(
 )
 ```
 
-    ## Intercept formula added for trend_pars: m.w, m.q0, m.alpha
+    ## Intercept formula added for trend_pars: m.q0, m.alpha, m.w
 
     ## 
     ##  Sampled Parameters: 
-    ## [1] "m"       "m_lMd"   "s"       "t0"      "m.w"     "m.q0"    "m.alpha"
+    ## [1] "m"       "m_lMd"   "s"       "t0"      "m.q0"    "m.alpha" "m.w"    
     ## 
     ##  Design Matrices: 
     ## $m
@@ -631,10 +577,6 @@ design_delta <- design(
     ##  t0
     ##   1
     ## 
-    ## $m.w
-    ##  m.w
-    ##    1
-    ## 
     ## $m.q0
     ##  m.q0
     ##     1
@@ -642,6 +584,10 @@ design_delta <- design(
     ## $m.alpha
     ##  m.alpha
     ##        1
+    ## 
+    ## $m.w
+    ##  m.w
+    ##    1
 
 ``` r
 
@@ -652,10 +598,6 @@ design_delta <- design(
 #                  return_trialwise_parameters = TRUE)
 # str(attr(res, "trialwise_parameters"))
 ```
-
-Column names in the returned trial‑wise matrix are formed as
-`parameter_inputName`, where `inputName` comes from `cov_names` followed
-by any `par_input` names.
 
 ### Vary trend parameters via the design formula
 
@@ -673,27 +615,25 @@ Premap example: vary a kernel parameter (`d1`) by `lR`
 
 ``` r
 
-trend_premap <- make_trend(
-  par_names = c("m", "lMd"),
-  cov_names = list("covariate1", "covariate2"),
-  kernels   = c("exp_incr", "poly2"),
-  phase     = "premap"
-)
+kernel1 <- make_kernel("covariate1", "exp_incr")
+kernel2 <- make_kernel("covariate2", "poly2")
+trend_premap <- make_trend(make_base("m", "lin", kernel1),
+                           make_base("s", "add", kernel2))
 
 design_premap <- design(
   data     = data,                   
   trend    = trend_premap,
-  formula  = list(m ~ 1, s ~ 1, t0 ~ 1, lMd.d1 ~ lR),
+  formula  = list(m ~ 1, s ~ 1, t0 ~ 1, s.d1 ~ lR),
   model    = LNR
 )
 ```
 
-    ## Intercept formula added for trend_pars: m.w, m.d_ei, lMd.d2
+    ## Intercept formula added for trend_pars: m.d_ei, s.d2, m.w
 
     ## 
     ##  Sampled Parameters: 
-    ## [1] "m"              "s"              "t0"             "lMd.d1"        
-    ## [5] "lMd.d1_lRright" "m.w"            "m.d_ei"         "lMd.d2"        
+    ## [1] "m"            "s"            "t0"           "s.d1"         "s.d1_lRright"
+    ## [6] "m.d_ei"       "s.d2"         "m.w"         
     ## 
     ##  Design Matrices: 
     ## $m
@@ -708,22 +648,22 @@ design_premap <- design(
     ##  t0
     ##   1
     ## 
-    ## $lMd.d1
-    ##     lR lMd.d1 lMd.d1_lRright
-    ##   left      1              0
-    ##  right      1              1
-    ## 
-    ## $m.w
-    ##  m.w
-    ##    1
+    ## $s.d1
+    ##     lR s.d1 s.d1_lRright
+    ##   left    1            0
+    ##  right    1            1
     ## 
     ## $m.d_ei
     ##  m.d_ei
     ##       1
     ## 
-    ## $lMd.d2
-    ##  lMd.d2
-    ##       1
+    ## $s.d2
+    ##  s.d2
+    ##     1
+    ## 
+    ## $m.w
+    ##  m.w
+    ##    1
 
 ``` r
 
@@ -734,12 +674,10 @@ Pretransform example: vary the base weight (`w`) for `s` by `lR`
 
 ``` r
 
-trend_pretrans <- make_trend(
-  par_names = c("m", "s"),
-  cov_names = list("covariate1", "covariate2"),
-  kernels   = c("delta", "exp_decr"),
-  phase     = "pretransform"
-)
+kernel1 <- make_kernel("covariate1", "delta")
+kernel2 <- make_kernel("covariate2", "exp_decr")
+trend_pretrans <- make_trend(make_base("m", "lin", kernel1, phase="pretransform"),
+                             make_base("s", "lin", kernel2, phase="pretransform"))
 
 design_pretrans <- design(
   data     = data,
@@ -749,12 +687,12 @@ design_pretrans <- design(
 )
 ```
 
-    ## Intercept formula added for trend_pars: m.w, m.q0, m.alpha, s.d_ed
+    ## Intercept formula added for trend_pars: m.q0, m.alpha, s.d_ed, m.w
 
     ## 
     ##  Sampled Parameters: 
     ## [1] "m"           "s"           "t0"          "s.w"         "s.w_lRright"
-    ## [6] "m.w"         "m.q0"        "m.alpha"     "s.d_ed"     
+    ## [6] "m.q0"        "m.alpha"     "s.d_ed"      "m.w"        
     ## 
     ##  Design Matrices: 
     ## $m
@@ -773,10 +711,6 @@ design_pretrans <- design(
     ##     lR s.w s.w_lRright
     ##   left   1           0
     ##  right   1           1
-    ## 
-    ## $m.w
-    ##  m.w
-    ##    1
     ## 
     ## $m.q0
     ##  m.q0
@@ -789,6 +723,10 @@ design_pretrans <- design(
     ## $s.d_ed
     ##  s.d_ed
     ##       1
+    ## 
+    ## $m.w
+    ##  m.w
+    ##    1
 
 ``` r
 
@@ -799,12 +737,10 @@ Posttransform example: again vary `s.w` by `lR`
 
 ``` r
 
-trend_posttrans <- make_trend(
-  par_names = c("m", "s"),
-  cov_names = list("covariate1", "covariate2"),
-  kernels   = c("pow_decr", "pow_incr"),
-  phase     = "posttransform"
-)
+kernel1 <- make_kernel("covariate1", "pow_decr")
+kernel2 <- make_kernel("covariate2", "pow_incr")
+trend_posttrans <- make_trend(make_base("m", "lin", kernel1, phase="posttransform"),
+                              make_base("s", "lin", kernel2, phase="posttransform"))
 
 design_posttrans <- design(
   data     = data,
@@ -814,12 +750,12 @@ design_posttrans <- design(
 )
 ```
 
-    ## Intercept formula added for trend_pars: m.w, m.d_pd, s.d_pi
+    ## Intercept formula added for trend_pars: m.d_pd, s.d_pi, m.w
 
     ## 
     ##  Sampled Parameters: 
     ## [1] "m"           "s"           "t0"          "s.w"         "s.w_lRright"
-    ## [6] "m.w"         "m.d_pd"      "s.d_pi"     
+    ## [6] "m.d_pd"      "s.d_pi"      "m.w"        
     ## 
     ##  Design Matrices: 
     ## $m
@@ -839,10 +775,6 @@ design_posttrans <- design(
     ##   left   1           0
     ##  right   1           1
     ## 
-    ## $m.w
-    ##  m.w
-    ##    1
-    ## 
     ## $m.d_pd
     ##  m.d_pd
     ##       1
@@ -850,6 +782,10 @@ design_posttrans <- design(
     ## $s.d_pi
     ##  s.d_pi
     ##       1
+    ## 
+    ## $m.w
+    ##  m.w
+    ##    1
 
 ``` r
 
@@ -901,24 +837,24 @@ writeLines(c(
   "EMC2_MAKE_PTR(custom_kernel)"
 ), tf)
 
-# Register with parameter names, transforms, and a default base
-ct <- register_trend(
-  trend_parameters = c("a", "b"),
+# Register with parameter names, transforms
+ck <- register_kernel(
+  kernel_parameters = c("a", "b"),
   file = tf,
-  transforms = c(a = "identity", b = "pnorm"),
-  base = "add"
+  transforms = c(a = "identity", b = "pnorm")
 )
 
-# Use in a trend (note par_input to add t0 as an input column)
-trend_custom <- make_trend(
-  par_names  = "m",
-  cov_names  = "covariate1",
-  kernels    = "custom",
-  par_input  = list("t0"),
-  phase      = "pretransform",
-  bases      = NULL,         # uses ct$base (here: add)
-  custom_trend = ct
-)
+# Use in a kernel (note par_input to add t0 as an input column)
+kernel_custom <- make_kernel(cov_names="covariate1", 
+                             type="custom",
+                             par_input="t0",
+                             custom_kernel=ck)
+trend_custom <- make_trend(make_base(
+  target_parameter = "m",
+  type="add",
+  kernel=kernel_custom,
+  phase="pretransform"
+))
 
 design_custom_trend <- design(
   data = data,
@@ -938,11 +874,10 @@ load('./emc_samples_with_custom_trend.RData')
 emc <- fix_custom_kernel_pointers(emc, trend_custom)
 ```
 
-Interpretation: the base controls how the custom kernel’s output enters
-the parameter (e.g., `add` means additive). The `transforms` declared in
-[`register_trend()`](https://ampl-psych.github.io/EMC2/reference/register_trend.md)
-are attached to the model so custom kernel parameters can be estimated
-under appropriate constraints.
+Here
+[`register_kernel()`](https://ampl-psych.github.io/EMC2/reference/register_kernel.md)
+assigns the `pnorm` transform to `b`. The `add` base adds the kernel
+output to `m` before the model transforms `m`.
 
 ## Tips for Choosing Trends
 
@@ -959,15 +894,14 @@ under appropriate constraints.
 
 ## Interpreting Bases and Transforms
 
-- `lin`: additive on the parameter scale (`θ <- θ + B0 * k`)
-- `centered`: centers `k` at 0.5 before scaling
-  (`θ <- θ + B0*(k - 0.5)`)
+- `lin`: additive on the parameter scale (`θ <- θ + w * k`)
+- `centered`: centers `k` at 0.5 before scaling (`θ <- θ + w*(k - 0.5)`)
 - `add`: parameter is `θ <- θ + k` (no base parameter)
 - `identity`: parameter is `θ <- k` (no base parameter)
 
 Trend parameters can have default transforms (from
 [`trend_help()`](https://ampl-psych.github.io/EMC2/reference/trend_help.md)),
 and custom kernels can declare their own transforms via
-[`register_trend()`](https://ampl-psych.github.io/EMC2/reference/register_trend.md).
+[`register_kernel()`](https://ampl-psych.github.io/EMC2/reference/register_kernel.md).
 These transforms feed into the model’s transform pipeline, ensuring
 parameters respect intended bounds.

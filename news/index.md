@@ -1,5 +1,81 @@
 # Changelog
 
+## EMC2 3.6.0
+
+### Bug fixes
+
+- Fixed important issues in the sampler that could lead to overestimated
+  posterior standard deviations and chains getting stuck, particularly
+  in higher-dimensional models.
+- [`compare()`](https://ampl-psych.github.io/EMC2/reference/compare.md),
+  [`compare_subject()`](https://ampl-psych.github.io/EMC2/reference/compare_subject.md)
+  and
+  [`add_ICs_MLL()`](https://ampl-psych.github.io/EMC2/reference/add_ICs_MLL.md)
+  now default to `use_best_fit = FALSE`. Setting `TRUE` makes results
+  depend on chain length which is undesirable. Set `use_best_fit = TRUE`
+  for the previous behaviour.
+- Fixed an issue where specifying priors could change a diagonal model
+  into a full covariance model. See
+  [\#208](https://github.com/ampl-psych/EMC2/issues/208).
+- Fixed several issues with truncation, censoring and missing responses.
+- Fixed issues with resuming interrupted fits and specifying stopping
+  criteria.
+- Various fixes to SEM models, fMRI models, parameter mapping and
+  simulation.
+
+### New features
+
+- Added circular and spherical diffusion models.
+- Added the ex-Gaussian race model
+  ([`REXG()`](https://ampl-psych.github.io/EMC2/reference/REXG.md)).
+- Added stop-signal models with various stop distributions, staircase
+  simulation, SSRT estimation and posterior predictive plots.
+- Added WAIC to
+  [`compare()`](https://ampl-psych.github.io/EMC2/reference/compare.md)
+  and
+  [`compare_subject()`](https://ampl-psych.github.io/EMC2/reference/compare_subject.md).
+- Added
+  [`custom_model()`](https://ampl-psych.github.io/EMC2/reference/custom_model.md)
+  for specifying custom likelihoods in C++.
+- Reworked and extended the trend functionality using
+  [`make_kernel()`](https://ampl-psych.github.io/EMC2/reference/make_kernel.md),
+  [`make_base()`](https://ampl-psych.github.io/EMC2/reference/make_base.md)
+  and
+  [`make_trend()`](https://ampl-psych.github.io/EMC2/reference/make_trend.md).
+- Extended support for truncation and censoring through
+  [`make_missing()`](https://ampl-psych.github.io/EMC2/reference/make_missing.md)
+  and the `TC` argument in
+  [`design()`](https://ampl-psych.github.io/EMC2/reference/design.md)
+  and
+  [`make_data()`](https://ampl-psych.github.io/EMC2/reference/make_data.md).
+
+### Other improvements
+
+- Reimplemented the sampler in C++, with improved mixing,
+  parallelisation and automatic selection of sampling moves during
+  adaptation.
+- Convergence diagnostics and stopping criteria now consistently use
+  split-Rhat.
+- Improved numerical accuracy and efficiency of likelihood calculations.
+- Extended SBC functionality, including recovery of interrupted runs
+  with
+  [`recover_sbc()`](https://ampl-psych.github.io/EMC2/reference/recover_sbc.md).
+- Various improvements to plotting, progress messages and documentation.
+
+### Breaking changes
+
+- Removed `DDMGNG()` (now specify with missingness = 4 as a censored
+  DDM) and `type = "factor"` (now specify through type = “SEM”).
+- Replaced R-based custom likelihoods with
+  [`custom_model()`](https://ampl-psych.github.io/EMC2/reference/custom_model.md).
+- Replaced `register_trend()` and the previous
+  [`make_trend()`](https://ampl-psych.github.io/EMC2/reference/make_trend.md)
+  interface.
+- Replaced the `staircase` argument in
+  [`make_data()`](https://ampl-psych.github.io/EMC2/reference/make_data.md)
+  with
+  [`make_ssd()`](https://ampl-psych.github.io/EMC2/reference/make_ssd.md).
+
 ## EMC2 3.5
 
 ### Bug fixes

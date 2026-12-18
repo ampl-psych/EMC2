@@ -43,9 +43,9 @@ make_emc(
 
 - type:
 
-  A string indicating whether to run a `standard` group-level,
-  `blocked`, `diagonal`, `factor`, or `single` (i.e., non-hierarchical)
-  model.
+  A string indicating whether to run a `standard`, `blocked`,
+  `diagonal`, `diagonal-gamma`, `SEM`, `infnt_factor`, or `single`
+  (non-hierarchical) model.
 
 - n_chains:
 
@@ -55,12 +55,14 @@ make_emc(
 - compress:
 
   A Boolean, if `TRUE` (i.e., the default), the data is compressed to
-  speed up likelihood calculations.
+  speed up likelihood calculations. Compression is not supported for
+  stop-signal models and will be turned off automatically.
 
 - rt_resolution:
 
   A double. Used for compression, response times will be binned based on
-  this resolution.
+  this resolution. Stop-signal models ignore RT binning and use exact
+  trial-level RTs.
 
 - prior_list:
 

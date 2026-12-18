@@ -1,21 +1,18 @@
-# Apply a kernel implied in an emc object
+# Apply a single kernel to one subject's data
 
-This function extracts the appropriate trend, and applies its implied
-kernel using either the pure R implementation or the Rcpp version. When
-`mode = "compare"`, the function checks whether the two implementations
-produce identical output.
+Apply a single kernel to one subject's data
 
 ## Usage
 
 ``` r
-apply_kernel(kernel_pars, emc, subject = 1, input_pars = NULL, trend_n = 1)
+apply_kernel(kernel_pars, emc, subject = 1, input_pars = NULL)
 ```
 
 ## Arguments
 
 - kernel_pars:
 
-  A named vector of kernel parameters on the natural scale. Use `NULL`
+  A named vector of kernel parameters on the sampled scale. Use `NULL`
   for kernels that do not require parameters.
 
 - emc:
@@ -28,20 +25,9 @@ apply_kernel(kernel_pars, emc, subject = 1, input_pars = NULL, trend_n = 1)
 
 - input_pars:
 
-  Optional parameter matrix containing externally supplied parameter
-  values (e.g., trend parameters). Only needed for custom kernels.
-
-- trend_n:
-
-  Integer specifying which trend to apply when multiple trends exist in
-  the model. Defaults to `1`. A warning is issued if the model contains
-  more than one trend.
+  Optional matrix with named columns for parameters used as kernel
+  inputs. Values are taken from the first row on the sampled scale.
 
 ## Value
 
-Returns a kernel matrix produced by the corresponding implementation.
-
-## Details
-
-Applies the trend-specific kernel associated with an `emc` model to the
-a subject's data and returns the resulting kernel matrix.
+A matrix containing the first output stream of the kernel.

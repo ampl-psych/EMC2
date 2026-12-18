@@ -174,6 +174,11 @@ distribution.
 plot_sbc_ecdf(SBC_LBA_single)
 ```
 
+    ## Warning in plot_sbc_ecdf(SBC_LBA_single): add_stats was requested but no
+    ## recovery statistics are available; coverage/bias/precision are only produced
+    ## for single-subject SBC. Skipping them (the p(KS) calibration value is still
+    ## shown).
+
 ![ecdf LBA
 single](Simulation-based-Calibration_files/figure-html/unnamed-chunk-8-1.png)
 
@@ -225,6 +230,11 @@ Next we plot the ECDF difference plot again.
 
 plot_sbc_ecdf(SBC_DDM_single)
 ```
+
+    ## Warning in plot_sbc_ecdf(SBC_DDM_single): add_stats was requested but no
+    ## recovery statistics are available; coverage/bias/precision are only produced
+    ## for single-subject SBC. Skipping them (the p(KS) calibration value is still
+    ## shown).
 
 ![ecdf DDM
 single](Simulation-based-Calibration_files/figure-html/unnamed-chunk-11-1.png)
@@ -331,6 +341,10 @@ variance ranks and the hierarchical means ranks:
 plot_sbc_ecdf(SBC_LBA)
 ```
 
+    ## Warning in plot_sbc_ecdf(SBC_LBA): add_stats was requested but no recovery
+    ## statistics are available; coverage/bias/precision are only produced for
+    ## single-subject SBC. Skipping them (the p(KS) calibration value is still shown).
+
 ![ECDF SBC
 LBA](Simulation-based-Calibration_files/figure-html/unnamed-chunk-16-1.png)![ECDF
 SBC
@@ -385,6 +399,10 @@ that the effective sample size for these parameters is also very small
 plot_sbc_ecdf(SBC_DDM)
 ```
 
+    ## Warning in plot_sbc_ecdf(SBC_DDM): add_stats was requested but no recovery
+    ## statistics are available; coverage/bias/precision are only produced for
+    ## single-subject SBC. Skipping them (the p(KS) calibration value is still shown).
+
 ![ECDF SBC
 DDM](Simulation-based-Calibration_files/figure-html/unnamed-chunk-20-1.png)![ECDF
 SBC
@@ -427,6 +445,10 @@ We again note that SBC shows no bias in the hierarchical RDM model:
 plot_sbc_ecdf(SBC_RDM)
 ```
 
+    ## Warning in plot_sbc_ecdf(SBC_RDM): add_stats was requested but no recovery
+    ## statistics are available; coverage/bias/precision are only produced for
+    ## single-subject SBC. Skipping them (the p(KS) calibration value is still shown).
+
 ![ECDF SBC
 RDM](Simulation-based-Calibration_files/figure-html/unnamed-chunk-23-1.png)![ECDF
 SBC
@@ -465,6 +487,11 @@ For the LNR hierarchical SBC also shows no considerable bias:
 
 plot_sbc_ecdf(SBC_LNR, layout = c(2,2))
 ```
+
+    ## Warning in plot_sbc_ecdf(SBC_LNR, layout = c(2, 2)): add_stats was requested
+    ## but no recovery statistics are available; coverage/bias/precision are only
+    ## produced for single-subject SBC. Skipping them (the p(KS) calibration value is
+    ## still shown).
 
 ![ECDF SBC
 RDM](Simulation-based-Calibration_files/figure-html/unnamed-chunk-26-1.png)![ECDF

@@ -38,7 +38,7 @@ run_sbc(
 
 - trials:
 
-  Integer. The number of trials of the simulated data (per subject)
+  Integer. The number of simulated trials per subject per design cell
 
 - n_subjects:
 

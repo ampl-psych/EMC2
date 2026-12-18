@@ -18,13 +18,13 @@ fix_custom_kernel_pointers(emc, pointer_source, model_number = 1)
 
 - pointer_source:
 
-  Either a trend list with correct pointers, or an emc object with
-  correct pointers
+  Either an `emc2_trend` object with valid pointers, or an emc object
+  with valid pointers.
 
 - model_number:
 
-  If `pointer_source` is a raw trend list and `emc` is a joint model,
-  specifies which model the trend belongs to. Defaults to 1.
+  If `pointer_source` is an `emc2_trend` object and `emc` is a joint
+  model, specifies which model the trend belongs to. Defaults to 1.
 
 ## Value
 

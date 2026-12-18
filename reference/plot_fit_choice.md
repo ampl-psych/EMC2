@@ -59,8 +59,8 @@ plot_fit_choice(
 
 - factors:
 
-  Character vector of factor names to aggregate over; defaults to
-  plotting full data set ungrouped by factors if `NULL`.
+  Character vector of factor names to aggregate over. Numeric variables
+  are split into quartiles, unless they have fewer than four values.
 
 - signalFactor:
 

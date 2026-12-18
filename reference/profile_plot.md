@@ -2,6 +2,7 @@
 
 Creates likelihood profile plots from a design and the experimental data
 by varying one model parameter while holding all others constant.
+Profiles use the same compiled likelihood as model fitting.
 
 ## Usage
 
@@ -70,8 +71,7 @@ profile_plot(
 
 - n_cores:
 
-  Number of likelihood points evenly spaced between the minimum and
-  maximum likelihood range.
+  Number of cores used to evaluate the likelihood profile.
 
 - round:
 

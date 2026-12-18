@@ -95,6 +95,14 @@ plot_pars(
 An invisible return of the contraction statistics for the selected
 parameter type
 
+## Details
+
+With `map = TRUE`, group densities describe summaries across the fitted
+or simulated participants' mapped parameters, not population moments.
+The default is `map = FALSE`. See
+[`get_pars()`](https://ampl-psych.github.io/EMC2/reference/get_pars.md)
+for details.
+
 ## Examples
 
 ``` r

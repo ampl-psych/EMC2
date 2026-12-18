@@ -10,7 +10,7 @@ add_ICs_MLL(
   emc,
   stage = "sample",
   filter = NULL,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   BayesFactor = TRUE,
   cores_for_props = 4,
   cores_per_prop = 1,
@@ -37,9 +37,9 @@ add_ICs_MLL(
 
 - use_best_fit:
 
-  Boolean, defaults to `TRUE`, uses the minimal or mean likelihood
-  (whichever is better) in the calculation, otherwise always uses the
-  mean likelihood.
+  By default (`FALSE`), DIC and BPIC use the deviance at the posterior
+  mean of each participant's parameters. If `TRUE`, use the deviance of
+  that participant's best-fitting posterior draw when it is lower.
 
 - BayesFactor:
 
@@ -76,13 +76,13 @@ attr(samples_with_ICs, 'MLL')
 #> [1] 285.3428
 attr(samples_with_ICs, 'ICs')
 #>        DIC       BPIC EffectiveN      meanD      Dmean       minD 
-#> -620.95182 -606.17010   14.78171 -635.73353 -647.74821 -650.51524 
+#> -623.71885 -611.70417   12.01468 -635.73353 -647.74821 -650.51524 
 
 # Pre-computed MLLs and ICs are extracted when using compare():
 compare(sList=list(samples_with_ICs, samples_LNR), cores_for_props=1)
-#>     MD   wMD  DIC wDIC BPIC wBPIC EffectiveN meanD Dmean minD
-#> 1 -571 0.433 -621  0.5 -606   0.5         15  -636  -648 -651
-#> 2 -571 0.567 -621  0.5 -606   0.5         15  -636  -648 -651
+#>     MD   wMD WAIC wWAIC  DIC wDIC BPIC wBPIC EffectiveN meanD Dmean minD
+#> 1 -571 0.433 -622   0.5 -624  0.5 -612   0.5         12  -636  -648 -651
+#> 2 -571 0.567 -622   0.5 -624  0.5 -612   0.5         12  -636  -648 -651
 # Returns the same MD (barring noise), BPIC, DIC for both emc objects, as expected -
 # but the first is extracted, the second computed in compare().
 # }

@@ -26,7 +26,8 @@ run_emc(
   n_blocks = 1,
   thin = FALSE,
   trim = TRUE,
-  r_cores = 1
+  on_singular = NULL,
+  .context = NULL
 )
 ```
 
@@ -57,8 +58,8 @@ run_emc(
 - step_size:
 
   An integer. After each step, the stopping requirements as specified by
-  `stop_criteria` are checked and proposal distributions are updated.
-  Defaults to 100.
+  `stop_criteria` are checked and, in the stages before `sample`,
+  proposal distributions are updated. Defaults to 100.
 
 - verbose:
 
@@ -67,9 +68,7 @@ run_emc(
 
 - verboseProgress:
 
-  Logical. Whether to print a progress bar within each step or not. Will
-  print one progress bar for each chain and only if cores_for_chains =
-  1.
+  Logical. Whether to print progress within each sampling step.
 
 - fileName:
 
@@ -84,9 +83,7 @@ run_emc(
 - cores_per_chain:
 
   An integer. How many cores to use per chain. Parallelizes across
-  participant calculations. Only available on Linux or Mac OS. For
-  Windows, only parallelization across chains (`cores_for_chains`) is
-  available.
+  participant calculations using native threads.
 
 - cores_for_chains:
 
@@ -97,8 +94,10 @@ run_emc(
 - max_tries:
 
   An integer. How many times should it try to meet the finish conditions
-  as specified by stop_criteria? Defaults to 20. max_tries is ignored if
-  the required number of iterations has not been reached yet.
+  as specified by stop_criteria? Defaults to 20. In sample, this limit
+  applies even if the requested number of draws has not been reached. In
+  earlier stages, the requested number of iterations must be reached
+  first.
 
 - n_blocks:
 
@@ -117,10 +116,16 @@ run_emc(
   A boolean. If `TRUE` will automatically remove redundant samples (i.e.
   from preburn, burn, adapt).
 
-- r_cores:
+- on_singular:
 
-  An integer for number of cores to use in R-based likelihood
-  calculations, default 1.
+  A list or `NULL` (default). Controls recovery when the group-level
+  covariance becomes computationally singular during sampling. `NULL`:
+  up to 3 re-draws of the group step, then an error. A list may set
+  `max_retries` (integer, re-draw the group step on failure).
+
+- .context:
+
+  Internal compiled likelihood cache.
 
 ## Value
 

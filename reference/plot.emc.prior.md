@@ -49,11 +49,20 @@ plot(
 
   Optional arguments that can be passed to get_pars, histogram,
   plot.default (see par()), or arguments required for the types of
-  models e.g. n_factors for type = "factor"
+  models e.g. n_factors for type = "infnt_factor"
 
 ## Value
 
 An invisible mcmc.list object with prior samples of the selected type
+
+## Details
+
+The default is `map = TRUE`. For group selections, each draw summarizes
+a finite set of simulated participants' mapped parameters, not
+population moments. Use `map = FALSE` for the sampled group parameters
+on the sampling scale. See
+[`get_pars()`](https://ampl-psych.github.io/EMC2/reference/get_pars.md)
+for details.
 
 ## Examples
 
@@ -121,7 +130,7 @@ prior_DDMaE <- prior(design_DDMaE, mu_mean = p_vector, mu_sd = psd)
 # Now we can plot all sorts of (implied) priors
 plot(prior_DDMaE, selection = "mu", N = 1e2)
 
-plot(prior_DDMaE, selection = "mu", mapped = FALSE, N = 1e2)
+plot(prior_DDMaE, selection = "mu", map = FALSE, N = 1e2)
 
 # We can also plot the implied prior on the participant level effects.
 plot(prior_DDMaE, selection = "alpha", col = "green", N = 1e2)

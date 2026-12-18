@@ -20,6 +20,8 @@ fit(
   cores_for_chains = length(emc),
   max_tries = 20,
   thin = FALSE,
+  on_singular = NULL,
+  history_proposals = TRUE,
   ...
 )
 
@@ -59,8 +61,8 @@ fit(emc, ...)
 - step_size:
 
   An integer. After each step, the stopping requirements as specified by
-  `stop_criteria` are checked and proposal distributions are updated.
-  Defaults to 100.
+  `stop_criteria` are checked and, in the stages before `sample`,
+  proposal distributions are updated. Defaults to 100.
 
 - verbose:
 
@@ -80,9 +82,7 @@ fit(emc, ...)
 - cores_per_chain:
 
   An integer. How many cores to use per chain. Parallelizes across
-  participant calculations. Only available on Linux or Mac OS. For
-  Windows, only parallelization across chains (`cores_for_chains`) is
-  available.
+  participant calculations using native threads.
 
 - cores_for_chains:
 
@@ -93,14 +93,32 @@ fit(emc, ...)
 - max_tries:
 
   An integer. How many times should it try to meet the finish conditions
-  as specified by `stop_criteria`? Defaults to 20. `max_tries` is
-  ignored if the required number of iterations has not been reached yet.
+  as specified by `stop_criteria`? Defaults to 20. In `sample`, this
+  limit applies even if the requested number of draws has not been
+  reached. In earlier stages, the requested number of iterations must be
+  reached first.
 
 - thin:
 
   A boolean. If `TRUE` will automatically thin the MCMC samples, closely
   matched to the ESS. Can also be set to a double, in which case 1/thin
   of the chain will be removed (does not have to be an integer).
+
+- on_singular:
+
+  A list or `NULL` (default). Controls recovery when the group-level
+  covariance becomes computationally singular during sampling. `NULL`:
+  up to 3 re-draws of the group step, then an error. A list may set
+  `max_retries` (integer, re-draw the group step on failure).
+
+- history_proposals:
+
+  Logical. Add a mixture of per-chain history proposals during burn,
+  adaptation and sampling. Defaults to `TRUE` for new fits. Resumed fits
+  keep the saved setting. Changing it after adaptation uses the previous
+  draws as warmup history and restarts adaptation. Mixture weights are
+  learned during warmup. History is refreshed after the final warmup
+  block, then proposals and tuning are fixed during sampling.
 
 - ...:
 
@@ -125,8 +143,34 @@ parameters in the selection
 `max_gd` (numeric): The max Gelman-Rubin diagnostic across all
 parameters in the selection
 
+`gd_quantile` (numeric in (0, 1\], only with `max_gd`): use this
+quantile of the subject-level (`alpha`) diagnostics. All other selected
+parameters must still pass `max_gd`. Default `NULL` uses the maximum
+throughout.
+
+`mean_gd` and `max_gd` use the split-Rhat reported by
+[`gd_summary()`](https://ampl-psych.github.io/EMC2/reference/gd_summary.md),
+checked every `step_size` iterations. After a failed check, the first
+third of the stage's draws is dropped only if all stopping criteria pass
+on the remaining draws.
+
 `min_unique` (integer): The minimum number of unique samples in the MCMC
 chains across all parameters in the selection
+
+Hierarchical models also require the largest subject-parameter Rhat over
+the last 250 `adapt` iterations to fall below 1.2, unless three checks
+show no improvement or 1000 iterations are reached.
+`options(emc.adapt_converge = FALSE)` disables this extra condition. The
+`sample` proposals are then built and fixed.
+
+If mixing is poor, `adapt` compares coupled subject proposals and
+covariance rotations in two rounds of 50 iterations per schedule. Each
+round measures multi-chain ESS and mean squared jump distance per
+second. Squared jumps are divided by each parameter's variance over the
+previous 250 adaptation draws per chain. The lowest rate across
+parameters is used for each measure. A more expensive schedule must
+improve both rates beyond a 5% tolerance. Move counts and scales are
+fixed before `sample` and preserved on continuation.
 
 `min_es` (integer): The minimum number of effective samples across all
 parameters in the selection
@@ -135,6 +179,11 @@ parameters in the selection
 reduction factor in the Gelman-Rubin diagnostic. Default is `FALSE`.
 
 `iter` (integer): The number of MCMC samples to collect.
+
+Chains share fixed likelihood inputs in one process. Each chain has its
+own native RNG, seeded from R, with its state saved in the samples for
+resuming fits. Resuming with a different C++ library seeds fresh chain
+RNGs from R.
 
 The estimation is performed using particle-metropolis within-Gibbs
 sampling. For sampling details see:
@@ -189,5 +238,8 @@ LNR_s <- make_emc(dat, design_LNR, rt_resolution = 0.05, n_chains = 2, compress 
 # LNR_s <- fit(LNR_s, cores_for_chains = 1, stop_criteria = list(
 #   preburn = list(iter = 10), burn = list(mean_gd = 2.5), adapt = list(min_unique = 20),
 #   sample = list(iter = 25, max_gd = 2)), verbose = FALSE, particle_factor = 30, step_size = 25)
+
+# For a transient singular group covariance during burn, retry the group step:
+# LNR_s <- fit(LNR_s, on_singular = list(max_retries = 3))
 # }
 ```

@@ -27,6 +27,8 @@ plot_cdf(
   posterior_args = list(),
   prior_args = list(),
   add_percentiles = c(10, 50, 90),
+  density_over = "rt",
+  main = NULL,
   ...
 )
 ```
@@ -61,12 +63,13 @@ plot_cdf(
 
 - factors:
 
-  Character vector of factor names to aggregate over; defaults to
-  plotting full data set ungrouped by factors if `NULL`.
+  Character vector of factor names to aggregate over. Numeric variables
+  are split into quartiles, unless they have fewer than four values.
 
 - defective_factor:
 
-  Name of the factor used for the defective CDF (default "R").
+  Name of the factor used for the defective CDF (default `"R"`). Numeric
+  variables are grouped in the same way as `factors`.
 
 - n_cores:
 
@@ -105,6 +108,18 @@ plot_cdf(
 
   Vector of integers giving percentiles to plot as points, NULL stops
   plotting.
+
+- density_over:
+
+  Name of the numeric column whose density or CDF is plotted. Defaults
+  to `"rt"`.
+
+- main:
+
+  Optional panel title(s). A single string is prefixed to each panel's
+  group key (`""` blanks the title, the default is the group key). A
+  character vector with one element per panel sets each panel's title
+  verbatim; its length must then equal the number of panels drawn.
 
 - ...:
 

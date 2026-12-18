@@ -5,7 +5,7 @@ Get help information for trend kernels and bases
 ## Usage
 
 ``` r
-trend_help(kernel = NULL, base = NULL, ...)
+trend_help(kernel = NULL, base = NULL, show_experimental = FALSE)
 ```
 
 ## Arguments
@@ -18,13 +18,14 @@ trend_help(kernel = NULL, base = NULL, ...)
 
   Character string specifying the base type to get information about
 
-- ...:
+- show_experimental:
 
-  Additional arguments
+  Boolean, if TRUE, will also show information on experimental kernels.
+  These could produce unexpected results or crash. Use at your own risk.
 
 ## Value
 
-Formatted trend information
+Prints the requested information and returns `NULL` invisibly.
 
 ## Examples
 
@@ -37,7 +38,8 @@ trend_help(kernel = "exp_incr")
 #> Default transformations (in order): 
 #> list(d_ei = "exp")
 #>  
-#> Available bases, first is the default: 
+#> Output streams: 1 
+#> Suggested bases: 
 #> lin, centered 
 #>  
 
@@ -53,11 +55,13 @@ trend_help(base = "lin")
 # Return available kernel and base types
 trend_help()
 #> Available kernels:
-#>   custom: Custom C++ kernel: provided via register_trend().
+#>   custom: Custom C++ kernel registered with register_kernel().
 #>   lin_decr: Decreasing linear kernel: k = -c
 #>   lin_incr: Increasing linear kernel: k = c
 #>   exp_decr: Decreasing exponential kernel: k = exp(-d_ed * c)
 #>   exp_incr: Increasing exponential kernel: k = 1 - exp(-d_ei * c)
+#>   slin_incr: Increasing saturating linear kernel: k = min(1, k_sat * c)
+#>   slin_decr: Decreasing saturating linear kernel: k = -min(1, k_sat * c)
 #>   pow_decr: Decreasing power kernel: k = (1 + c)^(-d_pd)
 #>   pow_incr: Increasing power kernel: k = 1 - (1 + c)^(-d_pi)
 #>   poly2: Quadratic polynomial: k = d1 * c + d2 * c^2

@@ -26,6 +26,7 @@ plot_density(
   legendpos = c("topright", "top"),
   posterior_args = list(),
   prior_args = list(),
+  density_over = "rt",
   ...
 )
 ```
@@ -60,12 +61,13 @@ plot_density(
 
 - factors:
 
-  Character vector of factor names to aggregate over; defaults to
-  plotting full data set ungrouped by factors if `NULL`.
+  Character vector of factor names to aggregate over. Numeric variables
+  are split into quartiles, unless they have fewer than four values.
 
 - defective_factor:
 
-  Name of the factor used for the defective CDF (default "R").
+  Name of the factor used for the defective CDF (default `"R"`). Numeric
+  variables are grouped in the same way as `factors`.
 
 - n_cores:
 
@@ -99,6 +101,11 @@ plot_density(
 - prior_args:
 
   Optional list of graphical parameters for prior lines/ribbons.
+
+- density_over:
+
+  Name of the numeric column whose density or CDF is plotted. Defaults
+  to `"rt"`.
 
 - ...:
 

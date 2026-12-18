@@ -61,6 +61,19 @@ credint(x, ...)
 A list of posterior quantiles for each parameter group in the selected
 parameter type.
 
+## Details
+
+Prior objects default to `map = TRUE`. For group selections, the
+quantiles describe statistics of finite sets of simulated participants'
+mapped parameters, not population moments. Use `map = FALSE` for the
+sampled group parameters on the sampling scale.
+
+For fitted objects, `map = FALSE` is the default. With `map = TRUE`,
+group intervals quantify uncertainty in statistics of the fitted
+participants' mapped parameters, not population moments. See
+[`get_pars()`](https://ampl-psych.github.io/EMC2/reference/get_pars.md)
+for details.
+
 ## Examples
 
 ``` r

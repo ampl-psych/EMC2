@@ -18,11 +18,11 @@ design(
   covariates = NULL,
   functions = NULL,
   report_p_vector = TRUE,
-  custom_p_vector = NULL,
   trend = NULL,
   transform = NULL,
   bound = NULL,
   parameter_design = NULL,
+  TC = NULL,
   ...
 )
 ```
@@ -51,7 +51,8 @@ design(
 
 - model:
 
-  A function, specifies the model type. Choose from the drift diffusion
+  A function or model object, specifies the model type. Choose from the
+  drift diffusion
   model[`DDM()`](https://ampl-psych.github.io/EMC2/reference/DDM.md),
   the log-normal race model
   ([`LNR()`](https://ampl-psych.github.io/EMC2/reference/LNR.md)), the
@@ -100,15 +101,10 @@ design(
   Boolean. If TRUE (default), it returns the vector of parameters to be
   estimated.
 
-- custom_p_vector:
-
-  A character vector. If specified, a custom likelihood function can be
-  supplied.
-
 - trend:
 
-  A trend list, as made by
-  [`make_trend`](https://ampl-psych.github.io/EMC2/reference/make_trend.md)
+  An `emc2_trend` object created by
+  [`make_trend()`](https://ampl-psych.github.io/EMC2/reference/make_trend.md).
 
 - transform:
 
@@ -153,6 +149,12 @@ design(
           )
         )
         
+
+- TC:
+
+  List of truncation/censoring arguments passed to `make_missing` (e.g.
+  `list(LT=0.1, UC=2)`). NULL (default) means no truncation or censoring
+  is applied.
 
 - ...:
 

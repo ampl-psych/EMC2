@@ -27,6 +27,7 @@ plot_delta(
   prior_args = list(),
   add_percentiles = c(1:9) * 10,
   rev_delta = FALSE,
+  main = NULL,
   ...
 )
 ```
@@ -61,8 +62,8 @@ plot_delta(
 
 - factors:
 
-  Character vector of factor names to aggregate over; defaults to
-  plotting full data set ungrouped by factors if `NULL`.
+  Character vector of factor names to aggregate over. Numeric variables
+  are split into quartiles, unless they have fewer than four values.
 
 - delta_factor:
 
@@ -110,6 +111,13 @@ plot_delta(
 
   If FALSE (the default) the first level of the defective factor is
   subtracted from the second, if TRUE this is reversed.
+
+- main:
+
+  Optional panel title(s). A single string is prefixed to each panel's
+  group key (`""` blanks the title, the default is the group key). A
+  character vector with one element per panel sets each panel's title
+  verbatim; its length must then equal the number of panels drawn.
 
 - ...:
 

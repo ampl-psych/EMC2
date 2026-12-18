@@ -89,13 +89,13 @@ design_matrices <-  convolve_design_matrix(
                     contrasts = list(cond = matrix(c(-1, 1))))
 #>    event_type subjects run onset modulation  duration regressor
 #> 1       cond1        1   1     0 -1.0000000 0.5000000     cond1
-#> 11   accuracy        1   1     0  1.0000000 0.2000000  accuracy
-#> 21         rt        1   1     0  0.5526517 0.5526517        rt
+#> 11   accuracy        1   1     0  0.0000000 0.2000000  accuracy
+#> 21         rt        1   1     0  1.1774510 1.1774510        rt
 #> 2       cond1        1   1    10  1.0000000 0.5000000     cond1
-#> 12   accuracy        1   1    10  0.0000000 0.2000000  accuracy
-#> 23         rt        1   1    20  1.0273981 1.0273981        rt
-#> 24         rt        1   1    30  1.2764102 1.2764102        rt
-#> 29         rt        1   1    80  0.7917898 0.7917898        rt
+#> 12   accuracy        1   1    10  1.0000000 0.2000000  accuracy
+#> 22         rt        1   1    10  0.6251912 0.6251912        rt
+#> 23         rt        1   1    20  0.8468228 0.8468228        rt
+#> 26         rt        1   1    50  0.9666007 0.9666007        rt
 #> Filtering out high_pass noise, make sure you also use high_pass_filter(<timeseries>)
 
 # Plot the design matrix

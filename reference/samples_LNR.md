@@ -36,10 +36,6 @@ elements, as outlined below.
 
   A list containing the model functions
 
-- nuisance:
-
-  A logical vector indicating which parameters are nuisance parameters
-
 - subjects:
 
   A vector containing the unique subject ID's
@@ -59,12 +55,6 @@ elements, as outlined below.
 
   A list with defined structure containing the samples, see the Samples
   Element section for more detail
-
-- sampler_nuis:
-
-  A sampler list for nuisance parameters (in this case there are none),
-  similarly structured to the overall samples list of one of the MCMC
-  chains.
 
 ## Source
 

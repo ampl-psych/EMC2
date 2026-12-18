@@ -13,10 +13,10 @@ get_custom_kernel_pointers(input_data)
 
 - input_data:
 
-  Either an emc object or a trend list.
+  Either an emc object or an `emc2_trend` object.
 
 ## Value
 
-A list-of-lists of custom pointers, one sub-list per model. Trends
-without a custom kernel return NULL. Returns NULL if no custom pointers
-are found.
+A list-of-lists of custom pointers, one sub-list per model, keyed by
+`kernel_id`. Kernels without a custom pointer return `NULL`. Returns
+`NULL` if no custom pointers are found anywhere.

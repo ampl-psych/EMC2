@@ -20,8 +20,8 @@ make_data(
   n_trials = NULL,
   data = NULL,
   expand = 1,
-  staircase = NULL,
   functions = NULL,
+  TC = NULL,
   ...
 )
 ```
@@ -56,16 +56,14 @@ make_data(
   Integer. Replicates the `data` (if supplied) expand times to increase
   number of trials per cell.
 
-- staircase:
-
-  Default NULL, used with stop-signal paradigm simulation to specify a
-  staircase algorithm. If non-null and a list then passed through as is,
-  if not it is assigned the default list structure:
-  list(p=.25,SSD0=.25,stairstep=.05,stairmin=0,stairmax=Inf)
-
 - functions:
 
   List of functions you want to apply to the data generation.
+
+- TC:
+
+  List of arguments to be supplied to make_missing() for censoring &
+  truncation. See make_missing() for arguments.
 
 - ...:
 

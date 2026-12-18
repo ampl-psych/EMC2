@@ -19,7 +19,10 @@ A list containing the model specifications
 
 The AR(1) model accounts for temporal autocorrelation in the data, where
 each timepoint is correlated with the previous timepoint according to
-the rho parameter.
+the rho parameter. Changes in `run` or `subjects` start an independent
+sequence, with the first observation drawn from the stationary
+distribution. Without `run`, each subject is treated as one sequence.
+Rows must be in time order and equally spaced within runs.
 
 ## Examples
 

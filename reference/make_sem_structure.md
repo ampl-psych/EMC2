@@ -8,8 +8,8 @@ rows are derived from `sampled_pars(design)`. It validates that
 covariates are consistent per subject (subject column in `data` must be
 named "subjects") and includes an aggregated subject-level covariate
 data frame named `covariates` in the output list. For identifiability,
-the first parameter listed in `lambda_specs` for each factor is fixed to
-1.
+when a factor's loadings are given as a character vector, the first
+parameter listed in `lambda_specs` for that factor is fixed to 1.
 
 ## Usage
 
@@ -48,13 +48,23 @@ make_sem_structure(
 
 - lambda_specs:
 
-  A list defining factor loadings. The list names should be factor names
-  and each element should be a character vector of parameter names (from
-  `names(sampled_pars(design))`) that load onto that factor. The first
-  parameter listed for each factor will be fixed to 1 for
-  identifiability. Example:
-  `list(Factor1 = c("v_Sleft", "a_Eneutral"), Factor2 = "t0")` Here,
-  `Lambda_mat["v_Sleft", "Factor1"]` would be 1.
+  A list defining factor loadings. The list names should be factor
+  names. Each element may be given in one of two forms:
+
+  1.  A character vector of parameter names (from
+      `names(sampled_pars(design))`) that load onto that factor. The
+      first parameter listed is fixed to 1 for identifiability and the
+      remaining ones are estimated. Example:
+      `list(Factor1 = c("v_Sleft", "a_Eneutral"), Factor2 = "t0")`.
+      Here, `Lambda_mat["v_Sleft", "Factor1"]` would be 1.
+
+  2.  A named numeric vector, where the names are parameter names and
+      the values are written directly into `Lambda_mat`. A value of
+      `Inf` marks an estimated loading; any finite value fixes the
+      loading to that value. No automatic identifiability constraint is
+      applied in this mode, so at least one loading should typically be
+      fixed. Example:
+      `list(Factor1 = c(v_Sleft = 1, a_Eneutral = Inf))`.
 
 - b_specs:
 

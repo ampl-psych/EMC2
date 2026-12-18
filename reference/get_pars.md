@@ -59,10 +59,13 @@ get_pars(
 
 - map:
 
-  Boolean. If `TRUE` parameters will be mapped back to the cells of the
-  experimental design using the design matrices. Otherwise the sampled
-  parameters are returned. Only works for `selection = mu` or
-  `selection = alpha`.
+  Logical, character vector, formula, or list. If `TRUE`, participant
+  parameters are mapped to the cells of the experimental design.
+  Character vectors, formulas, and lists specify aggregation over design
+  variables. If `FALSE` (default), sampled parameters are returned.
+  Mapping applies to `selection = "alpha"`, `"mu"`, `"sigma2"`,
+  `"Sigma"`, `"covariance"`, and `"correlation"`. See Details for group
+  summaries.
 
 - add_recalculated:
 
@@ -145,10 +148,30 @@ get_pars(
 An mcmc.list object of the selected parameter types with the specified
 manipulations
 
+## Details
+
+With mapping enabled, `selection = "alpha"` returns mapped participant
+parameters. Group summaries are calculated across these participants
+separately at each draw. For `selection = "mu"`, the result is their
+arithmetic mean. `"Sigma"` returns their sample covariance matrix;
+`"sigma2"`, `"covariance"`, and `"correlation"` return the corresponding
+variances, off-diagonal covariances, and correlations.
+
+These group summaries describe the finite participant sample, not
+population moments on the mapped scale. For fitted objects, their
+intervals quantify uncertainty in statistics of the fitted participants.
+For prior objects, mapped group summaries describe finite sets of
+simulated participants. `map = FALSE` returns the sampled group
+parameters on the sampling scale, not population moments on the mapped
+scale.
+
+This interpretation also applies to character, formula, and list
+mappings, and when `add_recalculated = TRUE` enables mapping.
+
 ## Examples
 
 ``` r
-# E.g. get the group-level mean parameters mapped back to the design
+# Mean of the fitted participants' mapped parameters at each draw
 get_pars(samples_LNR, stage = "sample", map = TRUE, selection = "mu")
 #> $mu
 #> [[1]]

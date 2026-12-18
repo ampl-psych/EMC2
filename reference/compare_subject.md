@@ -10,12 +10,13 @@ compare_subject(
   sList,
   stage = "sample",
   filter = 0,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   print_summary = TRUE,
   digits = 3,
   return_summary = FALSE,
   n_cores = 1,
-  subject = NULL
+  subject = NULL,
+  WAIC = TRUE
 )
 ```
 
@@ -38,9 +39,9 @@ compare_subject(
 
 - use_best_fit:
 
-  Boolean, defaults to `TRUE`, use minimal likelihood or mean likelihood
-  (whichever is better) in the calculation, otherwise always uses the
-  mean likelihood.
+  By default (`FALSE`), DIC and BPIC use the deviance at the posterior
+  mean of each participant's parameters. If `TRUE`, use the deviance of
+  that participant's best-fitting posterior draw when it is lower.
 
 - print_summary:
 
@@ -62,6 +63,11 @@ compare_subject(
 
   Used to select subset of subjects (integer or character vector)
 
+- WAIC:
+
+  Logical. Include WAIC; requires pointwise likelihoods in every
+  component.
+
 ## Value
 
 List of matrices for each subject of effective number of parameters,
@@ -74,7 +80,13 @@ mean deviance, deviance of mean, DIC, BPIC and associated weights.
 # Here we just take two times the same model, but normally one would compare
 # different models
 compare_subject(list(m0 = samples_LNR, m1 = samples_LNR))
-#> ...$DIC
+#> ...$WAIC
+#>      wWAIC_m0 wWAIC_m1
+#> as1t      0.5      0.5
+#> bd6t      0.5      0.5
+#> bl1t      0.5      0.5
+#> 
+#> $DIC
 #>      wDIC_m0 wDIC_m1
 #> as1t     0.5     0.5
 #> bd6t     0.5     0.5
@@ -89,6 +101,7 @@ compare_subject(list(m0 = samples_LNR, m1 = samples_LNR))
 #> 
 #> Winners
 #>      m0
+#> WAIC  3
 #> DIC   3
 #> BPIC  3
 ```

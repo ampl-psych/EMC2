@@ -33,6 +33,9 @@ Useful links:
 
 Authors:
 
+- Niek Stevenson <niek.stevenson@gmail.com>
+  ([ORCID](https://orcid.org/0000-0003-3206-7544))
+
 - Michelle Donzallaz
 
 - Andrew Heathcote

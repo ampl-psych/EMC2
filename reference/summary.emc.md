@@ -45,6 +45,12 @@ A list of summary output.
 
 ## Details
 
+With `map = TRUE`, group summaries describe the fitted participants'
+mapped parameters, not population moments. The default is `map = FALSE`.
+See
+[`get_pars()`](https://ampl-psych.github.io/EMC2/reference/get_pars.md)
+for the interpretation of mapped group summaries.
+
 Note that if `selection = alpha` and `by_subject = TRUE` (default) is
 used, summary statistics are computed at the individual level. to the
 console but summary statistics for all subjects are returned by the
