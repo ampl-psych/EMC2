@@ -19,12 +19,12 @@ location (unbounded),
 scale (log scale), and
 cut (first threshold free, remaining thresholds modeled as positive increments).
 
-The \code{cut ~ 1} specification yields the standard flexible \code{K - 1} threshold
-parameterization from the ordinal regression literature. The final response
-category has an implicit upper cut at \code{Inf}. Internally, \code{Ttransform} leaves
-sampled \code{cut} values unchanged and returns
-the ordered thresholds in a derived \code{cut_expanded} column used by the
-likelihood and random-number generator.
+With \code{cut ~ 1}, there are \code{K - 1} thresholds for \code{K} categories in
+response level order. For three categories, \code{draws(fit, scale = "linear")}
+gives the first threshold and the log gap. On the natural scale,
+\code{cut1} and \code{cut2} are the thresholds themselves. For example, coefficients
+of \code{-0.5} and \code{log(1.5)} give thresholds of \code{-0.5} and \code{1}.
+Binary models have one threshold named \code{cut}.
 }
 \examples{
 dord <- design(

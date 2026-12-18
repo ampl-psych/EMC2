@@ -7,13 +7,14 @@
 make_emc(
   data,
   design,
-  prior = NULL,
-  group_design = NULL,
+  prior = list(),
   covariance_blocks = NULL,
-  chains = 4L,
+  covariance = NULL,
   compress = TRUE,
+  feedback = NULL,
   rt_resolution = 1/60,
-  min_ll = log(1e-10)
+  min_ll = log(1e-10),
+  likelihood_trials = NULL
 )
 }
 \arguments{
@@ -21,23 +22,51 @@ make_emc(
 
 \item{design}{An EMC2 design.}
 
-\item{prior}{Gaussian/Huang--Wand prior returned by \code{prior()}.}
+\item{prior}{Optional list with a Gaussian \code{mean} and \code{covariance} matrix
+on the coefficient scale. The defaults are zero and the identity matrix.
+For a hierarchical model, \code{df} and \code{scale} set the Huang-Wand prior
+(defaults 2 and 0.3). Supply full vectors in coefficient order or by name.}
 
-\item{group_design}{Optional population regressions from \code{group_design()}.}
+\item{covariance_blocks}{Optional partition into independent covariance matrices.
+With \code{mixed()}, name the partition by grouping factor, for example
+\code{list(subjects = list(c("v", "v_SB"), "a"))}.}
 
-\item{covariance_blocks}{Optional named list specifying independent population covariance blocks.}
-
-\item{chains}{Number of MCMC chains.}
+\item{covariance}{BYOM random-effect covariance prior, e.g. \code{\link[=lkj]{lkj()}}.}
 
 \item{compress}{Compress duplicate likelihood rows.}
 
-\item{rt_resolution}{RT bin width in seconds, applied before duplicate
-compression even when \code{compress = FALSE}. The default \code{1/60} rounds RTs
-down and approximates the likelihood; \code{NULL} keeps recorded precision.}
+\item{feedback}{Optional \code{\link[=register_feedback]{register_feedback()}} rule for predictive simulation.}
+
+\item{rt_resolution}{RT bin width in seconds. The default \code{1/60} rounds
+\code{rt} down before building the design, even with \code{compress = FALSE}.
+The model stores these rounded times. Use \code{NULL} to keep exact RTs.
+Simulation-based calibration and recovery refit the original simulated
+trial times without rounding or compression.}
 
 \item{min_ll}{Numerical log-likelihood floor per observation. LNR, LBA and RDM also apply it to each competing accumulator contribution.}
+
+\item{likelihood_trials}{A one-sided formula such as \code{~ !practice} or a
+logical vector in input order. By default all trials contribute to the
+likelihood. Learning, feedback and adaptive rules use the full sequence.
+Model comparison scores only the selected trials. The selection is fixed
+when the model is built. Use a design variable such as a practice flag.
+\code{predict()} simulates every trial. \code{\link[=recovery]{recovery()}} and \code{\link[=sbc]{sbc()}} keep the
+recorded responses on excluded trials as given history and simulate
+the selected responses before refitting the same trials.}
+}
+\value{
+A BYOM model with its cognitive design and trial data.
 }
 \description{
-EMC2 prepares model-specific observations and likelihoods; BYOM constructs the
-hierarchy and retains observation designs for prior and posterior reporting.
+Use \code{\link[=prior_template]{prior_template()}} and \code{\link[=prior]{prior()}} on the returned model, then \code{\link[=fit]{fit()}}.
+Combine prepared components with \code{\link[=joint_model]{joint_model()}} to estimate correlations
+between participant coefficients across components.
+Specify random effects in \code{\link[=design]{design()}} using \code{\link[BYOM:mixed]{BYOM::mixed()}} or bar terms.
+Crossed models group trials by the combinations actually observed.
+In a crossed fit, each learner uses the participant's full trial history.
+Its coefficients must be shared across the participant's items. For example,
+the learning rate can vary by participant while drift and the weight on the
+learned value vary by item. Crossed learning supports fitting and replay.
+Simulation with learning, adaptive rules, lags, feedback callbacks and
+ordered likelihoods require one likelihood group per participant.
 }

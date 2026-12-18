@@ -35,22 +35,6 @@ typedef struct cheb_series_struct cheb_series;
 
 
 /*------------------------------------------------*/
-struct my_params {
-	double t;
-	int low_or_up;
-	double a;
-	double v;
-	double t0;
-	double w;
-	double sw;
-	double sv;
-	double st;
-	double errorW;
-	int K;
-	int epsFLAG;
-	double *val_ptr;
-};
-
 struct point {
 	double x = 0;
 	double h = 0;
@@ -139,7 +123,6 @@ double logdiff(double, double);
 double rexp(double);
 double lognormal(double);
 double logMill(double);
-void R_CheckUserInterruptGuarded();
 
 /*------------------------------------------------*/
 
@@ -160,12 +143,6 @@ double gsl_cdf_ugaussian_Pinv(const double);
        } while (0)
 
 
-/* modified gsl_ran_gaussian */
-double onenorm();
-/* modified gsl_ran_gaussian_tail */
-double gsl_ran_gaussian_tail(const double, const double);
-/* modified gsl_ran_ugaussian_tail */
-double gsl_ran_ugaussian_tail(const double a);
 int gsl_sf_erfc_e(double, gsl_sf_result *);
 double gsl_sf_erfc(double);
 
@@ -231,8 +208,6 @@ enum {
 
 
 
-double oneuni();
-double oneuniL();
 double phi(double, double, double);
 double lower_bound_var(double, double, double);
 double coth(double);

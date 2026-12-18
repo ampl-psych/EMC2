@@ -13,7 +13,9 @@ make_data(
   functions = NULL,
   covariates = NULL,
   return_trialwise_parameters = FALSE,
-  feedback = NULL
+  feedback = NULL,
+  history = c("simulated", "observed"),
+  adaptive = history == "simulated"
 )
 }
 \arguments{
@@ -28,13 +30,20 @@ or a fitted EMC2 object whose posterior medians are used.}
 
 \item{expand}{Number of repetitions of supplied observation rows.}
 
-\item{functions}{Named functions creating observation covariates.}
+\item{functions}{Named list of functions, formulas and \code{\link[=adaptive]{adaptive()}} rules
+for this simulation. Declare reusable rules in \code{\link[=design]{design()}}.}
 
 \item{covariates}{Covariate values for a balanced simulation grid.}
 
 \item{return_trialwise_parameters}{Attach mapped observation parameters.}
 
-\item{feedback}{Native post-trial feedback from \code{register_feedback()}.}
+\item{feedback}{Native post-trial feedback from register_feedback().}
+
+\item{history}{Use simulated outcomes or advance learning using observed
+responses and feedback. Observed history requires recorded trials.}
+
+\item{adaptive}{Regenerate adaptive trial variables. Use \code{FALSE} with
+simulated history to replay the recorded experimental schedule.}
 }
 \value{
 A data frame of simulated observations.
@@ -43,12 +52,4 @@ A data frame of simulated observations.
 Uses the observation design in data, or a balanced grid with n_trials per
 cell. Coefficient mapping and links are evaluated by BYOM; the cognitive
 model supplies the random generator.
-}
-\details{
-Trends using \code{R}, \code{rt} or higher-rank response/time columns automatically
-use generated outcomes. Supply \code{feedback} for derived outcomes such as
-rewards. Sequential simulation supports DDM, LNR, LBA, RDM, multinomial logit,
-ordered probit/logit and AccumulatR models. State resets for each participant.
-With \code{return_trialwise_parameters = TRUE}, \code{trialwise_feedback} also
-retains feedback on the expanded accumulator rows.
 }

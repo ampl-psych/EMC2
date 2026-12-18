@@ -1,8 +1,5 @@
 #include "trend_mapping.hpp"
-#include "kernels.h"
-#include <EMC2/trend.hpp>
 #include <set>
-#include <numeric>
 
 namespace {
 using namespace Rcpp;
@@ -21,60 +18,84 @@ std::string channel(const std::string& name, byom::MappingPhase stage) {
            stage == byom::MappingPhase::Pretransform ? "linear:" + name : name;
 }
 struct KernelPlan {
-    KernelType type;
-    int rows, parameters, slots, inputs;
-    bool variadic, rowwise;
-    emc_trend_kernel custom = nullptr;
-    std::vector<int> selected, expand, reset, belief_reset, streams;
+    enum Action : uint8_t { Repeat, Run, Reset };
+    emc2::KernelFactory create;
+    int rows, parameters, inputs, slots, width;
+    std::vector<int> streams;
     std::vector<uint8_t> first;
-    std::vector<uint8_t> active;
-    KernelArgs args;
+    std::vector<Action> action;
+    emc2::KernelArgs args;
+    int columns() const { return slots * width; }
+    int offset(int slot) const { return parameters + slot * inputs; }
 };
+
 struct KernelWorkspace {
-    std::vector<std::unique_ptr<BaseKernel>> kernels;
-    std::vector<Mat> inputs;
-    std::vector<SequentialKernel*> sequential;
-    KernelParsView parameters;
-    byom::Mat parameter_values, last;
-    std::vector<int> one{0};
-    std::vector<int> selected;
-    byom::Mat custom_parameters, custom_inputs, custom_outputs;
-    explicit KernelWorkspace(const KernelPlan& p) {
-        selected = p.selected;
-        parameters.n_rows = p.rows;
-        parameters.cols.resize(p.parameters);
-        parameter_values.resize(p.rows, p.parameters);
-        last.resize(1, p.streams.size() * (p.variadic ? p.inputs : p.slots));
-        if (p.custom) {
-            custom_parameters.resize(p.selected.size(), p.parameters);
-            custom_inputs.resize(p.selected.size(), p.inputs);
-            custom_outputs.resize(p.selected.size(), 1);
-            return;
+    std::vector<std::unique_ptr<emc2::Kernel>> kernels;
+    std::vector<emc2::SequentialKernel*> learners;
+    std::vector<double> pending;
+
+    explicit KernelWorkspace(const KernelPlan& plan) {
+        for (int s = 0; s < plan.slots; ++s) {
+            auto k = plan.create();
+            k->prepare(plan.args, plan.rows, plan.inputs);
+            if (auto* learner = k->sequential()) learners.push_back(learner);
+            kernels.push_back(std::move(k));
         }
-        for (int s = 0; s < p.slots; ++s) {
-            kernels.push_back(make_kernel(p.type));
-            kernels.back()->set_kernel_args(p.args);
-            kernels.back()->prepare(p.rows, p.inputs);
-            sequential.push_back(dynamic_cast<SequentialKernel*>(kernels.back().get()));
-            inputs.emplace_back(p.rows, p.variadic ? p.inputs : 1);
+        // Push mode predicts every accumulator before any of them sees feedback.
+        if (plan.args.boundary && plan.args.rows_per_trial > 1)
+            pending.resize(plan.args.rows_per_trial * plan.columns() * kernels.front()->streams());
+    }
+
+    double* saved(const KernelPlan& plan, int r, int slot) {
+        return pending.data() + (r % plan.args.rows_per_trial * plan.slots + slot) * plan.width * kernels[slot]->streams();
+    }
+
+    void write(const KernelPlan& plan, Eigen::Ref<byom::Mat> out, int row, int slot) const {
+        int col = slot * plan.width;
+        for (int stream : plan.streams) {
+            const double* values = kernels[slot]->output(stream);
+            for (int c = 0; c < plan.width; ++c) out(row, col + c) = values[c];
+            col += plan.columns();
         }
     }
 };
-std::vector<int> reset_column(const List& args, const char* name, const DataFrame& data) {
-    if (!args.containsElementNamed(name) || Rf_isNull(args[name])) return {};
-    std::string column = as<std::string>(args[name]);
+
+void evaluate(emc2::Kernel& kernel, emc2::SequentialKernel* learner,
+              KernelPlan::Action action, emc2::Row p, emc2::Row x) {
+    if (action == KernelPlan::Reset) kernel.sequential()->reset(p);
+    if (learner) learner->predict_row(p);
+    else kernel.evaluate(p, x);
+}
+
+// A trial flag is repeated over accumulator rows. Only its first row restarts learning.
+void mark_resets(KernelPlan& plan, SEXP reset, const DataFrame& data) {
+    if (!plan.rows) return;
+    plan.action.front() = KernelPlan::Reset;
+    if (Rf_isNull(reset)) return;
+    const std::string column = as<std::string>(reset);
     if (!data.containsElementNamed(column.c_str())) stop("Missing trend reset column: %s", column);
-    IntegerVector values = as<IntegerVector>(data[column]);
-    std::vector<int> result(values.begin(), values.end());
-    for (int value : result) if (value == NA_INTEGER) stop("Trend reset flags cannot be missing");
-    return result;
+    SEXP flags = data[column];
+    if (!Rf_isLogical(flags) && !Rf_isNumeric(flags)) stop("Use TRUE/FALSE or 0/1 for %s", column);
+    NumericVector values = as<NumericVector>(flags);
+    for (int r = 0; r < plan.rows; r += plan.args.rows_per_trial) {
+        if (values[r] != 0 && values[r] != 1) stop("Use TRUE/FALSE or 0/1 for %s", column);
+        for (int j = 1; j < plan.args.rows_per_trial; ++j)
+            if (values[r+j] != values[r]) stop("%s must be constant within each trial", column);
+        if (values[r] == 0) continue;
+        if (plan.action[r] == KernelPlan::Repeat) stop("Block starts must match kernel updates. Use at = 'trial'.");
+        plan.action[r] = KernelPlan::Reset;
+    }
 }
 } // namespace
 
-void append_trends(byom::MappingPlan& mapping, const Rcpp::List& trend, const Rcpp::DataFrame& data) {
+void append_trends(byom::MappingPlan& mapping, const Rcpp::List& trend, const Rcpp::DataFrame& data,
+                   std::vector<TrendOutput>* record) {
     using namespace Rcpp;
     using byom::MappingOperation;
     const int n = data.nrows();
+    const int block = as<int>(trend["rows_per_trial"]);
+    const bool trial_boundaries = as<bool>(trend["trial_boundaries"]);
+    if (record) mapping.output_names.clear();
     List kernels = trend["kernels"], bases = trend["bases"];
     CharacterVector ids = kernels.names();
     auto add_data = [&](const std::string& name, SEXP values) {
@@ -91,75 +112,95 @@ void append_trends(byom::MappingPlan& mapping, const Rcpp::List& trend, const Rc
     };
     std::map<std::string, std::vector<std::string>> outputs;
     std::map<std::string, MappingOperation> prepared_kernels;
+    const SharedKernels* shared = trend.containsElementNamed("shared") ?
+        XPtr<SharedKernels>(trend["shared"]).get() : nullptr;
     for (int k = 0; k < kernels.size(); ++k) {
         const std::string id = as<std::string>(ids[k]);
         List kernel = kernels[k];
+        if (shared && as<bool>(kernel["sequential"])) {
+            auto op = shared->at(id)(as<std::vector<int>>(trend["rows"]));
+            outputs[id] = op.outputs;
+            // The history uses the original coefficients, before any links.
+            mapping.operations.insert(mapping.operations.begin(), std::move(op));
+            continue;
+        }
         auto plan = std::make_shared<KernelPlan>();
-        plan->type = to_kernel_type(as<std::string>(kernel["type"]));
-        if (plan->type == KernelType::Custom) {
+        const std::string type = as<std::string>(kernel["type"]);
+        if (kernel.containsElementNamed("pointer")) {
             SEXP ptr = kernel["pointer"];
             if (TYPEOF(ptr) != EXTPTRSXP || !R_ExternalPtrAddr(ptr) ||
-                R_ExternalPtrTag(ptr) != Rf_install("emc_native_trend")) stop("Invalid native custom kernel");
-            plan->custom = *static_cast<emc_trend_kernel*>(R_ExternalPtrAddr(ptr));
-        }
+                R_ExternalPtrTag(ptr) != Rf_install("emc_kernel_factory")) stop("Invalid kernel factory");
+            plan->create = *static_cast<emc2::KernelFactory*>(R_ExternalPtrAddr(ptr));
+        } else plan->create = emc2::builtin_kernel(type);
         auto parameters = strings(kernel["pnames"]), covariates = strings(kernel["cov_names"]),
              par_input = strings(kernel["par_input"]);
-        plan->rows = n; plan->parameters = parameters.size();
-        plan->inputs = covariates.size() + par_input.size();
-        plan->variadic = plan->custom || plan->type == KernelType::RescorlaWagner;
-        plan->slots = plan->variadic ? 1 : plan->inputs;
-        if (!plan->inputs) stop("Trend kernel needs at least one input");
+        plan->rows = n; plan->args.rows_per_trial = block; plan->parameters = parameters.size();
+        const int inputs = covariates.size() + par_input.size();
+        if (!inputs) stop("Trend kernel needs at least one input");
+        const bool joint = as<bool>(kernel["joint"]);
+        plan->slots = joint ? 1 : inputs;
+        plan->inputs = joint ? inputs : 1;
+        auto probe = plan->create();
+        plan->width = probe->width(plan->inputs);
+        if (plan->width < 1) stop("A trend kernel needs at least one output column");
         byom::MappingPhase stage = byom::MappingPhase::Posttransform;
         std::set<int> streams;
+        bool needs_input = false;
         for (SEXP value : bases) {
             List base(value);
             if (as<std::string>(base["kernel_id"]) == id) {
                 stage = std::min(stage, phase(as<std::string>(base["phase"])));
                 streams.insert(as<int>(base["kernel_output"]));
+                needs_input |= as<bool>(base["needs_input"]);
+            }
+        }
+        std::vector<int> selected;
+        if (record && kernel.containsElementNamed("record")) {
+            selected = as<std::vector<int>>(kernel["record"]);
+            auto predictions = as<std::vector<int>>(kernel["predictions"]);
+            for (int stream : selected) {
+                streams.insert(stream);
+                needs_input |= std::find(predictions.begin(), predictions.end(), stream) == predictions.end();
             }
         }
         plan->streams.assign(streams.begin(), streams.end());
-        std::string at = Rf_isNull(kernel["at"]) ? "" : as<std::string>(kernel["at"]);
-        if (at == "lR" && !data.containsElementNamed("lR")) at.clear();
-        bool push = as<std::string>(kernel["at_mode"]) == "push";
-        std::vector<int> first(n, 1);
-        if (!at.empty()) {
+        const bool sequential = probe->sequential() != nullptr;
+        if (sequential != as<bool>(kernel["sequential"]) || probe->streams() != as<int>(kernel["n_outputs"]))
+            stop("Kernel declaration and C++ implementation disagree for %s", type);
+        const std::string at = Rf_isNull(kernel["at"]) ? "" : as<std::string>(kernel["at"]);
+        const int stride = at == "trial" ? block : 1;
+        const bool push = as<std::string>(kernel["at_mode"]) == "push";
+        IntegerVector levels;
+        if (!at.empty() && at != "trial") {
             if (!data.containsElementNamed(at.c_str()) || !Rf_inherits(data[at], "factor"))
                 stop("Trend at must name a factor column: %s", at);
-            IntegerVector levels = data[at];
-            for (int r = 0; r < n; ++r) {
-                if (levels[r] == NA_INTEGER) stop("Trend at factor cannot contain missing values");
-                first[r] = levels[r] == 1;
-            }
+            levels = data[at];
+            if (is_true(any(is_na(levels)))) stop("Trend at factor cannot contain missing values");
         }
-        int previous = -1;
+        // Feedback arrives after all accumulators on the trial have been predicted.
+        const bool check_boundary = trial_boundaries && sequential && block > 1 && at != "trial";
+        plan->action.resize(n);
+        bool all_rows = true;
+        if (push) plan->first.resize(n);
         for (int r = 0; r < n; ++r) {
-            if (push || first[r]) { previous = plan->selected.size(); plan->selected.push_back(r); }
-            plan->active.push_back(push || first[r]);
-            if (previous < 0) stop("Trend rows must start with the first at level");
-            plan->expand.push_back(previous);
-            if (push) plan->first.push_back(first[r]);
+            const bool first = levels.size() ? levels[r] == 1 : r % stride == 0;
+            if (check_boundary && first && r % block != 0)
+                stop("Feedback requires kernel boundaries at trial starts. Use at = 'trial'.");
+            if (push) plan->first[r] = first;
+            plan->action[r] = push || first ? KernelPlan::Run : KernelPlan::Repeat;
+            all_rows &= plan->action[r] != KernelPlan::Repeat;
         }
+        if (n && plan->action.front() == KernelPlan::Repeat) stop("Trend rows must start with the first at level");
+        if (sequential) mark_resets(*plan, kernel["reset"], data);
         List args = Rf_isNull(kernel["kernel_args"]) ? List() : as<List>(kernel["kernel_args"]);
-        plan->reset = reset_column(args, "q_reset_column", data);
-        plan->belief_reset = reset_column(args, "belief_reset_column", data);
-        if (!plan->reset.empty()) plan->args.q_reset = plan->reset.data();
-        if (!plan->belief_reset.empty()) plan->args.belief_reset = plan->belief_reset.data();
-        if (push) plan->args.is_first_level_comp = plan->first.data();
+        if (push) plan->args.boundary = plan->first.data();
         if (args.containsElementNamed("grid_res")) {
             plan->args.grid_res = as<int>(args["grid_res"]);
             if (plan->args.grid_res < 2) stop("grid_res must be at least two");
         }
-        if (!plan->custom) {
-            auto probe = make_kernel(plan->type);
-            probe->set_kernel_args(plan->args);
-            for (int stream : plan->streams)
-                if (!probe->has_output_stream(stream)) stop("Unknown output stream for trend kernel %s", id);
-        } else if (push) stop("Custom kernels use at = NULL or filter mode");
         MappingOperation op;
         op.name = "kernel:" + id; op.phase = stage;
-        plan->rowwise = !as<bool>(kernel["sequential"]) && at.empty();
-        op.rowwise = plan->rowwise;
+        op.rowwise = !sequential && all_rows;
         op.inputs = parameters;
         for (const auto& name : covariates) {
             if (!data.containsElementNamed(name.c_str())) stop("Missing trend covariate: %s", name);
@@ -169,103 +210,64 @@ void append_trends(byom::MappingPlan& mapping, const Rcpp::List& trend, const Rc
             op.inputs.push_back(add_data(name, values));
         }
         for (const auto& name : par_input) op.inputs.push_back(channel(name, stage));
-        const int width = plan->custom ? 1 : plan->variadic ? plan->inputs : plan->slots;
-        for (int stream : plan->streams) for (int s = 0; s < width; ++s)
+        for (int stream : plan->streams) for (int s = 0; s < plan->columns(); ++s)
             op.outputs.push_back("kernel:" + id + ":" + std::to_string(stream) + ":" + std::to_string(s));
+        if (!selected.empty()) {
+            for (int stream : selected) {
+                auto it = std::find(plan->streams.begin(), plan->streams.end(), stream);
+                auto first = op.outputs.begin() + (it - plan->streams.begin()) * plan->columns();
+                mapping.output_names.insert(mapping.output_names.end(), first, first + plan->columns());
+            }
+            record->push_back({id, int(selected.size()), plan->columns(), push ? 1 : stride});
+        }
         outputs[id] = op.outputs;
-        // Kernels retain their row indices and internal recurrence. Pure base
-        // operations below still collapse duplicate inputs automatically.
         op.prepare = [plan] { return std::make_shared<KernelWorkspace>(*plan); };
-        op.apply = [plan](const byom::Mat& in, Eigen::Ref<byom::Mat> out, void* storage) {
+        op.apply = [plan, needs_input, all_rows](const byom::Mat& in, Eigen::Ref<byom::Mat> out, void* storage) {
             auto& work = *static_cast<KernelWorkspace*>(storage);
             const int rows = in.rows();
-            if (plan->rowwise) work.selected.resize(rows);
-            if (plan->custom) {
-                int count = work.selected.size();
-                work.custom_parameters.resize(count, plan->parameters);
-                work.custom_inputs.resize(count, plan->inputs);
-                work.custom_outputs.resize(count, 1);
-                for (int j = 0; j < plan->parameters; ++j) for (int r = 0; r < count; ++r)
-                    work.custom_parameters(r,j) = in(work.selected[r], j);
-                for (int j = 0; j < plan->inputs; ++j) for (int r = 0; r < count; ++r)
-                    work.custom_inputs(r,j) = in(work.selected[r], plan->parameters+j);
-                plan->custom(work.custom_parameters, work.custom_inputs, work.custom_outputs);
-                for (int r = 0; r < rows; ++r) out(r,0) = work.custom_outputs(plan->rowwise ? r : plan->expand[r],0);
-                return;
-            }
-            work.parameters.n_rows = rows;
-            for (int p = 0; p < plan->parameters; ++p) work.parameters.cols[p] = in.col(p).data();
             for (int s = 0; s < plan->slots; ++s) {
-                auto& input = work.inputs[s];
-                input.nrow = rows;
-                input.data.resize(rows * input.ncol);
-                for (int j = 0; j < input.ncol; ++j)
-                    std::copy_n(in.col(plan->parameters + (plan->variadic ? j : s)).data(), rows, input.colptr(j));
                 auto& kernel = *work.kernels[s];
-                kernel.run(work.parameters, input, work.selected);
-                for (int j = 0; j < int(plan->streams.size()); ++j) {
-                    KernelOutput values = kernel.get_output_stream(plan->streams[j]);
-                    for (int col = 0; col < values.n_cols; ++col) {
-                        const int destination = j * (plan->variadic ? plan->inputs : plan->slots) + (plan->variadic ? col : s);
-                        for (int r = 0; r < rows; ++r) out(r, destination) = values(plan->rowwise ? r : plan->expand[r], col);
-                    }
+                auto* learner = needs_input ? nullptr : work.learners[s];
+                const double* inputs = in.col(plan->offset(s)).data();
+                const double* scalar = plan->width == 1 && plan->streams.size() == 1 ?
+                    kernel.output(plan->streams.front()) : nullptr;
+                if (all_rows && scalar && kernel.column) {
+                    kernel.column(kernel, in.data(), inputs, out.col(s).data(), rows, plan->streams.front());
+                    continue;
+                }
+                for (int r = 0; r < rows;) {
+                    const emc2::Row p{in.data() + r, rows, r}, x{inputs + r, rows, r};
+                    evaluate(kernel, learner, plan->action[r], p, x);
+                    do {
+                        if (scalar) out(r, s) = *scalar;
+                        else work.write(*plan, out, r, s);
+                    } while (++r < rows && plan->action[r] == KernelPlan::Repeat);
+                    if (learner) learner->update(p, x);
                 }
             }
         };
-        if (!plan->custom) {
-            auto fill = [plan](const byom::Mat& in, KernelWorkspace& work, int r) {
-                for (int j = 0; j < plan->parameters; ++j) {
-                    work.parameter_values(r,j) = in(0,j);
-                    work.parameters.cols[j] = work.parameter_values.col(j).data();
+        op.step = [plan, needs_input](const byom::Mat& in, Eigen::Ref<byom::Mat> out, void* storage, int r) {
+            auto& work = *static_cast<KernelWorkspace*>(storage);
+            const emc2::Row p{in.data(), 1, r};
+            for (int s = 0; s < plan->slots; ++s) {
+                if (plan->action[r] != KernelPlan::Repeat) {
+                    auto* learner = needs_input ? nullptr : work.learners[s];
+                    evaluate(*work.kernels[s], learner, plan->action[r], p, {in.data() + plan->offset(s), 1, r});
+                    if (learner && !work.pending.empty()) learner->save(work.saved(*plan, r, s));
                 }
-                for (int s = 0; s < plan->slots; ++s)
-                    for (int j = 0; j < work.inputs[s].ncol; ++j)
-                        work.inputs[s](r,j) = in(0,plan->parameters + (plan->variadic ? j : s));
-            };
-            bool causal = true;
-            const bool belief = plan->type == KernelType::BetaBinomial || plan->type == KernelType::BetaBinomialDecay ||
-                plan->type == KernelType::BetaBinomialWindow || plan->type == KernelType::DBM || plan->type == KernelType::TPM;
-            if (as<bool>(kernel["sequential"])) for (int stream : plan->streams)
-                causal &= belief ? stream != 3 : plan->type == KernelType::Delta2Kernel ? stream <= 3 : stream == 1;
-            if (causal) op.step = [plan, fill](const byom::Mat& in, Eigen::Ref<byom::Mat> out, void* storage, int r) {
-                auto& work = *static_cast<KernelWorkspace*>(storage);
-                if (plan->active[r]) {
-                    fill(in,work,r); work.one[0] = r;
-                    for (int s = 0; s < plan->slots; ++s) {
-                        auto* sequential = work.sequential[s];
-                        if (sequential) {
-                            sequential->predict_row(work.parameters,r,work.inputs[s].ncol);
-                            sequential->save_prediction(r);
-                        }
-                        else work.kernels[s]->run(work.parameters,work.inputs[s],work.one);
-                        for (int j = 0; j < int(plan->streams.size()); ++j) {
-                            KernelOutput values;
-                            if (!sequential) values = work.kernels[s]->get_output_stream(plan->streams[j]);
-                            int width = plan->variadic ? plan->inputs : 1;
-                            for (int c = 0; c < width; ++c) {
-                                int dest = j*(plan->variadic ? plan->inputs : plan->slots) + (plan->variadic ? c : s);
-                                work.last(0,dest) = sequential ? sequential->current(plan->streams[j],c) : values(0,c);
-                            }
-                        }
-                    }
-                }
-                out = work.last;
-            };
-            if (as<bool>(kernel["sequential"])) op.advance = [plan,fill](const byom::Mat& in, void* storage, int r) {
-                if (!plan->active[r]) return;
-                auto& work = *static_cast<KernelWorkspace*>(storage);
-                fill(in,work,r);
-                for (int s = 0; s < plan->slots; ++s)
-                    if (work.sequential[s]) {
-                        work.sequential[s]->restore_prediction(r);
-                        work.sequential[s]->observe(work.parameters,work.inputs[s],r);
-                    }
-            };
-            op.reset = [](void* storage) {
-                auto& work = *static_cast<KernelWorkspace*>(storage);
-                for (auto& kernel : work.kernels) kernel->reset();
-            };
-        }
+                work.write(*plan, out, 0, s);
+            }
+        };
+        if (!needs_input) op.advance = [plan](const byom::Mat& in, void* storage, int r) {
+            if (plan->action[r] == KernelPlan::Repeat) return;
+            auto& work = *static_cast<KernelWorkspace*>(storage);
+            const emc2::Row p{in.data(), 1, r};
+            for (int s = 0; s < plan->slots; ++s) {
+                auto* k = work.learners[s];
+                if (!work.pending.empty()) k->restore(work.saved(*plan, r, s));
+                k->update(p, {in.data() + plan->offset(s), 1, r});
+            }
+        };
         prepared_kernels.emplace(id, std::move(op));
     }
     for (int b = 0; b < bases.size(); ++b) {

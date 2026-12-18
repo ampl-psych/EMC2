@@ -12,12 +12,6 @@ create_group_key <- function(df, factors) {
   factor(key,levels=lev)
 }
 
-# create_group_key <- function(df, factors) {
-#   if (length(factors) == 0) return(rep("All Data", nrow(df)))
-#   apply(df[, factors, drop = FALSE], 1, function(x) paste(paste(factors, x, sep = "="), collapse = " "))
-# }
-
-
 check_data_plot <- function(data, defective_factor, subject, factors,
                             remove_na = TRUE, require_rt = TRUE,
                             density_over = "rt") {
@@ -85,6 +79,7 @@ get_emc_functions <- function(emc){
   design <- get_design(emc)
   out$lM <- design$matchfun
   out[names(design$Ffunctions)] <- design$Ffunctions
+  out$SSD <- NULL
   return(out)
 }
 
@@ -167,10 +162,10 @@ prep_data_plot <- function(input, post_predict, prior_predict, to_plot, limits,
       # Just give them the name of the emc data if there is no prior to be plotted
       # as well.
       if(length(all_data) > 1 && !('prior' %in% to_plot)){
-        datasets[[paste0(names(input)[k], ' - posterior')]] <- predict(input[[k]], n_post = n_post, n_cores = n_cores)
+        datasets[[paste0(names(input)[k], ' - posterior')]] <- predict(input[[k]], n_post = n_post, cores = n_cores)
         sources[paste0(names(input)[k], ' - posterior')] <- 'posterior'
       } else{
-        datasets[['posterior']] <- predict(input[[k]], n_post = n_post, n_cores = n_cores)
+        datasets[['posterior']] <- predict(input[[k]], n_post = n_post, cores = n_cores)
         sources['posterior'] <- 'posterior'
       }
     }
@@ -178,10 +173,10 @@ prep_data_plot <- function(input, post_predict, prior_predict, to_plot, limits,
     if (is.null(prior_predict[[k]]) & ('prior' %in% to_plot) & inherits(input[[k]], "emc")) {
       # Same logic as for posterior
       if(length(all_data) > 1 && !('posterior' %in% to_plot)){
-        datasets[[paste0(names(input)[k], ' - prior')]] <- predict(input[[k]], prior = TRUE, n_post = n_post, n_cores = n_cores)
+        datasets[[paste0(names(input)[k], ' - prior')]] <- predict.emc_model(input[[k]], n_post, cores = n_cores)
         sources[paste0(names(input)[k], ' - prior')] <- 'prior'
       } else{
-        datasets[['prior']] <- predict(input[[k]], prior = TRUE, n_post = n_post, n_cores = n_cores)
+        datasets[['prior']] <- predict.emc_model(input[[k]], n_post, cores = n_cores)
         sources['prior'] <- 'prior'
       }
     }

@@ -19,6 +19,8 @@ History columns follow \code{inputs}; factors use their one-based level codes.
 \code{first} and \code{count} identify the current trial's expanded accumulator
 rows. Responses use the model's one-based response codes, with zero for missing;
 times and response vectors contain one entry per observed rank.
+For circular diffusion models, \code{responses} is empty and \code{times}
+contains the reaction time followed by the response angles in radians.
 Fill every element of the \code{count} by \code{length(outputs)} output buffer.
 The callback must use native C++; it runs on the calling R thread.
 

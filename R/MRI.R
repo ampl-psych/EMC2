@@ -267,14 +267,6 @@ convolve_design_matrix <- function(timeseries, events, factors = NULL, contrasts
       }
 
       ev_tmp <- ev_tmp[order(ev_tmp$onset), ]
-      if((run == runs[1]) & (subject == subjects[1])){
-        round_ev <- ev_tmp
-        round_ev$duration <- round(scale(round_ev$duration))
-        round_ev$modulation <- round(scale(round_ev$modulation))
-        unq_idx <- !duplicated(round_ev[, !colnames(round_ev) %in% c("onset", "subjects")])
-        print(ev_tmp[unq_idx,])
-      }
-      # Event_type was only included for printing
       ev_tmp <- ev_tmp[,colnames(ev_tmp) != "event_type"]
       dm <- construct_design_matrix(ts_run$time,
                                     events = ev_tmp,
@@ -646,20 +638,9 @@ MRI <- function(){
       p_types=c("beta" = 0, "sd" = log(1)),
       transform=list(func=c(beta = "identity", sd = "exp")),
       bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf))),
-      Ttransform = function(pars, dadm) return(pars),
-      rfun=function(pars){
-        #   - Each row corresponds to an observation
-        #   - All columns except the last are betas (already multiplied by the design matrix)
-        #   - The last column is sigma (the noise standard deviation)
-        # Extract sigma and betas
-        sigma <- pars[, ncol(pars)]
-        betas <- pars[, -ncol(pars), drop = FALSE]
-        # Compute the predicted mean for each observation as the sum of its betas
-        y_hat <- rowSums(betas)
-        # Generate simulated data: for each observation, add noise drawn from a normal distribution
-        # with mean 0 and standard deviation sigma.
-        y_sim <- y_hat + rnorm(n = length(y_hat), mean = 0, sd = sigma)
-        return(y_sim)
+      rfun = function(pars, run) {
+        m <- ncol(pars)
+        rowSums(pars[, -m, drop = FALSE]) + rnorm(nrow(pars), sd = pars[, m])
       }
     )
   )
@@ -693,38 +674,21 @@ MRI_AR1 <- function(){
       transform=list(func=c(beta = "identity",  rho = "pnorm", sd = "exp")),
       bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf), rho = c(0.0001, 1)),
                  exception=c(rho=0)),
-      Ttransform = function(pars, dadm) return(pars),
-      rfun=function(pars){
-        n <- nrow(pars)
+      rfun = function(pars, run, fixed = NULL) {
         m <- ncol(pars)
-
-        # - betas: columns 1 to (m-2)
-        # - rho: column (m-1)
-        # - sigma: column m (stationary standard deviation)
-        betas <- pars[,1:(m-2), drop = FALSE]
-        rho   <- pars[,m-1]
-        sigma <- pars[,m]
-
-        # Compute the linear predictor (sum of beta contributions) and center it.
-        y_hat <- rowSums(betas)
-        # y_hat <- y_hat - mean(y_hat)
-
-        # Allocate a vector for simulated data
-        y_sim <- numeric(n)
-
-        # Simulate the first observation
-        y_sim[1] <- y_hat[1] + rnorm(1, mean = 0, sd = sigma[1])
-
-        # Loop through time for the remaining observations
-        for (t in 2:n) {
-          # The conditional mean for observation t
-          cond_mean <- y_hat[t] + rho[t] * (y_sim[t - 1] - y_hat[t - 1])
-          # The conditional standard deviation for observation t
-          cond_sd <- sigma[t] * sqrt(1 - rho[t]^2)
-          # Simulate
-          y_sim[t] <- cond_mean + rnorm(1, mean = 0, sd = cond_sd)
+        rho <- pars[, m - 1L]
+        # Each run starts with a draw from the stationary distribution.
+        rho[1L] <- 0
+        if (!is.null(run)) rho[which(run[-1L] != run[-length(run)]) + 1L] <- 0
+        noise <- rnorm(nrow(pars), sd = pars[, m] * sqrt(1 - rho^2))
+        mu <- rowSums(pars[, seq_len(m - 2L), drop = FALSE])
+        if (!is.null(fixed)) {
+          given <- !is.na(fixed)
+          noise[given] <- fixed[given] - mu[given]
+          rho[given] <- 0
         }
-        return(y_sim)
+        for (i in which(rho != 0)) noise[i] <- noise[i] + rho[i] * noise[i - 1L]
+        mu + noise
       }
     )
   )
@@ -1260,7 +1224,5 @@ make_mri_sampling_design <- function(design, sampled_p_names){
   attr(data, "constants") <- design$constants
   attr(data, "p_names") <- parameters
   attr(data, "sampled_p_names") <- setdiff(parameters, names(design$constants))
-  attr(data, "expand") <- seq_len(nrow(data))
-  attr(data, "s_expand") <- attr(data, "s_data") <- data$subjects
   data
 }

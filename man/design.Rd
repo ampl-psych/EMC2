@@ -18,14 +18,31 @@ design(
   report_p_vector = TRUE,
   transform = NULL,
   bound = NULL,
-  parameter_design = NULL,
   pre_transform = NULL,
   trend = NULL
 )
 }
 \arguments{
-\item{formula}{A list. Contains the design formulae in the
-format \code{list(y ~ x, a ~ z)}.}
+\item{formula}{A formula, list of formulas or \code{\link[BYOM:mixed]{BYOM::mixed()}} specification.
+With ordinary formulas such as \code{list(v ~ S, a ~ 1)}, \code{\link[=make_emc]{make_emc()}} gives
+every sampled coefficient a participant deviation when the data contain
+several participants. With one participant the coefficients are fixed.
+If any formula has a bar term, only the declared random effects are used.
+For example, \code{v ~ S + (1 + S | subjects) + (1 | item)} allows participant
+intercepts and slopes and item intercepts. Equivalent section syntax is
+\code{mixed(subjects = v ~ S, item = v ~ 1)}. Use \code{mixed(fixed = v ~ S)}
+to keep all coefficients fixed for several participants.
+
+In \code{mixed()} each section estimates correlations among its coefficients.
+Use \code{fixed = list(~ ., effect(v, S) ~ age)} to let age predict the effect
+of S. Include age in the trial data. See \code{\link[BYOM:mixed]{BYOM::mixed()}} for inheritance,
+nesting and covariance blocks. Use \code{summary(model)} after \code{\link[=make_emc]{make_emc()}}
+to inspect the fixed and random coefficients.
+
+Use \code{cbind()} to share coefficients across parameters. For example,
+\code{cbind(v.alphaPos, v.alphaNeg) ~ contrast(valence) * condition} gives
+each learning rate its own baseline and condition effect. Use \code{\link[=derive]{derive()}}
+to calculate one parameter from others. See \code{\link[=make_trend]{make_trend()}} for an example.}
 
 \item{factors}{A named list containing all the factor variables that span
 the design cells and that should be taken into account by the model.
@@ -34,24 +51,23 @@ also in the data.
 
 Example: \code{list(subjects=levels(dat$subjects), condition=levels(dat$condition))}}
 
-\item{Rlevels}{A character vector. Contains the response factor levels.
-Example: \code{c("right", "left")}}
+\item{Rlevels}{Response labels in model order, for example \code{c("right", "left")}.
+\code{\link[=DDM]{DDM()}} requires two levels, lower boundary first.
+Defaults to the factor levels of \code{data$R}. A prebuilt \code{\link[=AccumulatR_model]{AccumulatR_model()}}
+supplies its own outcome order. Fitting and simulation match responses by label.}
 
-\item{model}{A function, specifies the model type.
-Choose from the drift diffusion model\code{DDM()},
-the log-normal race model (\code{LNR()}), the linear ballistic model (\code{LBA()}),
-the racing diffusion model \code{RDM()}, or define your own
-model functions.}
+\item{model}{A model function such as \code{\link[=DDM]{DDM()}}, \code{\link[=LNR]{LNR()}}, \code{\link[=LBA]{LBA()}} or \code{\link[=RDM]{RDM()}}.
+Use \code{\link[=custom_model]{custom_model()}} for a C++ likelihood and simulator.}
 
 \item{data}{A data frame. \code{data} can be used to automatically detect
-\code{factors}, \code{Rlevels} and \code{covariates} in a dataset. The variable \code{R} needs
-to be a factor variable indicating the response variable. Any numeric column
-except \code{trials} and \code{rt} are treated as covariates, and all remaining factor
-variables are internally used in \code{factors}.}
+\code{factors}, \code{Rlevels} and \code{covariates} in a dataset. Use a factor named
+\code{R} for categorical responses. Response columns, response times
+and \code{trials} are excluded from the automatically detected predictors.}
 
-\item{contrasts}{Optional. A named list specifying a design matrix.
-Example for supplying a customized design matrix:
-\verb{list(lM = matrix(c(-1/2,1/2),ncol=1,dimnames=list(NULL,"diff"))))}}
+\item{contrasts}{Named list of contrast functions or matrices for factors
+and comparisons between parameters. Treatment coding uses the first
+level as reference. For the example above, \code{list(valence = contr.sum)}
+uses sum coding for the two rates. The order follows \code{cbind()}.}
 
 \item{matchfun}{A function. Only needed for race models. Specifies whether a
 response was correct or not. Example: \code{function(d)d$S==d$lR} where lR refers
@@ -62,8 +78,10 @@ to the latent response factor.}
 
 \item{covariates}{Names of numeric covariates.}
 
-\item{functions}{List of functions to create new factors based on those in
-the factors argument. These new factors can then be used in \code{formula}.}
+\item{functions}{Named list of trial variables. Use a formula such as
+\code{correct = ~ R == target} to calculate a value for the current trial.
+Use \code{\link[=adaptive]{adaptive()}} for values that carry over between trials and \code{\link[=make_ssd]{make_ssd()}}
+for a stop-signal staircase. Ordinary R functions run once during preparation.}
 
 \item{report_p_vector}{Boolean. If TRUE (default), it returns the vector of
 parameters to be estimated.}
@@ -77,38 +95,12 @@ if the conventional bound aren't desired.
 see \code{DDM()} for an example of such bounds. Bounds are used to set limits to
 the likelihood landscape that cannot reasonable be achieved with \code{transform}}
 
-\item{parameter_design}{A list specifying linear reparameterisations of model
-parameters in terms of sampled parameters. It must contain:
-\describe{
-\item{\code{weights}}{A named numeric matrix where each row defines one
-reparameterised model parameter and each column is either a sampled
-parameter name or the name of a function in \code{functions}. The row names
-become the names of the reparameterised model parameters. The value in
-each cell is the weight applied to that column's contribution.}
-}
-
-Example — a static reparameterisation of \code{alphaPos} and \code{alphaNeg} into mean and difference
-components:
-\preformatted{
-  parameter_design = list(
-    weights = matrix(
-      c(1,  0.5,
-        1, -0.5),
-      nrow = 2, byrow = TRUE,
-      dimnames = list(c("alphaPos", "alphaNeg"),
-                      c("alphaMean", "alphaDiff"))
-    )
-  )
-  }}
-
-\item{trend}{A trend specification from \code{make_trend()}.}
-
 \item{pre_transform}{Optional coefficient links applied before design mapping.
 The Gaussian prior remains on the untransformed coefficients. Nonidentity
-links support fitting, simulation and individual draws; mapped population
-moments are not implemented for these links.}
+links support fitting, simulation and combined draws. Mapped population
+moments are unavailable for these links.}
 
-\item{...}{Additional, optional arguments}
+\item{trend}{A trend specification from make_trend().}
 }
 \value{
 A design list.

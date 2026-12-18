@@ -2,16 +2,22 @@
 % Please edit documentation in R/s3_funcs.R
 \name{get_data}
 \alias{get_data}
-\title{Original data associated with a compiled EMC2 model}
+\alias{get_design}
+\title{Trial data and design of an EMC2 model}
 \usage{
-get_data(x)
+get_data(x, component = NULL)
+
+get_design(x, component = NULL)
 }
 \arguments{
-\item{x}{An EMC2 model.}
+\item{x}{An EMC2 model or fit.}
+
+\item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. Omit for all components.}
 }
 \value{
-The original data frame.
+The trial data at the model's RT resolution or the cognitive design.
+Joint models return a named list unless one component is selected.
 }
 \description{
-Original data associated with a compiled EMC2 model
+Trial data and design of an EMC2 model
 }

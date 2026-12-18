@@ -1,0 +1,357 @@
+---
+title: "Priors for cognitive models"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Priors for cognitive models}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Suppose we expect people to set a higher decision boundary when
+accuracy matters. We expect an increase of about .30, but how much
+uncertainty should we put on that increase? And how much should
+participants differ in it?
+
+The first question concerns a fixed effect. The second concerns a
+random-effect standard deviation. We'll specify both, check them
+against prior draws, and see what choices and response times they imply.
+
+## Start with the design
+
+Take the speed and accuracy conditions for four participants in the
+Forstmann data. In our DDM, drift `v` depends on the stimulus `S`,
+boundary separation `a` on the instruction `E`, and nondecision time
+`t0` is constant within a participant.
+
+```{r}
+library(EMC2)
+d <- droplevels(subset(forstmann,
+  E != "neutral" & subjects %in% levels(subjects)[1:4]))
+des <- design(
+  list(v ~ S, a ~ E, t0 ~ 1), data = d, model = DDM,
+  report_p_vector = FALSE
+)
+model <- make_emc(d, des)
+summary(model)
+prior_template(model)
+```
+
+The template prints an editable call. Read the direction of each
+comparison below it. `E` means accuracy minus speed. `S` means right
+minus left. Reversing the factor levels reverses these comparisons.
+For character predictors BYOM uses first appearance, and for numeric
+predictors it uses increasing order.
+
+## Work in the parameter's units
+
+```{r}
+model <- prior(model,
+  v = list(average = c(mean = 0, sd = .3),
+           S = c(mean = 4, sd = 1)),
+  a = list(average = c(mean = 1.4, sd = .15),
+           E = c(mean = .30, sd = .10)),
+  t0 = c(q05 = .16, q95 = .30)
+)
+model
+```
+
+* **Drift** has an identity link. Average zero and difference four
+  imply prior means of $-2$ for left and $+2$ for right.
+* **Boundary separation** uses an exponential link. Our targets are
+  for the arithmetic average and difference of the two positive
+  separations. Their prior means are $1.4-.30/2=1.25$ for speed and
+  $1.4+.30/2=1.55$ for accuracy.
+* **Nondecision time** has no condition effect here. We put 90% of the
+  prior probability between 160 and 300 ms. Entries use seconds.
+  `q2.5` and `q97.5` would specify a central 95% interval.
+
+These targets set random deviations to zero. Each distinct combination
+of the other predictors receives equal weight. Repeating speed trials
+more often won't give that condition more weight in the prior average.
+
+## Check the implied distribution
+
+Use `"fixed"` and `"natural"` to inspect exactly the quantities we
+specified. Subtract within each draw to preserve the dependence
+between the two conditions. We can skip generating participant
+deviations for this calculation.
+
+```{r}
+p <- sample_prior(model, iterations = 4000, seed = 42, effects = FALSE)
+fixed <- draws(p, "fixed", "natural", ~ E)$all
+speed <- fixed[, , 'E="speed"', "a"]
+accuracy <- fixed[, , 'E="accuracy"', "a"]
+difference <- accuracy - speed
+round(rbind(
+  average = c(mean = mean((speed + accuracy) / 2), sd = sd((speed + accuracy) / 2)),
+  difference = c(mean = mean(difference), sd = sd(difference))
+), 3)
+```
+
+BYOM finds a Gaussian prior on the coefficients that matches these
+targets after transformation. It uses analytic moments where possible
+and deterministic numerical integration for quantities such as
+percentiles of nonlinear differences. The difference of two
+lognormal variables needn't be Gaussian.
+
+### Keep the same percentiles under a bounded transformation
+
+Suppose the experiment requires nondecision times between 50 and
+450 ms. Use $t_0=.05+.40\Phi(\eta)$ and keep the same prior targets
+in seconds. The 5th and 95th percentiles of $\eta$ must now be
+$\Phi^{-1}((.16-.05)/.40)$ and $\Phi^{-1}((.30-.05)/.40)$.
+
+```{r}
+bounded <- design(t0 ~ 1, data = d, model = DDM, report_p_vector = FALSE,
+  transform = list(func = c(t0 = "pnorm"), lower = c(t0 = .05),
+                   upper = c(t0 = .45)))
+bounded <- prior(make_emc(d, bounded), t0 = c(q05 = .16, q95 = .30))
+bp <- sample_prior(bounded, 4000, seed = 42, effects = FALSE)
+rbind(exponential = quantile(fixed[, , 'E="speed"', "t0"], c(.05, .5, .95)),
+      bounded = quantile(draws(bp, "fixed", "natural")[, , , "t0"], c(.05, .5, .95)))
+```
+
+The tails and medians can differ even with the same two percentiles.
+The bounds apply to participant times too. The percentile targets
+refer to the fixed value.
+
+### A prior on the difference alone
+
+Editing the template and passing it back is convenient when the model
+has many parameters. Change only the entry of interest.
+
+```{r}
+spec <- prior_template(model)
+spec$a$E <- c(q05 = -.05, q95 = .40)
+alternative <- prior(model, spec)
+prior_template(alternative)
+```
+
+The same edit can be written
+`prior(model, a = list(E = c(q05 = -.05, q95 = .40)))`.
+Earlier targets, including the average of 1.4, remain in force.
+Changing a difference can therefore change the intercept. Omitted
+entries or pairs of `NA` values leave the corresponding targets alone.
+
+## Put a prior on a ratio
+
+For treatment coding, the speed intercept and accuracy slope are
+
+$$
+\beta_0 = \log a_{\mathrm{speed}}, \qquad
+\beta_E = \log (a_{\mathrm{accuracy}} / a_{\mathrm{speed}}).
+$$
+
+A Gaussian prior on $\beta_E$ centred at $\log(1.2)$ puts the
+**median ratio** at 1.2. The prior SD of .09 is in log units.
+
+```{r}
+ratio_model <- prior(model, a = list(
+  intercept = coefficient(log(1.25), .12),
+  E = coefficient(log(1.2), .09)
+))
+q <- sample_prior(ratio_model, 4000, seed = 42, effects = FALSE)
+y <- draws(q, "fixed", "natural", ~ E)$all
+ratio <- y[, , 'E="accuracy"', "a"] / y[, , 'E="speed"', "a"]
+quantile(ratio, c(.05, .5, .95))
+```
+
+For a given ratio, a higher speed boundary implies a larger change
+in boundary units. Compare the joint distributions at zero deviation.
+
+```{r prior-dependence, fig.width=7, fig.height=3.4}
+op <- par(mfrow = c(1, 2), mar = c(4, 4, 2, .5))
+show_change <- function(a, b, title) {
+  plot(a, b - a, pch = 16, cex = .5, col = "#245B7980",
+       xlim = c(.75, 1.9), ylim = c(-.2, 1),
+       xlab = "Speed boundary", ylab = "Accuracy minus speed", main = title)
+  abline(h = 0, lty = 2)
+}
+show_change(speed, accuracy, "Average and difference")
+show_change(y[, , 'E="speed"', "a"], y[, , 'E="accuracy"', "a"],
+            "Intercept and log ratio")
+par(op)
+```
+
+You can mix scales, for example `average = c(mean = 1.4, sd = .15)`
+and `E = coefficient(log(1.2), .09)`. Use either `average` or
+`intercept`. They describe the same remaining degree of freedom once
+the slope is set. A coefficient entry for an effect requires that it
+identify a single fitted coefficient. Use this form for continuous
+slopes, with the SD expressed per unit of the predictor.
+
+### A continuous predictor
+
+Suppose nondecision time falls by about 5% per 100 trials. Code
+practice in hundreds of trials, starting at zero for each participant.
+Use the coefficient name printed by the template for the slope.
+
+```{r}
+practice <- d
+practice$practice <- (ave(seq_len(nrow(d)), d$subjects, FUN = seq_along) - 1) / 100
+learning <- make_emc(practice, design(
+  t0 ~ practice, data = practice, model = DDM, report_p_vector = FALSE
+))
+prior_template(learning)
+learning <- prior(learning, t0 = list(
+  intercept = coefficient(log(.25), .12),
+  t0_practice = coefficient(log(.95), .04)
+))
+```
+
+The prior median is 250 ms on the first trial. Each 100-trial
+increase multiplies time by a factor with prior median .95.
+
+## More than two conditions and interactions
+
+With three instructions the template gives two differences from speed.
+The average now covers all three instructions.
+
+```{r}
+all_cues <- droplevels(subset(forstmann, subjects %in% levels(d$subjects)))
+three <- make_emc(all_cues, design(
+  a ~ E, data = all_cues, model = DDM, report_p_vector = FALSE
+))
+three <- prior(three, a = list(
+  average = c(mean = 1.35, sd = .2),
+  `E[neutral - speed]` = c(mean = .1, sd = .08),
+  `E[accuracy - speed]` = c(mean = .3, sd = .12)
+))
+prior_template(three)
+```
+
+What if accuracy instructions also improve stimulus discrimination?
+The interaction is the right-minus-left drift difference under
+accuracy minus that difference under speed.
+
+```{r}
+interaction_model <- make_emc(d, design(
+  v ~ S * E, data = d, model = DDM, report_p_vector = FALSE
+))
+interaction_model <- prior(interaction_model, v = list(
+  average = c(mean = 0, sd = .2), S = c(mean = 4, sd = .5),
+  E = c(mean = 0, sd = .15), `S:E` = c(mean = 0, sd = .4)
+))
+prior_template(interaction_model)
+```
+
+With `v ~ 0 + S` and a two-level factor, each level has its own
+coefficient. You can still set the average and difference. With a
+numeric 0/1 predictor and no intercept, the first linear predictor is
+zero and the second equals the slope. For drift the average is then
+half the difference. Set one of these two targets.
+
+For `cbind(mu, muS) ~ contrast(process) * cue` the template groups
+the effects under `process`. Use `process:cue` for the interaction.
+For a calculated parameter, put priors on the inputs to `derive()`.
+
+## Specify the complete Gaussian prior
+
+Use `make_emc(prior = ...)` when you know the joint coefficient
+distribution. Below we let a higher speed boundary predict a smaller
+log ratio. The vector and matrix follow the order in `sampled_pars()`.
+
+```{r}
+names(sampled_pars(des))
+mu <- c(v = -2, v_Sright = 4, a = log(1.25),
+        a_Eaccuracy = log(1.2), t0 = log(.22))
+s <- c(.5, .8, .12, .09, .16)
+R <- diag(length(s))
+R[3, 4] <- R[4, 3] <- -.4
+V <- R * outer(s, s)
+dimnames(V) <- list(names(mu), names(mu))
+joint <- make_emc(d, des, prior = list(mean = mu, covariance = V))
+```
+
+Editing one coefficient SD with `coefficient()` preserves coefficient
+correlations and the other coefficient marginals. Jointly
+specifying an average and a difference starts with independent
+Gaussian contrasts on the linear scale. Their implied intercept and
+slope can be correlated.
+
+## How much do participants differ?
+
+The covariance **inside** `prior = list(...)` describes uncertainty
+about the fixed coefficients. The `covariance` argument to `make_emc()`
+describes variation among participants.
+
+EMC2 defaults to zero means and an identity covariance for fixed
+coefficients. For participant deviations the default is Huang–Wand
+with `df = 2` and `scale = .3`. Here we give drift and log time
+different scales.
+
+```{r}
+scales <- c(v = .35, v_Sright = .5, a = .12, a_Eaccuracy = .09, t0 = .10)
+hw <- huang_wand(df = 2, scale = scales)
+lkj_prior <- lkj(eta = 2, sd = half_normal(scales))
+```
+
+Under Huang–Wand each SD has a marginal half-Student prior. SDs
+and correlations are dependent. Under LKJ the correlation matrix is
+independent of the SDs. Increasing `eta` concentrates correlations
+near zero. For heavier tails use `half_t(4, scale = scales)`.
+To fix correlations at zero use separate `covariance_blocks`.
+
+```{r}
+boundary_sd <- function(covariance) {
+  x <- make_emc(d, des, covariance = covariance)
+  p <- sample_prior(x, 4000, effects = FALSE, seed = 73)
+  sqrt(draws(p, "variance", "coefficient")$subjects[, , "a"])
+}
+sapply(list(Huang_Wand = hw, LKJ_half_normal = lkj_prior),
+       function(x) quantile(boundary_sd(x), c(.5, .9, .99)))
+```
+
+These are quantiles of the between-participant SD of **log** boundary
+separation. A scale parameter of .12 leaves room for SDs larger than
+.12. For crossed designs supply a named list, for example
+`covariance = list(subjects = lkj(2), item = huang_wand(scale = .2))`.
+
+### Estimate a structured covariance
+
+Suppose the drift intercept and slope have the same SD $s$ and
+a known correlation of .2. We can estimate just $s$ rather than
+three covariance entries. The expression uses the coefficient order
+in this two-coefficient model.
+
+```{r}
+C <- matrix(c(1, .2, .2, 1), 2)
+structure_prior <- covariance_model(
+  parameters = list(s = half_normal(.3, dim = 1)),
+  covariance = function(s) s^2 * C
+)
+drift <- design(v ~ S, data = d, model = DDM, report_p_vector = FALSE)
+structured <- make_emc(d, drift, covariance = structure_prior)
+p <- sample_prior(structured, 3)
+covariance_parameters(p)$subjects$s
+draws(p, "covariance", "coefficient")$subjects[1, 1, , ]
+```
+
+`dim = 1` declares a single shared scale. Other inputs can use
+`normal()` or `half_t()`. See `?covariance_model` for supported
+matrix operations. The expression must produce a positive-definite
+matrix for every possible input.
+
+## Check the predictions before fitting
+
+We can reuse the fixed targets with the LKJ prior. Prior prediction
+generates complete choices and times, including participant deviations.
+Check whether they are plausible for the experiment.
+
+```{r}
+prediction_model <- make_emc(d, des, covariance = lkj_prior)
+prediction_model <- prior(prediction_model, prior_template(model))
+sim <- predict(prediction_model, n_post = 12, seed = 8)
+sim$correct <- sim$S == sim$R
+by_run <- aggregate(cbind(correct, rt) ~ E + postn, sim, mean)
+aggregate(cbind(correct, rt) ~ E, by_run, quantile, probs = c(.1, .5, .9))
+```
+
+The percentiles describe variation between simulated experiments.
+If simulated draws exceed a model's bounds, inspect the coefficient
+and participant priors. A likelihood floor during fitting cannot
+generate a valid response. Use `fit(prediction_model)` once the
+predictions make sense for the task.

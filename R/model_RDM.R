@@ -14,7 +14,7 @@
 #' | *v*       | log       | \[0, Inf\]      | log(1)    |                  | Evidence-accumulation rate (drift rate)                        |
 #' | *A*       | log       | \[0, Inf\]      | log(0)    |                  | Between-trial variation (range) in start point                 |
 #' | *B*       | log       | \[0, Inf\]      | log(1)    | *b* = *B* + *A*      | Distance from *A* to *b* (response threshold)                  |
-#' | *t0*      | log       | \[0, Inf\]      | log(0)    |                  | Non-decision time                                             |
+#' | *t0*      | log       | \[0.05, Inf)      | log(0.05) |                  | Non-decision time                                             |
 #' | *s*       | log       | \[0, Inf\]      | log(1)    |                  | Within-trial standard deviation of drift rate                 |
 #'
 #'
@@ -67,6 +67,6 @@
 #' # (see Table above).
 #' @export
 RDM <- function() {
-  .race_model("RDM", c(v = 0, B = 0, A = -Inf, t0 = -Inf, s = 0),
-    c(v = 1e-3, B = 0, A = 1e-4, t0 = .05, s = 0), c(A = 0, v = 0), NULL)
+  .race_model("RDM", c(v = 0, B = 0, A = -Inf, t0 = log(.05), s = 0),
+    c(v = 1e-3, B = 0, A = 1e-4, t0 = .05, s = 0), c(A = 0, v = 0, t0 = .05), NULL)
 }

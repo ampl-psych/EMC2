@@ -34,7 +34,8 @@ double symmetric_exit(double drift, double distance) {
     const double small = std::sqrt(a)*cosh2*std::exp(shift)*std::erfc(1/std::sqrt(2*a*split));
     for (;;) {
         if (R::runif(0,small+large) < small) {
-            double tail = gsl_ran_ugaussian_tail(1/std::sqrt(a*split));
+            double tail;
+            do tail = std::abs(R::rnorm(0,1)); while (tail*tail*a*split < 1);
             double t = 1/(a*tail*tail);
             if (accept_exit(-1/(2*a*t)+shift+v2*t/2,1/(2*t))) return distance*distance*t;
         } else {
@@ -63,14 +64,16 @@ void diffusion(double a, double drift, double start, int& response, double& time
 TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame& data,
                                  const std::vector<std::string>& parameters, int rows_per_trial) {
     using namespace Rcpp;
-    TrialGenerator result;
-    result.responses = as<std::vector<std::string>>(Rf_getAttrib(data["R"],R_LevelsSymbol));
+    const std::string type = as<std::string>(model["c_name"]);
     auto column = [&](const std::string& name) {
         auto i = std::find(parameters.begin(),parameters.end(),name);
         if (i == parameters.end()) stop("Missing simulator parameter: %s",name);
         return int(i-parameters.begin());
     };
-    const std::string type = as<std::string>(model["c_name"]);
+    if (model.containsElementNamed("angles"))
+        return circular_simulator(model["angles"], type != "CDM", column);
+    TrialGenerator result;
+    result.responses = as<std::vector<std::string>>(Rf_getAttrib(data["R"],R_LevelsSymbol));
     if (type == "DDM") {
         std::vector<int> c;
         for (const auto& name : {"v","a","sv","t0","st0","s","Z","SZ"}) c.push_back(column(name));
@@ -80,6 +83,17 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
             const double start = z+2*p(0,c[7])*std::min(z,1-z)*(R::runif(0,1)-.5);
             diffusion(p(0,c[1])/s,drift,start,response[0],time[0]);
             time[0] += p(0,c[3])+p(0,c[4])*R::runif(0,1);
+            return -1;
+        };
+    } else if (type == "MULTINOMIAL_PROBIT") {
+        int utility = column("utility");
+        result.draw = [utility](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
+            time[0] = NA_REAL;
+            double best = -INFINITY;
+            for (int r = 0; r < p.rows(); ++r) {
+                const double u = p(r, utility) + R::rnorm(0, 1);
+                if (u > best) { best = u; response[0] = r + 1; }
+            }
             return -1;
         };
     } else if (type == "MULTINOMIAL_LOGIT") {
@@ -93,21 +107,20 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
             response[0] = choice+1; time[0] = NA_REAL; return -1;
         };
     } else if (type == "ORDERED_PROBIT" || type == "ORDERED_LOGIT") {
-        int location = column("location"), scale = column("scale"), cut = column("cut");
+        const int location = column("location"), scale = column("scale");
+        const int cuts = result.responses.size() - 1, first = column(cuts == 1 ? "cut" : "cut1");
         bool probit = type == "ORDERED_PROBIT";
-        result.draw = [location,scale,cut,probit](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
+        result.draw = [=](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
             double latent = p(0,location)+p(0,scale)*(probit ? R::rnorm(0,1) : R::rlogis(0,1));
-            double threshold = p(0,cut); int choice = 0;
-            while (choice+1 < p.rows() && latent > threshold) {
-                ++choice;
-                if (choice+1 < p.rows()) threshold += std::exp(p(choice,cut));
-            }
+            int choice = 0;
+            while (choice < cuts && latent > p(0, first + choice)) ++choice;
             response[0] = choice+1; time[0] = NA_REAL; return -1;
         };
     } else if (type == "AccumulatR") {
         const auto* api = &accumulatr::simulation_api();
         List spec = model["spec"], prep = spec["prep"], observation = prep["observation"], components = prep["components"];
         result.ranks = as<int>(observation["n_outcomes"]);
+        for (int k = 2; k <= result.ranks; ++k) result.continuous.push_back("rt"+std::to_string(k));
         result.components = as<std::vector<std::string>>(components["ids"]);
         auto program = std::shared_ptr<void>(api->prepare(prep),api->destroy);
         auto workspace = std::shared_ptr<void>(api->workspace(program.get()),api->destroy_workspace);
@@ -118,6 +131,9 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
         Eigen::MatrixXi source(defaults.nrow(),defaults.ncol());
         for (int j = 0; j < sources.ncol(); ++j) for (int r = 0; r < sources.nrow(); ++r)
             source(r,j) = CharacterVector::is_na(sources(r,j)) ? -1 : column(as<std::string>(sources(r,j)));
+        std::vector<int> shifted;
+        for (int row : as<std::vector<int>>(recipe["shifted"]))
+            if (row < rows_per_trial) shifted.push_back(row);
         std::vector<int> component(data.nrows()/rows_per_trial,NA_INTEGER);
         if (data.containsElementNamed("component")) {
             CharacterVector labels = as<CharacterVector>(data["component"]);
@@ -128,18 +144,28 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
                 component[t] = found-result.components.begin()+1;
             }
         }
-        std::vector<double> onsets(data.nrows(),NA_REAL);
-        if (data.containsElementNamed("onset")) onsets = as<std::vector<double>>(data["onset"]);
+        auto onsets = std::make_shared<std::vector<double>>(data.nrows(),NA_REAL);
+        if (data.containsElementNamed("onset")) *onsets = as<std::vector<double>>(data["onset"]);
+        if (model.containsElementNamed("ss_info") && !Rf_isNull(model["ss_info"])) {
+            result.onsets = onsets;
+            List info = model["ss_info"];
+            auto signal = as<std::vector<std::string>>(info["signal"]);
+            for (int i = 0; i < int(result.responses.size()); ++i)
+                if (std::find(signal.begin(), signal.end(), result.responses[i]) != signal.end())
+                    result.delayed.push_back(i);
+            result.delayed.push_back(rows_per_trial-1);
+        }
         auto runtime = std::make_shared<byom::Mat>(rows_per_trial,defaults.ncol());
         auto labels = std::make_shared<std::vector<const char*>>(result.ranks);
         auto responses = result.responses;
-        result.draw = [api,program,workspace,initial,source,component,onsets,runtime,labels,responses,rows_per_trial]
-            (const byom::Mat& p, int trial, std::vector<int>& response, std::vector<double>& time) {
+        result.draw = [=](const byom::Mat& p, int trial, std::vector<int>& response,
+                           std::vector<double>& time) mutable {
             int first = trial*rows_per_trial;
             for (int j = 0; j < runtime->cols(); ++j) for (int r = 0; r < rows_per_trial; ++r)
                 (*runtime)(r,j) = source(first+r,j) < 0 ? initial(first+r,j) : p(r,source(first+r,j));
+            for (int r : shifted) (*runtime)(r, 2) -= (*runtime)(r, 1);
             int chosen = api->draw(program.get(),workspace.get(),runtime->data(),rows_per_trial,runtime->cols(),
-                component[trial],onsets.data()+first,labels->data(),time.data());
+                component[trial],onsets->data()+first,labels->data(),time.data());
             for (int rank = 0; rank < int(response.size()); ++rank) {
                 response[rank] = 0;
                 if ((*labels)[rank]) {

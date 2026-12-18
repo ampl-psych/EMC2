@@ -14,7 +14,7 @@
 #'  |-----------|-----------|---------------|-----------|----------------------------|---------------------------|
 #'  | *m*       | -         | \[-Inf, Inf\]   | 1         |                            | Scale parameter           |
 #'  | *s*       | log       | \[0, Inf\]      | log(1)    |                            | Shape parameter           |
-#'  | *t0*      | log       | \[0, Inf\]      | log(0)    |                            | Non-decision time         |
+#'  | *t0*      | log       | \[0.05, Inf)      | log(0.05) |                            | Non-decision time         |
 #'
 #' Because the LNR is a race model, it has one accumulator per response option.
 #' EMC2 automatically constructs a factor representing the accumulators `lR` (i.e., the
@@ -47,6 +47,6 @@
 #' @export
 #'
 LNR <- function() {
-  .race_model("lognormal", c(m = 1, s = 0, t0 = -Inf),
-    c(m = -Inf, s = 0, t0 = .05), NULL, "m")
+  .race_model("lognormal", c(m = 1, s = 0, t0 = log(.05)),
+    c(m = -Inf, s = 0, t0 = .05), c(t0 = .05), "m")
 }

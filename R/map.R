@@ -47,16 +47,21 @@ mapped_parameters <- function(p, data, model) {
     colnames(p) <- coefficient_names
   if (!all(coefficient_names %in% colnames(p)))
     stop("Parameters must contain coefficients: ", paste(coefficient_names, collapse = ", "))
-  designs <- BYOM::parameter_designs(get_designs_expanded(data), outputs = names(model$p_types))
+  designs <- get_designs_expanded(data)[names(model$p_types)]
+  block <- .rows_per_trial(data)
   map_parameters(p[, coefficient_names, drop = FALSE], designs,
                  attr(data, "constants"), model$bound, model$transform,
-                 model$pre_transform, data, .prepare_trend(model$trend), max(1L, nlevels(data$lR)))
+                 model$pre_transform, data, .prepare_trend(model$trend, block), block)
 }
 
 verbal_dm <- function(design) {
   maps <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")
   model <- design$model()
   for (name in names(maps)) {
+    if (name %in% names(design$formulas$derived)) {
+      cat(.formula_label(design$Flist[[name]]), "\n")
+      next
+    }
     map <- maps[[name]]
     coefficients <- colnames(map)[!is.na(attr(map, "assign"))]
     labels <- setdiff(colnames(map), coefficients)
@@ -74,6 +79,8 @@ verbal_dm <- function(design) {
       link <- model$transform$func[name]
       if (length(link) && !is.na(link) && link != "identity")
         equation <- paste0(link, "(", equation, ")")
+      if (name %in% model$cuts[-1L])
+        equation <- paste(model$cuts[match(name, model$cuts) - 1L], "+", equation)
       equation
     }, character(1L))
     cat("$", name, "\n", sep = "")

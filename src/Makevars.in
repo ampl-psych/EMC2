@@ -3,9 +3,8 @@ CXX_STD = CXX17
 # Do not edit src/Makevars directly; edit this file instead.
 
 PKG_CPPFLAGS = $(RCPP_ARMA_CXXFLAGS) -I../inst/include -DRCPP_NO_BOUNDS_CHECK
-PKG_LIBS     = $(RCPP_ARMA_LIBS)
+PKG_LIBS     = $(RCPP_ARMA_LIBS) @PARALLEL_LIBS@
 PKG_CXXFLAGS = @EXTRA_CXXFLAGS@
-PKG_LIBS += $(shell "$(R_HOME)/bin/Rscript" -e "RcppParallel::LdFlags()")
 
 all: $(SHLIB)
-$(OBJECTS): $(wildcard *.h *.hpp ../inst/include/EMC2/*.hpp)
+$(OBJECTS): @HEADERS@

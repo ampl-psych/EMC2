@@ -15,12 +15,22 @@ Model file to estimate the Diffusion Decision Model (DDM) in EMC2.
 \details{
 Model files are almost exclusively used in \code{design()}.
 
+The first response level is the lower boundary and the second is the upper
+boundary. With a recorded \code{rt} and \code{R = NA}, the likelihood sums both densities.
+
+For censored trials, set \code{rt = NA} and supply a \code{missingness} column.
+Use \code{1} for times below \code{LC}, \code{2} for times above \code{UC}, \code{3} for either
+tail, and \code{NA} for recorded times. Keep \code{R} if the choice is known.
+For example, a timeout at 800 ms has \code{UC = 0.8}, \code{missingness = 2} and \code{R = NA}.
+If the experiment excluded trials outside a time window, supply its limits
+as \code{LT} and \code{UT}. All four bounds are trial columns in seconds.
+
 Default values are used for all parameters that are not explicitly listed in the \code{formula}
 argument of \code{design()}.They can also be accessed with \code{DDM()$p_types}.\tabular{llllll}{
    \strong{Parameter} \tab \strong{Transform} \tab \strong{Natural scale} \tab \strong{Default} \tab \strong{Mapping} \tab \strong{Interpretation} \cr
    \emph{v} \tab - \tab [-Inf, Inf] \tab 1 \tab  \tab Mean evidence-accumulation rate (drift rate) \cr
    \emph{a} \tab log \tab [0, Inf] \tab log(1) \tab  \tab Boundary separation \cr
-   \emph{t0} \tab log \tab [0, Inf] \tab log(0) \tab  \tab Non-decision time \cr
+   \emph{t0} \tab log \tab [0.05, Inf) \tab log(0.05) \tab  \tab Non-decision time \cr
    \emph{s} \tab log \tab [0, Inf] \tab log(1) \tab  \tab Within-trial standard deviation of drift rate \cr
    \emph{Z} \tab probit \tab [0, 1] \tab qnorm(0.5) \tab \emph{z} = \emph{Z} x \emph{a} \tab Relative start point (bias) \cr
    \emph{SZ} \tab probit \tab [0, 1] \tab qnorm(0) \tab \emph{sz} = 2 x \emph{SZ} x min(\emph{a} x \emph{Z}, \emph{a} x (1-\emph{Z})) \tab Relative between-trial variation in start point \cr
@@ -30,10 +40,9 @@ argument of \code{design()}.They can also be accessed with \code{DDM()$p_types}.
 
 
 \code{a}, \code{t0}, \code{sv}, \code{st0}, \code{s} are sampled on the log scale because these parameters are strictly positive,
-\code{Z}, \code{SZ} and \code{DP} are sampled on the probit scale because they should be strictly between 0 and 1.
+\code{Z} and \code{SZ} are sampled on the probit scale because they should be strictly between 0 and 1.
 
 \code{Z} is estimated as the ratio of bias to one boundary where 0.5 means no bias.
-\code{DP} comprises the difference in non-decision time for each response option.
 
 Conventionally, \code{s} is fixed to 1 to satisfy scaling constraints.
 

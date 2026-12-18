@@ -111,7 +111,7 @@ constexpr std::array<double, N> series_weights(const double (&zeros)[N],
                                                const double (&jv)[N], bool squared) {
   std::array<double, N> out{};
   for (size_t j = 0; j < N; ++j)
-    out[j] = (squared ? zeros[j] * zeros[j] : zeros[j]) / jv[j];
+    out[j] = (squared ? 0.5 * zeros[j] * zeros[j] : zeros[j]) / jv[j];
   return out;
 }
 

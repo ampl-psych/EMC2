@@ -1,7 +1,9 @@
 .kernel <- function(parameters = character(), links = rep("identity", length(parameters)),
-                    sequential = FALSE, outputs = 1L, missing = sequential) {
+                    predictions = integer(), outputs = 1L, update = character(),
+                    sequential = length(predictions) > 0L, joint = FALSE, missing = sequential) {
   list(default_pars = parameters, transforms = list(func = setNames(as.list(links), parameters)),
-       sequential = sequential, n_outputs = outputs, NA_allowed = missing)
+       sequential = sequential, joint = joint, predictions = predictions, update = update,
+       n_outputs = outputs, NA_allowed = missing)
 }
 .trend_kernels <- list(
   lin_incr = .kernel(), lin_decr = .kernel(),
@@ -11,41 +13,55 @@
   pow_incr = .kernel("d_pi", "exp"), pow_decr = .kernel("d_pd", "exp"),
   poly2 = .kernel(paste0("d", 1:2)), poly3 = .kernel(paste0("d", 1:3)),
   poly4 = .kernel(paste0("d", 1:4)),
-  delta = .kernel(c("q0", "alpha"), c("identity", "pnorm"), TRUE, 2L),
-  delta2lr = .kernel(c("q0", "alphaPos", "alphaNeg"), c("identity", "pnorm", "pnorm"), TRUE, 2L),
-  delta_decoupled = .kernel(c("q0", "alpha", "lambda"), c("identity", "pnorm", "pnorm"), TRUE, 2L),
+  delta = .kernel(c("q0", "alpha"), c("identity", "pnorm"),
+                  predictions = 1L, outputs = 2L, update = "alpha"),
+  delta2lr = .kernel(c("q0", "alphaPos", "alphaNeg"), c("identity", "pnorm", "pnorm"),
+                     predictions = 1L, outputs = 2L, update = c("alphaPos", "alphaNeg")),
+  delta_decoupled = .kernel(c("q0", "alpha", "lambda"), c("identity", "pnorm", "pnorm"),
+                            predictions = 1L, outputs = 2L, update = c("alpha", "lambda")),
   delta2kernel = .kernel(c("q0", "alphaFast", "propSlow", "dSwitch"),
-                         c("identity", "pnorm", "pnorm", "pnorm"), TRUE, 5L),
-  rescorlawagner = .kernel(c("q0", "alpha"), c("identity", "pnorm"), TRUE, 2L),
-  beta_binomial = .kernel(c("a0", "b0"), rep("exp", 2), TRUE, 4L),
-  beta_binomial_decay = .kernel(c("a0", "b0", "decay"), rep("exp", 3), TRUE, 4L),
-  beta_binomial_window = .kernel(c("a0", "b0", "window"), rep("exp", 3), TRUE, 4L),
-  dbm = .kernel(c("cp", "mu0", "s0"), c("pnorm", "pnorm", "exp"), TRUE, 4L),
-  tpm = .kernel(c("cp", "a0", "b0"), c("pnorm", "exp", "exp"), TRUE, 4L),
-  custom = .kernel(sequential = TRUE)
+                         c("identity", "pnorm", "pnorm", "pnorm"), predictions = 1:3,
+                         outputs = 5L, update = c("alphaFast", "propSlow", "dSwitch")),
+  rescorlawagner = .kernel(c("q0", "alpha"), c("identity", "pnorm"),
+                           predictions = 1L, outputs = 2L, update = "alpha", joint = TRUE),
+  beta_binomial = .kernel(c("a0", "b0"), rep("exp", 2), predictions = c(1, 2, 4), outputs = 4L),
+  beta_binomial_decay = .kernel(c("a0", "b0", "decay"), rep("exp", 3),
+                                predictions = c(1, 2, 4), outputs = 4L, update = "decay"),
+  beta_binomial_window = .kernel(c("a0", "b0", "window"), rep("exp", 3),
+                                 predictions = c(1, 2, 4), outputs = 4L),
+  dbm = .kernel(c("cp", "mu0", "s0"), c("pnorm", "pnorm", "exp"),
+                predictions = c(1, 2, 4), outputs = 4L),
+  tpm = .kernel(c("cp", "a0", "b0"), c("pnorm", "exp", "exp"),
+                predictions = c(1, 2, 4), outputs = 4L)
 )
 
 #' Define a trend kernel
+#' @noRd
 #' @export
 make_kernel <- function(cov_names, type, par_input = NULL, kernel_args = NULL,
-                        custom_kernel = NULL, at = "lR", at_mode = "filter") {
-  info <- .trend_kernels[[type]]
+                        at = "trial", at_mode = "filter", reset = NULL) {
+  info <- trend_help(type)
   if (is.null(info)) stop("Unknown trend kernel: ", type)
+  if (!is.null(reset) && (!info$sequential || !is.character(reset) || length(reset) != 1L ||
+                          is.na(reset) || !nzchar(reset) || .response_column(reset)))
+    stop("For sequential kernels, reset must name a fixed trial column.")
+  if (length(kernel_args) && !identical(names(kernel_args), "grid_res"))
+    stop("Use kernel_args for grid_res and reset for block starts.")
   if (!at_mode %in% c("filter", "push") || (at_mode == "push" && is.null(at)))
-    stop("at_mode must be filter, or push with an at column")
-  if (type == "custom") {
-    if (!inherits(custom_kernel, "emc2_custom_kernel")) stop("Supply a registered native custom kernel")
-    info <- custom_kernel
-  }
-  structure(list(type = type, cov_names = as.character(cov_names),
-    par_input = as.character(par_input), kernel_args = kernel_args,
-    at = at, at_mode = at_mode, identity = new.env(parent = emptyenv()),
+    stop("Use filter, or push with trial or factor boundaries.")
+  if (!is.null(at) && (!is.character(at) || length(at) != 1L || is.na(at) || !nzchar(at)))
+    stop("Use 'trial', a factor name or NULL for at.")
+  structure(list(type = if (is.null(info$source)) type else "custom",
+    cov_names = as.character(cov_names), par_input = as.character(par_input), kernel_args = kernel_args,
+    at = at, at_mode = at_mode, reset = reset, identity = new.env(parent = emptyenv()),
     generic_pnames = info$default_pars, generic_transforms = unlist(info$transforms$func),
-    sequential = isTRUE(info$sequential), n_outputs = info$n_outputs,
-    NA_allowed = isTRUE(info$NA_allowed), custom = custom_kernel), class = "emc2_kernel")
+    sequential = info$sequential, joint = info$joint, n_outputs = info$n_outputs,
+    predictions = info$predictions, update = match(info$update, info$default_pars),
+    NA_allowed = info$NA_allowed, source = info$source), class = "emc2_kernel")
 }
 
 #' Apply a kernel to a parameter
+#' @noRd
 #' @export
 make_base <- function(target_parameter, type, kernel, kernel_output = 1L,
                       coding = NULL, phase = "premap") {
@@ -58,10 +74,13 @@ make_base <- function(target_parameter, type, kernel, kernel_output = 1L,
   if (!is.null(coding) && (!is.list(coding) || length(coding) != 1L ||
                           !is.function(coding[[1L]]))) stop("coding must contain one function")
   structure(list(target_parameter = target_parameter, type = type, kernel = kernel,
-    kernel_output = as.integer(kernel_output), coding = coding, phase = phase), class = "emc2_base")
+    kernel_output = as.integer(kernel_output), coding = coding, phase = phase,
+    needs_input = !kernel_output %in% kernel$predictions),
+    class = "emc2_base")
 }
 
 #' Combine trends and share their parameters
+#' @noRd
 #' @export
 make_trend <- function(..., shared = NULL) {
   bases <- list(...)
@@ -122,19 +141,31 @@ make_trend <- function(..., shared = NULL) {
 }
 
 #' Names of the sampled trend parameters
+#' @noRd
 #' @export
 get_trend_pnames <- function(trend) {
   unique(unlist(lapply(c(trend$kernels, trend$bases), `[[`, "pnames"), use.names = FALSE))
 }
 
 #' List trend kernels and their parameters
+#' @noRd
 #' @export
 trend_help <- function(kernel = NULL) {
   if (is.null(kernel)) return(names(.trend_kernels))
+  if (inherits(kernel, "emc2_custom_kernel")) return(kernel)
   .trend_kernels[[kernel]]
 }
 
-.attach_trend <- function(model, trend) {
+.attach_trend <- function(model, trend, bound) {
+  # A shared parameter needs to be available at its earliest use.
+  prediction <- c(names(model$p_types), colnames(bound$minmax))
+  for (b in trend$bases) {
+    k <- trend$kernels[[b$kernel_id]]
+    update <- if (!b$needs_input) k$update
+    prediction <- c(prediction, b$pnames, sub("^(linear|coefficient):", "", k$par_input),
+                    k$pnames[!seq_along(k$pnames) %in% update])
+  }
+  trend$prediction <- unique(prediction)
   pnames <- get_trend_pnames(trend)
   model$p_types <- c(model$p_types, setNames(numeric(length(setdiff(pnames, names(model$p_types)))),
                                             setdiff(pnames, names(model$p_types))))
@@ -145,32 +176,43 @@ trend_help <- function(kernel = NULL) {
   model
 }
 
-.trend_columns <- function(trend) {
-  unique(unlist(lapply(trend$kernels, function(k) c(k$cov_names, k$at,
-    k$kernel_args$q_reset_column, k$kernel_args$belief_reset_column)), use.names = FALSE))
+.trend_columns <- function(trend, data) {
+  inputs <- unlist(lapply(trend$kernels, function(k)
+    c(k$cov_names, setdiff(k$at, "trial"), k$reset)), use.names = FALSE)
+  union(inputs, names(data)[startsWith(names(data), ".trend_coding_")])
 }
 
 .trend_ordered <- function(trend) any(vapply(trend$kernels, function(k)
   k$sequential, logical(1)))
 
 #' Register a native C++ trend kernel
-#' @param kernel_parameters Kernel parameter names before target prefixes.
-#' @param file C++ source exporting kernel_pointer() using EMC2/trend.hpp.
-#' @param transforms Named identity, exp or pnorm links for kernel parameters.
-#' @param sequential Whether rows depend on other rows. FALSE is for row-wise kernels.
+#' @noRd
 #' @export
-register_kernel <- function(kernel_parameters, file, transforms = NULL, sequential = TRUE) {
-  if (anyDuplicated(kernel_parameters)) stop("Kernel parameters must be unique")
-  links <- setNames(rep("identity", length(kernel_parameters)), kernel_parameters)
-  if (!is.null(transforms)) {
-    if (is.null(names(transforms)) || any(!names(transforms) %in% kernel_parameters) ||
+register_kernel <- function(file, parameters = character(), transforms = NULL,
+                            predictions = NULL, update = character(), joint = FALSE) {
+  if (!is.character(parameters) || anyNA(parameters) || any(!nzchar(parameters)) || anyDuplicated(parameters))
+    stop("Supply unique kernel parameter names.")
+  links <- setNames(rep("identity", length(parameters)), parameters)
+  if (length(transforms)) {
+    if (is.null(names(transforms)) || any(!names(transforms) %in% parameters) ||
         any(!transforms %in% c("identity", "exp", "pnorm"))) stop("Invalid custom kernel transforms")
     links[names(transforms)] <- transforms
   }
-  file <- normalizePath(file, mustWork = TRUE)
-  structure(list(default_pars = kernel_parameters, transforms = list(func = links),
-    sequential = sequential, n_outputs = 1L, NA_allowed = TRUE,
-    source = readLines(file, warn = FALSE)), class = "emc2_custom_kernel")
+  source <- readLines(file, warn = FALSE)
+  pointer <- .native_pointer(source, "kernel_pointer")
+  sequential <- attr(pointer, "sequential")
+  outputs <- attr(pointer, "outputs")
+  if (is.null(sequential) || is.null(outputs) || outputs < 1L)
+    stop("Export kernel_pointer() using emc2::kernel_pointer<T>().")
+  if (is.null(predictions)) predictions <- if (sequential) 1L else integer()
+  if (!is.numeric(predictions) || any(!predictions %in% seq_len(outputs)) ||
+      !is.character(update) || any(!update %in% parameters) ||
+      (!sequential && (length(predictions) || length(update))))
+    stop("Declare prediction streams and update parameters of a sequential kernel.")
+  if (!is.logical(joint) || length(joint) != 1L || is.na(joint)) stop("Use TRUE or FALSE for joint.")
+  info <- .kernel(parameters, links, predictions, outputs, update,
+                  sequential = sequential, joint = joint, missing = TRUE)
+  structure(c(info, list(source = source)), class = "emc2_custom_kernel")
 }
 
 .native_kernel_cache <- new.env(parent = emptyenv())
@@ -186,11 +228,13 @@ register_kernel <- function(kernel_parameters, file, transforms = NULL, sequenti
   }
   .native_kernel_cache[[key]]
 }
-.prepare_trend <- function(trend) {
+.prepare_trend <- function(trend, block, trial_boundaries = FALSE) {
+  if (is.null(trend)) return(NULL)
+  trend$rows_per_trial <- block
+  trend$trial_boundaries <- trial_boundaries
   for (id in names(trend$kernels)) {
-    custom <- trend$kernels[[id]]$custom
-    if (is.null(custom)) next
-    trend$kernels[[id]]$pointer <- .native_pointer(custom$source, "kernel_pointer")
+    source <- trend$kernels[[id]]$source
+    if (!is.null(source)) trend$kernels[[id]]$pointer <- .native_pointer(source, "kernel_pointer")
   }
   trend
 }
@@ -199,6 +243,7 @@ register_kernel <- function(kernel_parameters, file, transforms = NULL, sequenti
 #' @param inputs Numeric, logical or factor columns available to the callback.
 #' @param outputs Numeric trend-input columns written after each trial.
 #' @param file C++ source exporting feedback_pointer() using EMC2/trend.hpp.
+#' @noRd
 #' @export
 register_feedback <- function(inputs, outputs, file) {
   if (!is.character(inputs) || anyNA(inputs) || anyDuplicated(inputs) ||
@@ -209,28 +254,46 @@ register_feedback <- function(inputs, outputs, file) {
     source = readLines(normalizePath(file, mustWork = TRUE), warn = FALSE)), class = "emc2_feedback")
 }
 
-.response_column <- function(x) grepl("^(R|rt)([2-9]|[1-9][0-9]+)?$", x)
+.response_column <- function(x, model = NULL) {
+  if (!is.null(model$custom)) return(x %in% model$custom$outcomes)
+  grepl("^(R|rt)([2-9]|[1-9][0-9]+)?$", x)
+}
 
 .feedback_mode <- function(model, feedback) {
   !is.null(feedback) || any(vapply(model$trend$kernels, function(k)
-    any(.response_column(k$cov_names)), logical(1)))
+    any(.response_column(k$cov_names, model)), logical(1)))
 }
 
 .check_feedback <- function(design, feedback) {
   if (!is.null(feedback) && !inherits(feedback, "emc2_feedback"))
     stop("feedback must come from register_feedback()")
-  dynamic <- function(x) .response_column(x) | x %in% feedback$outputs
-  if (any(vapply(design$Flist, function(f) any(dynamic(all.vars(f[[3L]]))), logical(1))))
-    stop("Feedback updates trend inputs; observation designs must be specified before simulation")
-  kernels <- design$model()$trend$kernels
-  fixed <- c("subjects", "trials", "lR", "lM", "RACE", "onset", "component",
-    unlist(lapply(kernels, function(k) c(k$at, k$kernel_args$q_reset_column,
-                                       k$kernel_args$belief_reset_column)), use.names = FALSE))
-  if (any(dynamic(fixed)))
-    stop("Feedback cannot replace fixed trial metadata: ", paste(unique(fixed[dynamic(fixed)]), collapse = ", "))
-  for (k in kernels)
-    if (any(dynamic(k$cov_names)) && !k$sequential)
-      stop("A simulated response cannot determine its own parameters through a row-wise kernel")
+  post <- c(names(design$rules$after), feedback$outputs)
+  dynamic <- function(x) .response_column(x, model) | x %in% post
+  model <- design$model()
+  predictors <- design$formulas$predictors
+  if (any(model$custom$outcomes %in% feedback$outputs))
+    stop("Feedback cannot replace a simulated outcome.")
+  if (any(model$custom$inputs %in% c(.rule_outputs(design$rules), feedback$outputs)))
+    stop("Custom inputs must be fixed. Use a parameter formula for changing predictors.")
+  if (any(.response_column(unlist(predictors, use.names = FALSE), model)))
+    stop("Use a trial formula to turn a response or RT into feedback.")
+  early <- model$trend$prediction %||% names(predictors)
+  if (any(unlist(predictors[early], use.names = FALSE) %in% post))
+    stop("A response or its feedback cannot predict the same trial. Use lag() in a trial formula.")
+  if (!is.null(model$ss_info) && "SSD" %in% c(post, names(design$rules$before)))
+    stop("Use adaptive() or make_ssd() for a changing stop-signal delay.")
+  kernels <- model$trend$kernels
+  boundaries <- unlist(lapply(kernels, function(k) c(k$at, k$reset)), use.names = FALSE)
+  if (any(model$custom$outcomes %in% boundaries)) stop("Use fixed kernel boundaries.")
+  fixed <- c("subjects", "trials", "lR", "lM", "RACE", "onset", "component", boundaries)
+  clash <- intersect(c(.rule_outputs(design$rules), names(design$rules$static), feedback$outputs), fixed)
+  if (length(clash)) stop("Trial rules cannot replace fixed trial metadata: ", paste(clash, collapse = ", "))
+  for (b in model$trend$bases) {
+    k <- kernels[[b$kernel_id]]
+    if (b$needs_input && any(dynamic(k$cov_names)))
+      stop(k$type, " output ", b$kernel_output, " needs the current response or feedback. ",
+           "Use a prediction or lag the input before using it for ", b$target_parameter, ".")
+  }
 }
 
 .trend_data <- function(data, trend) {

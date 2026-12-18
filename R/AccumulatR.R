@@ -4,48 +4,8 @@
   bounds$exception <- exceptions
   links <- setNames(rep("exp", length(defaults)), names(defaults))
   links[identity] <- "identity"
-  single <- function(rt, pars, cumulative) {
-    # For one racer a lower-censored time is its CDF, an exact time its density.
-    valid <- is.finite(rt) & rt > 0
-    out <- numeric(length(rt))
-    if (cumulative) out[is.infinite(rt) & rt > 0] <- 1
-    if (!any(valid)) return(out)
-    spec <- .race_spec(family, "response")
-    data <- data.frame(R = "response", rt = rt[valid])
-    if (cumulative) {
-      data$LC <- data$rt
-      data$missingness <- 1L
-      data$rt <- NA_real_
-    }
-    runtime <- .race_parameters(spec, pars[valid, , drop = FALSE])
-    values <- AccumulatR::log_likelihood(AccumulatR::make_context(spec),
-      AccumulatR::prepare_data(spec, data), runtime, sum = FALSE, min_ll = -Inf)
-    out[valid] <- exp(values)
-    out
-  }
-  model <- list(type = "RACE", c_name = "AccumulatR", family = family, p_types = defaults,
-    transform = list(func = links), bound = bounds,
-    dfun = function(rt, pars) single(rt, pars, FALSE),
-    pfun = function(rt, pars) single(rt, pars, TRUE),
-    rfun = function(data, pars) {
-      spec <- .race_spec(family, levels(data$lR), levels(data$RACE) %||% sort(unique(data$RACE)))
-      trials <- if (is.null(data$RACE)) NULL else data.frame(component = as.character(data$RACE))
-      out <- AccumulatR::simulate(spec, .race_parameters(spec, pars), trial_df = trials)
-      out$R <- factor(out$R, levels = levels(data$lR))
-      out[c("R", "rt")]
-    })
-  if (family != "lognormal")
-    model$Ttransform <- function(pars, dadm) cbind(pars, b = pars[, "B"] + pars[, "A"])
-  model
-}
-
-# These standalone model functions take natural-scale parameters.
-.race_parameters <- function(spec, pars) {
-  slots <- unname(spec$prep$parameter_lookup)
-  slots <- setdiff(unique(slots), "t0")
-  if ("B" %in% slots && !"B" %in% colnames(pars)) pars <- cbind(pars, B = pars[, "b"] - pars[, "A"])
-  if ("s" %in% slots && !"s" %in% colnames(pars)) pars <- cbind(pars, s = 1)
-  cbind(q = 0, t0 = pars[, "t0"], pars[, slots, drop = FALSE])
+  list(type = "RACE", c_name = "AccumulatR", family = family, p_types = defaults,
+       transform = list(func = links), bound = bounds)
 }
 
 # Response levels and variable race sizes are known when the design is built.
@@ -70,8 +30,6 @@
 
 .bind_race <- function(model, responses, sizes) {
   provider <- AccumulatR_model(.race_spec(model$family, responses, sizes))()
-  # Once bound, simulation can reuse the prepared observation mapping.
-  model$rfun <- NULL
   provider[names(model)] <- model
   provider
 }
@@ -153,21 +111,6 @@
   )
 }
 
-.accumulatr_expand_rows <- function(data, model) {
-  if (is.null(data$trials)) data$trials <- seq_len(nrow(data))
-  accumulators <- names(model$prep$accumulators)
-  rows <- rep(seq_len(nrow(data)), each = length(accumulators))
-  out <- data[rows, , drop = FALSE]
-  out$trials <- rep(data$trials, each = length(accumulators))
-  out$racer <- factor(
-    rep(accumulators, times = nrow(data)),
-    levels = accumulators
-  )
-  out$lR <- out$racer
-  rownames(out) <- NULL
-  out
-}
-
 .accumulatr_runtime_columns <- function(model) {
   prep <- model$prep
   slots <- vapply(names(prep$accumulators), function(id) {
@@ -189,6 +132,7 @@
   defaults <- matrix(0, nrow(data), length(columns), dimnames = list(NULL, columns))
   sources <- matrix(NA_character_, nrow(data), length(columns), dimnames = list(NULL, columns))
 
+  shifted <- integer()
   for (id in names(prep$accumulators)) {
     rows <- which(data$racer == id)
     accumulator <- prep$accumulators[[id]]
@@ -204,6 +148,10 @@
     if (t0 %in% names(lookup)) {
       public <- lookup[[t0]]
       defaults[rows, "t0"] <- as.numeric(bridge$profiles[[public]][["actual"]])
+      if (public %in% names(bridge$lower)) {
+        public <- bridge$lower[[public]]
+        if (!is.na(public)) shifted <- c(shifted, rows)
+      }
       sources[rows, "t0"] <- public
     }
     trigger <- accumulator$shared_trigger_id
@@ -226,21 +174,7 @@
     defaults[, weight] <- as.numeric(bridge$profiles[[public]][["actual"]])
     sources[, weight] <- public
   }
-  list(defaults = defaults, source_names = sources)
-}
-
-.accumulatr_runtime_parameters <- function(parameters, recipe) {
-  runtime <- recipe$defaults
-  for (column in seq_len(ncol(runtime))) {
-    source <- recipe$source_names[, column]
-    index <- match(source, colnames(parameters))
-    rows <- which(!is.na(index))
-    if (length(rows)) {
-      runtime[cbind(rows, rep(column, length(rows)))] <-
-        parameters[cbind(rows, index[rows])]
-    }
-  }
-  runtime
+  list(defaults = defaults, source_names = sources, shifted = shifted - 1L)
 }
 
 .accumulatr_prepare_subject <- function(data, model, bridge, simulation) {
@@ -268,31 +202,6 @@ AccumulatR_model <- function(model) {
     }
     context$native
   }
-  simulate <- function(data, parameters) {
-    recipe <- attr(data, "AccumulatR_bridge")$bridge
-    runtime <- .accumulatr_runtime_parameters(parameters, recipe)
-    trial_data <- data[, intersect(c("trials", "racer", "component", "onset"), names(data)), drop = FALSE]
-    n_accumulators <- length(model$prep$accumulators)
-    trial_data$trials <- rep(
-      seq_len(nrow(trial_data) / n_accumulators),
-      each = n_accumulators
-    )
-    out <- AccumulatR::simulate(
-      model,
-      runtime,
-      trial_df = trial_data,
-      keep_component = TRUE
-    )
-    for (name in grep("^R[0-9]*$", names(out), value = TRUE))
-      out[[name]] <- factor(out[[name]], levels = unique(names(model$prep$outcomes)))
-    out
-  }
-  ranks <- model$prep$observation$n_outcomes
-  ranked_columns <- if (ranks > 1L) {
-    unlist(lapply(2:ranks, function(rank) c(paste0("R", rank), paste0("rt", rank))))
-  } else {
-    character()
-  }
   model_list <- list(
     c_name = "AccumulatR",
     type = "AccumulatR",
@@ -300,13 +209,11 @@ AccumulatR_model <- function(model) {
     transform = bridge$transform,
     pre_transform = NULL,
     bound = bridge$bound,
-    rfun = simulate,
     spec = model,
     accumulatr_bridge = bridge,
     native_context = native_context,
     compression_columns = c(
-      "component", "onset", "LT", "UT", "LC", "UC", "missingness",
-      ranked_columns
+      "component", "onset", "LT", "UT", "LC", "UC", "missingness"
     )
   )
   function() model_list

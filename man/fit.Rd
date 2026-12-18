@@ -2,36 +2,21 @@
 % Please edit documentation in R/fitting.R
 \name{fit}
 \alias{fit}
-\alias{fit.emc}
-\title{Estimate a prepared cognitive model}
+\title{Fit a cognitive model}
 \usage{
-fit(x, ...)
-
-\method{fit}{emc}(
-  x,
-  iterations = 2000L,
-  warmup = 1000L,
-  seed = 20260812,
-  checkpoint = NULL,
-  resume = FALSE,
-  ...
-)
+fit(x, iterations = 2000L, ...)
 }
 \arguments{
-\item{x}{An object from \code{make_emc()}.}
+\item{x}{A model from \code{\link[=make_emc]{make_emc()}} or \code{\link[=joint_model]{joint_model()}}.}
 
-\item{...}{Additional arguments to \code{BYOM::sample_mcmc()}.}
+\item{iterations}{Minimum number of retained draws per chain.}
 
-\item{iterations}{Retained iterations per chain.}
-
-\item{warmup}{Warm-up iterations per chain.}
-
-\item{seed}{Random seed.}
-
-\item{checkpoint}{Optional native checkpoint path.}
-
-\item{resume}{Resume that checkpoint; iterations is the total retained horizon.}
+\item{...}{Options for \code{\link[BYOM:sample_mcmc]{BYOM::sample_mcmc()}}, including \code{chains}, \code{cores},
+\code{warmup}, \code{adapt}, \code{rhat}, \code{ess}, \code{max_iterations} and \code{checkpoint}.}
+}
+\value{
+A BYOM fit retaining the EMC2 design and observed trials.
 }
 \description{
-Estimate a prepared cognitive model
+Fit a cognitive model
 }

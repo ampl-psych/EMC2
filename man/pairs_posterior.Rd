@@ -12,17 +12,14 @@ pairs_posterior(
   variables = NULL,
   N = 500L,
   do_plot = TRUE,
-  ...
+  ...,
+  component = NULL
 )
 }
 \arguments{
-\item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
+\item{x}{Posterior or prior draws.}
 
-\item{selection}{One of individual, mean, variance, covariance or correlation.}
-
-\item{scale}{One of coefficient, linear or natural.}
-
-\item{formula}{Optional formula retaining conditions to summarize.}
+\item{selection, scale, formula}{See \code{\link[BYOM:draws]{BYOM::draws()}}.}
 
 \item{variables}{Optional parameter names to retain.}
 
@@ -31,6 +28,8 @@ pairs_posterior(
 \item{do_plot}{Whether to display the pairs plot.}
 
 \item{...}{Arguments passed to graphics::pairs.}
+
+\item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. Omit for all components.}
 }
 \value{
 Invisibly returns the empirical correlation matrix.

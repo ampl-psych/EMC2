@@ -14,9 +14,9 @@ Ordered responses based on a latent logistic evidence variable. Binary
 response models are the 2-category special case.
 }
 \details{
-The \code{scale} parameter is the latent logistic scale, and thresholds follow the
-same ordered \code{K - 1} parameterization as \code{ordered_probit()}, with derived
-ordered thresholds returned in \code{cut_expanded}.
+The \code{scale} parameter is the latent logistic scale. As in \code{\link[=ordered_probit]{ordered_probit()}},
+\code{draws()} reports the thresholds on the natural scale and the first
+threshold followed by log gaps on the linear scale.
 }
 \examples{
 dord <- design(

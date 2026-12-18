@@ -1,0 +1,475 @@
+---
+title: "Trends, learning and adaptive experiments"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Trends, learning and adaptive experiments}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Suppose people become less cautious after a run of correct responses.
+Their choices affect how much evidence they require next time.
+How do we estimate this change, and how do we simulate a new sequence
+without giving the model the answers from the original experiment?
+
+We'll build a diffusion decision model (DDM), replay the first few
+updates by hand, then estimate a learning curve. The last examples
+give each stimulus its own history and let performance change the
+experiment itself.
+
+```{r}
+library(EMC2)
+
+d <- data.frame(
+  subjects = factor(1), trials = 1:12,
+  target = factor(rep(c("left", "right"), 6)),
+  R = factor(c("left", "left", "left", "right", "left", "right",
+               "right", "right", "left", "left", "left", "right")),
+  rt = .55, feedback = 1:12 != 4, start = 1:12 == 7,
+  practice = 1:12 %in% c(1, 7)
+)
+```
+
+The first trial of each block is practice. Trial 4 has a recorded
+choice but no feedback. Learning starts over on trial 7.
+
+## What happens on one trial?
+
+A **kernel** computes a value from data, parameters or earlier trials.
+A **base** tells EMC2 how that value changes a model parameter. Our
+kernel predicts the probability of reward $Q_t$. Our base lets this
+prediction affect boundary separation $a_t$.
+
+$$
+\begin{aligned}
+\log a_t &= \beta_a + w(Q_t-.5),\\
+\delta_t &= r_t-Q_t,\\
+Q_{t+1} &= Q_t+\alpha\delta_t .
+\end{aligned}
+$$
+
+The first line applies **before** observing the response. Then we
+observe reward $r_t$ and update the prediction. For $w<0$, higher
+expected reward lowers the boundary.
+
+```{r}
+rules <- list(
+  correct = ~ R == target,
+  reward = ~ ifelse(feedback, correct, NA)
+)
+k <- make_kernel("reward", "delta", reset = "start")
+learning <- make_trend(make_base("a", "centered", k, phase = "pretransform"))
+get_trend_pnames(learning)
+
+des <- design(
+  list(v ~ target, a ~ 1, t0 ~ 1),
+  data = d, model = DDM, functions = rules, trend = learning,
+  report_p_vector = FALSE
+)
+model <- make_emc(d, des, likelihood_trials = ~ !practice)
+sampled_pars(des)
+```
+
+EMC2 adds an intercept for each unspecified trend parameter. We set
+the initial expectation to .5 and the learning rate to .4. The rate
+uses a probit transformation, so we supply `qnorm(.4)`.
+
+```{r}
+b <- c(v = -1.5, v_targetright = 3, a = log(1.2), t0 = log(.18),
+       a.q0 = .5, a.alpha = qnorm(.4), a.w = -.8)
+state <- trajectories(model, parameters = b, output = "state")
+error <- trajectories(model, parameters = b, output = "prediction_error")
+round(data.frame(
+  trial = d$trials, scored = as.integer(!d$practice),
+  Q = state$mean, a = exp(b["a"] + b["a.w"] * (state$mean - .5)),
+  reward = get_data(model)$reward, error = error$mean
+), 3)
+```
+
+Trial 1 teaches the model even though it contributes no likelihood.
+After a correct response, $Q_2=.5+.4(1-.5)=.7$. The error on trial 2
+brings $Q_3$ down to .42. Trial 4 contributes to the likelihood but
+leaves the state unchanged. The reset restores $Q_7=.5$ before the
+next response.
+
+## Choose the scale of a change
+
+For a simple practice effect, put elapsed time on a scale from 0 to 1.
+Compare adding .2 to log boundary separation with adding .2 to the
+boundary itself.
+
+```{r}
+practice <- transform(d, elapsed = (trials - 1) / 11)
+linear <- make_kernel("elapsed", "lin_incr")
+endpoints <- function(phase) {
+  trend <- make_trend(make_base("a", "lin", linear, phase = phase))
+  design1 <- design(a ~ 1, data = practice, model = DDM, trend = trend,
+                    report_p_vector = FALSE)
+  sim <- make_data(c(a = log(1.2), a.w = .2), design1, data = practice,
+                   return_trialwise_parameters = TRUE)
+  attr(sim, "trialwise_parameters")[c(1, 12), "a"]
+}
+set.seed(91)
+sapply(c("premap", "pretransform", "posttransform"), endpoints)
+```
+
+| Phase | What the base changes | Example |
+|---|---|---|
+| `premap` (default) | One coefficient before the design | Change `v_targetright` only on trials that use that column |
+| `pretransform` | The linear predictor after applying the design | Multiply $a$ by $\exp(.2)$ at the end |
+| `posttransform` | The parameter after its link | Add .2 to $a$ at the end |
+
+The first two agree here because `a ~ 1` has a single column of ones.
+For a slope they can differ. For example, give the rightward stimulus
+a practice effect by targeting the coefficient named by `sampled_pars()`.
+
+```{r}
+right <- make_trend(make_base("v_targetright", "lin", linear))
+right_des <- design(v ~ target, data = practice, model = DDM, trend = right,
+                    report_p_vector = FALSE)
+sampled_pars(right_des)
+```
+
+For an incoming value $z$ and kernel output $k$, `lin` gives $z+wk$,
+`centered` gives $z+w(k-.5)$, `add` gives $z+k$, and `identity`
+replaces $z$ by $k$. With `identity`, fix or omit the replaced
+baseline so you don't estimate a coefficient that has no effect.
+
+## Choose a time course
+
+```{r}
+trend_help()
+```
+
+| Question | Kernels | What determines the prediction? |
+|---|---|---|
+| Is practice gradual or does it level off? | `lin_incr`, `slin_incr`, `exp_incr`, `pow_incr` and their `_decr` variants | Current input, with a rate for the nonlinear curves |
+| Can the curve turn? | `poly2`, `poly3`, `poly4` | A weighted sum of powers. Use `add` to avoid a second free multiplier |
+| Do gains and losses differ? | `delta`, `delta2lr`, `delta_decoupled` | One learning rate, two rates by error sign, or separate input and decay rates |
+| Is learning fast or slow? | `delta2kernel` | Fast and slow estimates and a switching criterion |
+| Do cues compete? | `rescorlawagner` | A shared prediction error for all active cues |
+| How reliable is recent evidence? | `beta_binomial`, `beta_binomial_decay`, `beta_binomial_window` | Cumulative, discounted or moving counts |
+| Can the generating process change? | `dbm`, `tpm` | Beliefs on a grid, with a change probability |
+
+For the belief kernels, `kernel_output` selects the mean (1), mode (2),
+surprise (3) or log precision (4). Inspect which streams are available
+before feedback. For `dbm` and `tpm` set grid size with
+`kernel_args = list(grid_res = 100L)`.
+
+```{r}
+trend_help("beta_binomial_window")$predictions
+trend_help("delta")$update
+```
+
+A window of 10 uses the previous 10 **trials**, including trials with
+missing feedback. Missing entries add no success or failure. With
+`a.window ~ target`, the current target determines how far back to
+look in the same sequence. Separate histories require separate inputs.
+
+## Share a learner or just a parameter
+
+Reusing `k` lets boundary separation and nondecision time read the same
+state with different weights. The first target supplies the prefix for
+the kernel parameters.
+
+```{r}
+one_state <- make_trend(
+  make_base("a", "centered", k, phase = "pretransform"),
+  make_base("t0", "centered", k, phase = "pretransform")
+)
+get_trend_pnames(one_state)
+```
+
+Two separately constructed kernels can share a rate while retaining
+different initial states and inputs.
+
+```{r}
+two_states <- make_trend(
+  make_base("a", "centered", make_kernel("reward", "delta"),
+            phase = "pretransform"),
+  make_base("t0", "centered", make_kernel("correct", "delta"),
+            phase = "pretransform"),
+  shared = list(rate = c("a.alpha", "t0.alpha"))
+)
+get_trend_pnames(two_states)
+```
+
+The second learner receives correctness even when the feedback screen
+is absent. Shared parameters need the same transformation. For more
+general constraints use `cbind()` and `derive()` in `design()`, as in
+`vignette("parameter_formulas", package = "EMC2")`.
+
+You can also pass a parameter to a kernel. The following adds a weighted
+multiple of natural nondecision time to the boundary. Bare names read
+values at the chosen phase. Prefix a name with `coefficient:` or
+`linear:` to read an earlier value explicitly.
+
+```{r}
+coupled <- make_trend(make_base(
+  "a", "lin", make_kernel(NULL, "lin_incr", par_input = "t0"),
+  phase = "posttransform"
+))
+get_trend_pnames(coupled)
+```
+
+To combine several contributions to one target, pass several bases to
+`make_trend()`. Within a phase they run in the order supplied.
+
+## Let feedback change the learning rate
+
+An error can change how strongly someone learns **from** this trial.
+It cannot predict the response that produced it. EMC2 can track that
+distinction because `correct` is a rule calculated from `R`.
+
+```{r}
+by_outcome <- design(
+  list(v ~ target, a ~ 1, t0 ~ 1, a.alpha ~ correct),
+  data = d, model = DDM, functions = rules, trend = learning,
+  report_p_vector = FALSE
+)
+sampled_pars(by_outcome)
+```
+
+The update uses $\Phi(\beta_\alpha)$ after an error and
+$\Phi(\beta_\alpha+\beta_{\mathrm{correct}})$ after a correct response.
+The current boundary can use output 1, the prediction. Output 2, the
+prediction error, is available only after this response. A column
+supplied as ordinary data is treated as known in advance. Declare its
+rule if it depends on the response.
+
+## Keep a separate expectation for each stimulus
+
+Supply two feedback columns. A missing value tells the delta kernel
+to leave that input alone. The coding matrix reads out the expectation
+for the current target. The order of the coding columns follows the
+inputs to `make_kernel()`.
+
+```{r}
+inputs <- list(
+  left  = ~ ifelse(target == "left"  & feedback, R == target, NA),
+  right = ~ ifelse(target == "right" & feedback, R == target, NA)
+)
+pair <- make_kernel(c("left", "right"), "delta", reset = "start")
+active <- function(d) cbind(as.numeric(d$target == "left"),
+                            as.numeric(d$target == "right"))
+specific <- make_trend(make_base(
+  "a", "centered", pair, phase = "pretransform", coding = list(active = active)
+))
+pair_des <- design(
+  list(a ~ 1, v ~ target, t0 ~ 1), data = d, model = DDM,
+  trend = specific, functions = inputs, report_p_vector = FALSE
+)
+both <- trajectories(make_emc(d, pair_des), parameters = b, output = "state")
+head(reshape(as.data.frame(both)[c("trials", "input", "mean")],
+             timevar = "input", idvar = "trials", direction = "wide"))
+```
+
+On trial 2 the right expectation is still .5 even though the left
+expectation has risen to .7. The coding function runs once. Use
+`functions` formulas for inputs that must change during simulation.
+
+### What counts as one update?
+
+The default is now `at = "trial"`. A race with two GO accumulators
+and a STOP accumulator still gives one prediction and one update.
+Earlier designs used `at = "lR"`, which selects every occurrence of the
+first response label. One trial can contain that label more than once.
+
+- `at = "block"` selects rows at the first level of a factor named
+  `block`. For a reset at a block boundary use a logical `reset` flag.
+- `at = NULL` processes every expanded row.
+- `at_mode = "filter"` repeats the selected result up to the next
+  boundary. For delta rules, `"push"` processes all rows and makes
+  pending changes visible at the next boundary.
+
+When feedback depends on simulated responses, align the boundaries
+with trial starts. Sequential trends keep the full trial order.
+Independent trial curves can use compression.
+
+## Estimate and plot the learning trajectory
+
+Generate 20 blocks of six trials using the known coefficients.
+Fit the model without scoring practice responses. Here we give
+the learning rate a prior directly on the probability scale.
+
+```{r}
+schedule <- d[rep(1:12, 10), ]
+schedule$trials <- seq_len(nrow(schedule))
+schedule$start <- schedule$practice
+set.seed(911)
+sim <- make_data(b, des, data = schedule)
+study <- make_emc(sim, des, likelihood_trials = ~ !practice, rt_resolution = NULL)
+study <- prior(study,
+  v = list(average = c(mean = 0, sd = .3), target = c(mean = 3, sd = .6)),
+  a = c(mean = 1.2, sd = .2), t0 = c(q05 = .12, q95 = .24),
+  a.q0 = c(mean = .5, sd = .15), a.alpha = c(mean = .4, sd = .18),
+  a.w = c(mean = 0, sd = 1)
+)
+fit1 <- fit(study, iterations = 400, max_iterations = 1200, cores = 2,
+            seed = 98, progress = FALSE)
+fit1$stopping[c("reason", "iterations", "max_rhat")]
+```
+
+```{r trajectories, fig.width=6.5, fig.height=5}
+curves <- trajectories(fit1, level = .9)
+plot(subset(curves, trials <= 30))
+```
+
+The bands describe uncertainty about the state and error given the
+recorded history. Use `level = NULL` for each draw. To inspect the
+actual boundary after applying the trend and the link, use
+`draws(fit1, "combined", "natural")`. Population moments summarize
+the underlying parameters before learning.
+
+## Replay the experiment or generate a new history
+
+With observed history, the simulated response can be wrong even
+though the learner receives the correct response recorded on that
+trial. With simulated history the new response supplies the feedback.
+Compare the two at identical coefficients and random seed.
+
+```{r}
+simulate_block <- function(history) {
+  set.seed(51)
+  x <- make_data(b, des, data = d, history = history,
+                 return_trialwise_parameters = TRUE)
+  attr(x, "trialwise_parameters")[, "a"]
+}
+round(cbind(observed = simulate_block("observed"),
+            simulated = simulate_block("simulated")), 3)
+```
+
+The boundaries coincide on the first trial and at the reset. The
+same choice is available for posterior prediction.
+
+```{r}
+new_run <- predict(fit1, n_post = 10, seed = 5)
+replay <- predict(fit1, n_post = 10, seed = 5, history = "observed")
+c(new_run = mean(new_run$R == new_run$target),
+  replay = mean(replay$R == replay$target))
+```
+
+`predict()` simulates practice responses too. Recovery and SBC
+condition on recorded responses for excluded trials.
+
+## Adapt the task itself
+
+Here each target has its own staircase. Correct feedback makes the
+next presentation of that target harder. A harder trial has a smaller
+absolute drift. We also let the previous trial's correctness affect
+the current boundary, regardless of target.
+
+```{r}
+task <- list(
+  correct = ~ R == target,
+  previous = ~ lag(correct, default = .5),
+  difficulty = adaptive(
+    initial = 3,
+    update = ~ max(1, min(5, difficulty + ifelse(correct, 1, -1))),
+    when = ~ feedback, by = ~ target
+  ),
+  signal = ~ (2 * (target == "right") - 1) * (6 - difficulty)
+)
+stair <- design(
+  list(v ~ 0 + signal, a ~ previous, t0 ~ 1),
+  data = d, model = DDM, functions = task, report_p_vector = FALSE
+)
+set.seed(1)
+run <- make_data(c(v = .45, a = 0, a_previous = .2, t0 = log(.2)),
+                 stair, data = d)
+run[c("trials", "target", "difficulty", "correct", "previous", "signal")]
+```
+
+Fitting uses recorded columns when available and reconstructs missing
+ones from the rules. `lag()` follows participant order. `by` applies
+only to the staircase. With `history = "simulated", adaptive = FALSE`
+you can regenerate feedback while keeping a recorded schedule.
+
+Ordinary R functions prepare static columns once. One-sided formulas
+use compiled arithmetic, comparisons, `ifelse()`, `lag()` and math
+functions during simulation. Use `register_feedback()` when a new
+outcome requires a more elaborate C++ calculation.
+
+### A stop-signal staircase
+
+`make_ssd()` supplies the same logic for a stop-signal experiment.
+A finite recorded delay marks a signal trial. `Inf` marks a GO trial.
+Here we preserve that schedule, start the delay at 250 ms and change
+it by 50 ms on each signal trial.
+
+```{r}
+stop_trials <- data.frame(
+  subjects = factor(1), trials = 1:12,
+  R = factor(rep(c("left", "right"), 6)), rt = .5, SSD = rep(c(Inf, .25), 6)
+)
+stop_des <- design(
+  list(mu ~ 1, muS ~ 1), data = stop_trials, model = SSEXG,
+  functions = list(SSD = make_ssd(SSD0 = .25, stairstep = .05)),
+  report_p_vector = FALSE
+)
+set.seed(14)
+s <- make_data(c(mu = log(.45), muS = log(.22)), stop_des, data = stop_trials)
+s[is.finite(s$SSD), c("trials", "SSD", "R")]
+```
+
+A response shortens the next delay. A successful stop (`R = NA`)
+lengthens it. Use `factors = "condition"` inside `make_ssd()` for a
+separate staircase in each condition.
+
+## Crossed effects and custom learners
+
+An item can shift the boundary or the weight on a participant's
+learned expectation. For fitting, that participant can keep one history
+across all items. An item-specific learning rate would change later
+predictions for other items. The crossed implementation currently
+requires shared learning parameters within each participant. Simulation
+with learning requires one likelihood group per participant.
+
+A custom row-wise kernel implements `evaluate()`. A sequential kernel
+keeps state in the instance. Here is a learner that adjusts more
+slowly for small errors, using $\delta|\delta|$ in place of $\delta$.
+
+```cpp
+#include <EMC2/trend.hpp>
+
+struct Learner : emc2::SequentialKernel {
+  double q;
+  Learner() : SequentialKernel(2) {}
+  void reset(Row p) override { q = p[0]; }
+  void predict(Row) override { value(1) = q; }
+  void update(Row p, Row x) override {
+    if (std::isnan(x[0])) return;
+    double error = x[0] - q;
+    value(2) = error;
+    q += p[1] * error * std::abs(error);
+  }
+};
+
+// [[Rcpp::export]]
+SEXP kernel_pointer() { return emc2::kernel_pointer<Learner>(); }
+```
+
+Save this as `learner.cpp`. The parameter order determines `p[0]` and
+`p[1]`. The kernel has two outputs. Only the first can be used before
+feedback. Declaring `alpha` as an update parameter lets it depend on
+the outcome.
+
+```{r eval=FALSE}
+learner <- register_kernel(
+  "learner.cpp", parameters = c("q0", "alpha"),
+  transforms = c(alpha = "pnorm"), predictions = 1, update = "alpha"
+)
+custom <- make_trend(make_base(
+  "a", "centered", make_kernel("reward", learner, reset = "start"),
+  phase = "pretransform"
+))
+```
+
+Replace `learning` by `custom` in the first design. After trial 1 the
+prediction is now $.5+.4(.5)^2=.6$. The same kernel runs in fitting,
+replay and prediction. Use `joint = TRUE` in
+`register_kernel()` when one state needs several inputs together.
+See `?register_kernel` for the row-wise interface.

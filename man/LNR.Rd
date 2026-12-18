@@ -20,7 +20,7 @@ argument of \code{design()}.They can also be accessed with \code{LNR()$p_types}.
    \strong{Parameter} \tab \strong{Transform} \tab \strong{Natural scale} \tab \strong{Default} \tab \strong{Mapping} \tab \strong{Interpretation} \cr
    \emph{m} \tab - \tab [-Inf, Inf] \tab 1 \tab  \tab Scale parameter \cr
    \emph{s} \tab log \tab [0, Inf] \tab log(1) \tab  \tab Shape parameter \cr
-   \emph{t0} \tab log \tab [0, Inf] \tab log(0) \tab  \tab Non-decision time \cr
+   \emph{t0} \tab log \tab [0.05, Inf) \tab log(0.05) \tab  \tab Non-decision time \cr
 }
 
 

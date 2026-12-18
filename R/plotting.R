@@ -20,7 +20,8 @@ plot_roc <- function(data,signalFactor="S",zROC=FALSE,qfun=NULL,main="",lim=NULL
 }
 
 #' Plot dependence between jointly sampled parameters
-#' @inheritParams draws
+#' @inheritParams parameters
+#' @param selection,scale,formula See [BYOM::draws()].
 #' @param variables Optional parameter names to retain.
 #' @param N Maximum number of joint draws to plot.
 #' @param do_plot Whether to display the pairs plot.
@@ -28,8 +29,8 @@ plot_roc <- function(data,signalFactor="S",zROC=FALSE,qfun=NULL,main="",lim=NULL
 #' @return Invisibly returns the empirical correlation matrix.
 #' @export
 pairs_posterior <- function(x, selection = "mean", scale = "natural", formula = NULL,
-                            variables = NULL, N = 500L, do_plot = TRUE, ...) {
-  values <- parameters(x, selection, scale, formula)
+                            variables = NULL, N = 500L, do_plot = TRUE, ..., component = NULL) {
+  values <- parameters(x, selection, scale, formula, component = component)
   if (!is.null(variables)) values <- posterior::subset_draws(values, variable = variables)
   values <- posterior::as_draws_matrix(values)
   if (nrow(values) > N) values <- values[sample.int(nrow(values), N), , drop = FALSE]
@@ -37,61 +38,6 @@ pairs_posterior <- function(x, selection = "mean", scale = "natural", formula = 
   invisible(stats::cor(values))
 }
 
-#' Plot posterior parameter densities or chain traces
-#' @inheritParams draws
-#' @param variables Optional parameter names to retain.
-#' @param type Density plot or trace plot by chain.
-#' @param prior Overlay the corresponding prior density.
-#' @param n_prior Number of joint prior draws for an overlay.
-#' @param layout Optional graphics panel layout.
-#' @param ... Arguments passed to plot or matplot.
-#' @return Invisibly returns the selected posterior draws array.
-#' @export
-plot_pars <- function(x, selection = "mean", scale = "natural", formula = NULL,
-                      variables = NULL, type = c("density", "trace"), prior = FALSE,
-                      n_prior = 1000L, layout = NULL, ...) {
-  type <- match.arg(type)
-  values <- parameters(x, selection, scale, formula)
-  if (!is.null(variables)) values <- posterior::subset_draws(values, variable = variables)
-  variables <- posterior::variables(values)
-  variables <- variables[vapply(variables, function(name)
-    !all(is.na(values[, , name])), logical(1))]
-  if (!length(variables)) stop("This selection has no defined parameters to plot")
-  prior_values <- NULL
-  if (prior) {
-    if (!inherits(x, "emc")) stop("A compiled EMC2 model is needed for a prior overlay")
-    prior_values <- parameters(BYOM::sample_prior(x$model, n_prior), selection, scale, formula)
-    prior_values <- posterior::as_draws_matrix(posterior::subset_draws(prior_values, variable = variables))
-  }
-  oldpar <- graphics::par(no.readonly = TRUE)
-  on.exit(graphics::par(oldpar))
-  if (is.null(layout)) layout <- grDevices::n2mfrow(min(9L, length(variables)))
-  graphics::par(mfrow = layout)
-  dots <- list(...)
-  for (name in variables) {
-    chains <- values[, , name, drop = FALSE]
-    dim(chains) <- dim(values)[1:2]
-    if (type == "trace") {
-      do.call(graphics::matplot, c(list(x = seq_len(nrow(chains)), y = chains),
-        add_defaults(dots, type = "l", lty = 1, xlab = "Iteration", ylab = name)))
-    } else {
-      posterior_values <- as.numeric(chains)
-      density <- if (length(unique(posterior_values)) > 1L) stats::density(posterior_values) else NULL
-      prior_density <- if (!is.null(prior_values) && length(unique(prior_values[, name])) > 1L)
-        stats::density(prior_values[, name]) else NULL
-      limits <- range(posterior_values, if (!is.null(prior_values)) prior_values[, name])
-      height <- max(1, density$y, prior_density$y)
-      do.call(graphics::plot, c(list(x = limits, y = c(0, height)),
-        add_defaults(dots, type = "n", xlab = name, ylab = "Density")))
-      if (!is.null(prior_density)) graphics::lines(prior_density, col = "grey60", lty = 2) else
-        if (!is.null(prior_values)) graphics::abline(v = prior_values[1L, name], col = "grey60", lty = 2)
-      if (!is.null(density)) graphics::lines(density) else graphics::abline(v = posterior_values[1L])
-    }
-  }
-  invisible(values)
-}
-
-# Spectrum plotting -------------------------------------------------------
 order_pp <- function(df) {
   df[order(df$subjects, df$postn, df$trials), ]
 }
@@ -170,7 +116,7 @@ get_power_spectra <- function(data,
   compute_spec <- function(x, spec_args) {
     spec.pgram(
       x = x,
-      deamean = spec_args$demean,
+      demean = spec_args$demean,
       spans   = spec_args$spans,
       taper   = spec_args$taper,
       detrend = spec_args$detrend,
@@ -180,34 +126,6 @@ get_power_spectra <- function(data,
     )
   }
 
-  # --------------------------
-  # Case 1: Mean posterior predictive spectra
-  # --------------------------
-  # if (mean.pp) {
-  #   pp <- data[order(data$subjects, data$postn, data$trials), ]
-  #
-  #   power_df <- aggregate(rt ~ postn * subjects, pp, function(x) compute_spec(x, spec_args=spec_args)$spec)
-  #   freq_df  <- aggregate(rt ~ postn * subjects, pp, function(x) compute_spec(x, spec_args=spec_args)$freq)
-  #
-  #   # Unlist spectra & frequencies into matrices
-  #   if (is.list(power_df$rt)) power_df$rt <- do.call(rbind, power_df$rt)
-  #   if (is.list(freq_df$rt))  freq_df$rt  <- do.call(rbind, freq_df$rt)
-  #
-  #   power_by_subj <- lapply(unique(power_df$subjects),
-  #                           function(s) colMeans(power_df[power_df$subjects == s, "rt"]))
-  #
-  #   freq_by_subj  <- lapply(unique(freq_df$subjects),
-  #                           function(s) colMeans(freq_df[freq_df$subjects == s, "rt"]))
-  #
-  #   mean_power <- colMeans(do.call(rbind, power_by_subj))
-  #   mean_freq  <- colMeans(do.call(rbind, freq_by_subj))
-  #
-  #   return(data.frame(freq = mean_freq, power = mean_power))
-  # }
-
-  # --------------------------
-  # Case 2: Posterior predictive spectra by postn
-  # --------------------------
   if (by.postn) {
     pp <- data[order(data$subjects, data$postn, data$trials), ]
     subjects <- unique(pp$subjects)
@@ -382,4 +300,70 @@ plot_spectrum <- function(dat, pp = NULL,
   lines(freq_t, pow_t, col = par()$col)
 
   invisible(result)
+}
+
+#' Stop-signal inhibition and response time curves
+#'
+#' At each delay, `plot_ss_if()` shows the probability of responding and
+#' `plot_ss_srrt()` the mean RT of responses on signal trials. Participants
+#' contribute equally within each bin. Blue intervals summarize predictions
+#' across draws. Go trials have `SSD = Inf` and are excluded.
+#' @param input A fit or a data frame with `subjects`, `SSD`, `R` and `rt`.
+#' @param post_predict Optional predictions with a `postn` column.
+#' @param probs Quantile boundaries for the observed delays, shared across
+#'   participants and predictions. Use `NULL` for one point per distinct delay.
+#' @param n_post Number of predictive draws to generate for a fit.
+#' @param ... Additional graphical arguments to [graphics::plot()].
+#' @return Invisibly, the plotted means and optional 95 percent predictive intervals.
+#' @export
+plot_ss_if <- function(input, post_predict = NULL, probs = 0:4 / 4, n_post = 50L, ...) {
+  .stop_curve(input, post_predict, probs, n_post, FALSE, ...)
+}
+
+#' @rdname plot_ss_if
+#' @export
+plot_ss_srrt <- function(input, post_predict = NULL, probs = 0:4 / 4, n_post = 50L, ...) {
+  .stop_curve(input, post_predict, probs, n_post, TRUE, ...)
+}
+
+.stop_curve <- function(input, predicted, probs, n_post, rt, ...) {
+  if (inherits(input, "emc")) {
+    if (is.null(predicted)) predicted <- predict(input, n_post = n_post)
+    input <- get_data(input)
+  }
+  observed <- input[is.finite(input$SSD), , drop = FALSE]
+  if (!nrow(observed)) stop("Supply signal trials with finite SSDs.")
+  delays <- sort(unique(observed$SSD))
+  bin <- if (is.null(probs) || length(delays) < length(probs)) {
+    function(x) match(x, delays)
+  } else {
+    cuts <- unique(quantile(observed$SSD, probs))
+    function(x) cut(x, cuts, include.lowest = TRUE, labels = FALSE)
+  }
+  by_draw <- function(d) {
+    value <- if (rt) d$rt else !is.na(d$R)
+    means <- aggregate(list(value = value),
+      list(bin = bin(d$SSD), subject = d$subjects, draw = d$postn %||% rep(1, nrow(d))),
+      mean, na.rm = TRUE)
+    aggregate(means["value"], means[c("bin", "draw")], mean, na.rm = TRUE)
+  }
+  ssd <- tapply(observed$SSD, bin(observed$SSD), mean)
+  out <- data.frame(SSD = as.numeric(ssd), observed = by_draw(observed)$value)
+  if (!is.null(predicted)) {
+    values <- by_draw(predicted[is.finite(predicted$SSD), , drop = FALSE])
+    intervals <- t(vapply(split(values$value, factor(values$bin, levels = names(ssd))),
+                          quantile, numeric(3), probs = c(.025, .5, .975), na.rm = TRUE))
+    colnames(intervals) <- c("lower", "median", "upper")
+    out <- cbind(out, intervals)
+  }
+  ylim <- if (rt) range(out[-1L], finite = TRUE) else c(0, 1)
+  if (!all(is.finite(ylim))) stop("No signal responses with a recorded RT.")
+  args <- add_defaults(list(...), xlab = "SSD (s)", ylab = if (rt) "Signal-respond RT (s)" else "Pr(response)",
+                       ylim = ylim, type = "b", pch = 16)
+  do.call(plot, c(list(out$SSD, out$observed), args))
+  if (!is.null(predicted)) {
+    segments(out$SSD, out$lower, out$SSD, out$upper, col = "#3178A7")
+    lines(out$SSD, out$median, type = "b", col = "#3178A7")
+  }
+  invisible(out)
 }

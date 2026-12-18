@@ -8,6 +8,8 @@
 #include "likelihood_bridge.h"
 #include "trend_mapping.hpp"
 #include "simulation.hpp"
+#include "custom.hpp"
+#include "trial_rules.hpp"
 #include <EMC2/trend.hpp>
 
 using namespace Rcpp;
@@ -53,7 +55,7 @@ public:
   std::shared_ptr<const std::vector<BoundSpec>> bounds;
 
   PreparedMapping(const DataFrame& data, const List& specification,
-                  const CharacterVector& coefficient_names)
+                  const CharacterVector& coefficient_names, std::vector<TrendOutput>* record = nullptr)
     : sampled_(coefficient_names.size()), mapping_api_(byom::mapping_api()),
       mapping_(nullptr, mapping_api_.destroy) {
     const int rows = data.nrows();
@@ -82,7 +84,6 @@ public:
       coefficient_links.push_back({}); // Constants bypass coefficient pretransforms.
     }
 
-    parameters = ParamTable(rows, parameter_names);
     std::vector<byom::ParameterDesign> observation_designs;
     for (const auto& name : as<std::vector<std::string>>(parameter_names)) {
       if (!designs.containsElementNamed(name.c_str()))
@@ -90,21 +91,51 @@ public:
       NumericMatrix matrix = designs[name];
       if (matrix.nrow() != rows)
         stop("Observation design rows do not match the likelihood data");
-      SEXP reparameterization = matrix.attr("parameter_design");
-      CharacterVector columns = colnames(matrix);
-      if (columns.size() != matrix.ncol())
-        stop("Observation designs need named coefficient columns");
+      std::vector<std::string> columns;
+      if (matrix.ncol()) columns = as<std::vector<std::string>>(colnames(matrix));
       byom::Mat values = Eigen::Map<const byom::Mat>(matrix.begin(), rows, matrix.ncol());
-      observation_designs.push_back({name, as<std::vector<std::string>>(columns), std::move(values),
-        !Rf_isNull(reparameterization) && as<bool>(reparameterization)});
+      observation_designs.push_back({name, std::move(columns), std::move(values)});
     }
+    List transforms = specification["transform"];
     mapping_.reset(mapping_api_.create(input_names, observation_designs,
-      mapping_links(parameter_names, List(specification["transform"])), coefficient_links), mapping_api_.destroy);
-    if (specification.containsElementNamed("trend") && !Rf_isNull(specification["trend"])) {
-      append_trends(*mapping_, as<List>(specification["trend"]), data);
-      mapping_api_.compile(mapping_.get());
+      mapping_links(parameter_names, transforms), coefficient_links), mapping_api_.destroy);
+    const bool trend = specification.containsElementNamed("trend") && !Rf_isNull(specification["trend"]);
+    const bool post = transforms.containsElementNamed("post_transform");
+    const bool derived = transforms.containsElementNamed("derived");
+    if (derived) mapping_api_.derive(mapping_.get(), transforms["derived"]);
+    if (trend)
+      append_trends(*mapping_, as<List>(specification["trend"]), data, record);
+    if (post) {
+      NumericMatrix weights = transforms["post_transform"];
+      mapping_->operations.push_back(byom::post_transform_operation(
+        as<std::vector<std::string>>(colnames(weights)),
+        Eigen::Map<const byom::Mat>(weights.begin(), weights.nrow(), weights.ncol())));
     }
+    if (specification.containsElementNamed("multipliers")) {
+      List terms = specification["multipliers"];
+      for (const auto& name : as<std::vector<std::string>>(terms.names())) {
+        auto predictors = as<std::vector<std::string>>(terms[name]);
+        for (const auto& variable : predictors) {
+          const std::string channel = "data:" + variable;
+          auto& labels = mapping_->data_names;
+          if (std::find(labels.begin(), labels.end(), channel) == labels.end()) {
+            labels.push_back(channel);
+            mapping_->data.conservativeResize(rows, labels.size());
+            mapping_->data.col(labels.size()-1).setZero();
+          }
+        }
+        byom::multiply_design_column(*mapping_, name, predictors);
+      }
+    }
+    if (specification.containsElementNamed("output_rows") && !Rf_isNull(specification["output_rows"]))
+      mapping_->output_rows = as<std::vector<int>>(specification["output_rows"]);
+    mapping_api_.compile(mapping_.get());
     mapping_api_.prepare(mapping_.get(), scratch_);
+    if (record) {
+      parameters.base = ParameterMatrix(rows, mapping_->output_names.size());
+      return;
+    }
+    parameters = ParamTable(mapping_->output_count(), parameter_names);
     auto prepared_bounds = prepare_bounds(parameters, List(specification["bound"]));
     for (auto& bound : prepared_bounds)
       bound.groups = mapping_api_.output_groups(mapping_.get(), bound.col_idx);
@@ -127,6 +158,7 @@ public:
   }
   const byom::Vec& coefficients() const { return coefficients_; }
   const byom::MappingPlan& plan() const { return *mapping_; }
+  byom::ProposalBatch* proposal() const { return scratch_.proposal.get(); }
 
   template<class Derived>
   void evaluate(const Eigen::MatrixBase<Derived>& candidate) {
@@ -141,7 +173,6 @@ class PreparedLikelihood {
     PreparedMapping mapping;
     std::vector<int> row_ok;
     NativeEvaluator native;
-    NativePointwise pointwise;
     ParameterMatrix runtime;
     std::vector<int> trial_ok;
     std::vector<double> trial_loglik;
@@ -149,11 +180,12 @@ class PreparedLikelihood {
       void (*)(accumulatr::LikelihoodWorkspace*)> race;
 
     Worker(const DataFrame& data, const List& specification, const CharacterVector& names)
-      : mapping(data, specification, names), row_ok(data.nrows(), 1), race(nullptr, nullptr) {}
+      : mapping(Rf_isNull(specification["history"]) ? data : as<DataFrame>(specification["history"]),
+                specification, names), row_ok(data.nrows(), 1), race(nullptr, nullptr) {}
     Worker(const Worker& other, const accumulatr::LikelihoodAPI* api,
            const accumulatr::PreparedLikelihood* plan)
       : mapping(other.mapping), row_ok(other.row_ok), native(other.native),
-        pointwise(other.pointwise), runtime(other.runtime), trial_ok(other.trial_ok), trial_loglik(other.trial_loglik),
+        runtime(other.runtime), trial_ok(other.trial_ok), trial_loglik(other.trial_loglik),
         race(api ? api->workspace(plan) : nullptr, api ? api->destroy_workspace : nullptr) {}
   };
   int rows_, rows_per_trial_ = 0, batch_threads_ = 1;
@@ -167,9 +199,9 @@ class PreparedLikelihood {
 
 public:
   PreparedLikelihood(const DataFrame& data, const List& specification,
-                     const CharacterVector& coefficient_names, double min_ll, bool assessment)
+                     const CharacterVector& coefficient_names, double min_ll)
     : rows_(data.nrows()), min_ll_(min_ll), race_(nullptr, nullptr) {
-    if (rows_ < 1) stop("A likelihood component must contain observation rows");
+    trial_counts_ = as<std::vector<int>>(data.attr("trial_counts"));
     workers_.emplace_back(new Worker(data, specification, coefficient_names));
     auto& worker = *workers_[0];
     const std::string type = as<std::string>(specification["c_name"]);
@@ -184,14 +216,10 @@ public:
         *worker.mapping.bounds, independent);
       NumericMatrix defaults = recipe["defaults"];
       worker.runtime = ParameterMatrix(defaults);
-      trial_counts_ = as<std::vector<int>>(context["trial_counts"]);
       if (trial_counts_.empty() || worker.runtime.nrow() % trial_counts_.size())
         stop("AccumulatR parameter rows do not form complete trial blocks");
-      for (int count : trial_counts_) if (count < 1)
-        stop("AccumulatR trial multiplicities must be positive");
       rows_per_trial_ = worker.runtime.nrow() / trial_counts_.size();
       worker.trial_ok.resize(trial_counts_.size());
-      worker.trial_loglik.resize(trial_counts_.size());
       CharacterVector columns = colnames(defaults);
       for (int j = 2; j < worker.runtime.ncol(); ++j) {
         std::string name = as<std::string>(columns[j]);
@@ -207,10 +235,10 @@ public:
       worker.race = decltype(worker.race)(accumulatr_->workspace(race_.get()),
         accumulatr_->destroy_workspace);
     } else {
-      worker.native = prepare_native_likelihood(type, data, worker.mapping.parameters, min_ll);
-      if (assessment) worker.pointwise = prepare_native_pointwise(type, data, worker.mapping.parameters, min_ll);
-      rows_per_trial_ = data.containsElementNamed("lR") ? unique(IntegerVector(data["lR"])).size() : 1;
+      worker.native = type == "CUSTOM" ? emc2::custom_likelihood(specification["custom"], data)
+        : prepare_native_likelihood(type, data, worker.mapping.parameters, *worker.mapping.bounds);
     }
+    worker.trial_loglik.resize(trial_counts_.size());
   }
 
   void prepare(int slots) {
@@ -242,51 +270,54 @@ public:
       if (!all_valid) prepare_accumulatr_trial_ok(worker.row_ok, rows_per_trial_, worker.trial_ok);
       accumulatr_->evaluate(race_.get(), worker.race.get(), worker.runtime.begin(),
         all_valid ? nullptr : worker.trial_ok.data(), worker.trial_loglik.data());
-      double result = 0;
-      for (int trial = 0; trial < static_cast<int>(trial_counts_.size()); ++trial) {
-        double& value = worker.trial_loglik[trial];
-        value = std::max(min_ll_, value);
-        result += trial_counts_[trial] * value;
-      }
-      return result;
+    } else {
+      const bool valid = check_bounds(mapping.parameters, *mapping.bounds, worker.row_ok);
+      worker.native(mapping.parameters, worker.row_ok, valid, worker.trial_loglik);
     }
-    const bool all_valid = check_bounds(mapping.parameters, *mapping.bounds, worker.row_ok);
-    return worker.native(mapping.parameters, worker.row_ok, all_valid);
+    double result = 0;
+    for (int i = 0; i < static_cast<int>(trial_counts_.size()); ++i) {
+      double& value = worker.trial_loglik[i];
+      if (!std::isfinite(value) || value < min_ll_) value = min_ll_;
+      result += trial_counts_[i] * value;
+    }
+    return result;
   }
 
   byom::Mat pointwise(const byom::Mat& candidates, int index) {
-    auto& worker = *workers_[index];
-    const int trials = accumulatr_ ? trial_counts_.size() : rows_ / rows_per_trial_;
-    byom::Mat result(candidates.rows(), trials);
+    const auto& ll = workers_[index]->trial_loglik;
+    byom::Mat result(candidates.rows(), ll.size());
     for (int row = 0; row < candidates.rows(); ++row) {
-      if (accumulatr_) {
-        evaluate(candidates.row(row).transpose(), index);
-        for (int j = 0; j < trials; ++j) result(row,j) = worker.trial_loglik[j];
-      } else {
-        worker.mapping.evaluate(candidates.row(row).transpose());
-        const bool valid = check_bounds(worker.mapping.parameters, *worker.mapping.bounds, worker.row_ok);
-        auto values = worker.pointwise(worker.mapping.parameters, worker.row_ok, valid);
-        for (int j = 0; j < trials; ++j) result(row,j) = values[j];
-      }
+      evaluate(candidates.row(row).transpose(), index);
+      result.row(row) = Eigen::Map<const byom::Vec>(ll.data(), ll.size()).transpose();
     }
     return result;
   }
 
-  byom::Vec evaluate_batch(const byom::Mat& candidates) {
+  bool shared() const { return workers_[0]->mapping.proposal() != nullptr; }
+
+  byom::Vec score(const byom::Mat& candidates, int slot = -1, byom::ProposalBatch batch = {}) {
     byom::Vec result(candidates.rows());
-    const int count = std::min<int>(batch_threads_, candidates.rows());
-    byom::parallel_for(count, count, [&](int worker) {
+    const int count = slot < 0 ? std::min<int>(batch_threads_, candidates.rows()) : 1;
+    auto run = [&](int worker) {
       const int begin = candidates.rows() * worker / count;
       const int end = candidates.rows() * (worker + 1) / count;
-      for (int row = begin; row < end; ++row)
-        result[row] = evaluate(candidates.row(row).transpose(), worker);
-    });
-    return result;
-  }
-  byom::Vec evaluate_worker(const byom::Mat& candidates, int worker) {
-    byom::Vec result(candidates.rows());
-    for (int row = 0; row < candidates.rows(); ++row)
-      result[row] = evaluate(candidates.row(row).transpose(), worker);
+      const int index = slot < 0 ? worker : slot;
+      auto* proposal = workers_[index]->mapping.proposal();
+      if (proposal) {
+        // Batch views belong to the scorer, including when a provider throws.
+        struct Clear { byom::ProposalBatch& view; ~Clear() { view = {}; } } clear{*proposal};
+        *proposal = batch;
+        for (int row = begin; row < end; ++row) {
+          proposal->row = batch.row + row;
+          result[row] = evaluate(candidates.row(row).transpose(), index);
+        }
+      } else {
+        for (int row = begin; row < end; ++row)
+          result[row] = evaluate(candidates.row(row).transpose(), index);
+      }
+    };
+    if (count == 1) run(0);
+    else byom::parallel_for(count, count, run);
     return result;
   }
 };
@@ -326,30 +357,135 @@ List map_parameters(NumericMatrix candidates, List designs, SEXP constants,
   return result;
 }
 
-// Each factor is one participant; p_types gives its native parameter order.
+static List trajectory_summary(NumericMatrix draws, double level) {
+  const int n = draws.nrow(), cells = draws.ncol();
+  if (level == 0) return List::create(_["draws"] = draws);
+  NumericVector mean(cells), lower(cells), upper(cells);
+  for (int j = 0; j < cells; ++j) {
+    double* x = draws.begin() + R_xlen_t(j)*n;
+    const double m = std::accumulate(x, x+n, 0.) / n;
+    if (!std::isfinite(m)) {
+      mean[j] = lower[j] = upper[j] = NA_REAL;
+      continue;
+    }
+    auto quantile = [&](double p) {
+      const double index = (n-1)*p;
+      const int i = int(index);
+      std::nth_element(x, x+i, x+n);
+      if (index == i) return x[i];
+      return x[i] + (index-i)*(*std::min_element(x+i+1, x+n)-x[i]);
+    };
+    mean[j] = m;
+    lower[j] = quantile((1-level)/2);
+    upper[j] = quantile((1+level)/2);
+  }
+  return List::create(_["mean"] = mean, _["lower"] = lower, _["upper"] = upper);
+}
+
+// Replay all requested kernel outputs in a single pass over each draw.
+// [[Rcpp::export]]
+List kernel_trajectories(NumericMatrix candidates, DataFrame data, List specification, double level) {
+  std::vector<TrendOutput> outputs;
+  PreparedMapping mapping(data, specification, colnames(candidates), &outputs);
+  std::vector<NumericMatrix> draws;
+  for (const auto& out : outputs)
+    draws.emplace_back(candidates.nrow(), out.streams * out.width * (data.nrows() / out.stride));
+  Eigen::Map<const byom::Mat> theta(candidates.begin(), candidates.nrow(), candidates.ncol());
+  for (int d = 0; d < candidates.nrow(); ++d) {
+    if (d % 256 == 0) checkUserInterrupt();
+    mapping.evaluate(theta.row(d).transpose());
+    const auto* src = mapping.parameters.base.begin();
+    for (size_t k = 0; k < outputs.size(); ++k) {
+      auto& block = draws[k];
+      for (int j = 0; j < block.ncol(); ++j, src += outputs[k].stride) block(d,j) = *src;
+    }
+  }
+  List result;
+  for (size_t k = 0; k < outputs.size(); ++k) {
+    List values = trajectory_summary(draws[k], level);
+    values.attr("width") = outputs[k].width;
+    values.attr("stride") = outputs[k].stride;
+    result[outputs[k].kernel] = values;
+  }
+  return result;
+}
+
+// R's RNG and the cognitive generators run on the calling thread. BYOM supplies
+// one batch of joint coefficients per participant in the original trial order.
+// [[Rcpp::export]]
+SEXP emc_simulator(Function generate, CharacterVector outcomes, IntegerVector observations) {
+  SEXP callback = generate;
+  auto simulator = std::make_unique<byom::Simulator>();
+  simulator->outcomes = as<std::vector<std::string>>(outcomes);
+  simulator->observations = as<std::vector<int>>(observations);
+  simulator->simulate = [callback](int f, const byom::Mat& candidates, byom::RNG&,
+                                    const byom::Simulation& out) {
+    NumericMatrix rows(candidates.rows(), candidates.cols(), candidates.data());
+    List batch = Function(callback)(f + 1, rows);
+    for (int i = 0; i < batch.size(); ++i) {
+      List trial = batch[i];
+      for (int k = 0; k < out.columns.size(); ++k) {
+        NumericVector values = as<NumericVector>(trial[k]);
+        if (values.size() != out.observations) stop("Simulator returned an incomplete trial block");
+        std::copy(values.begin(), values.end(), &out(i, 0, k));
+      }
+    }
+  };
+  XPtr<byom::Simulator> ptr(simulator.release(), true, Rf_install(byom::simulator_pointer_tag), callback);
+  ptr.attr("class") = "byom_main_thread";
+  return ptr;
+}
+
+// Compile each learner on the complete participant sequence before splitting
+// its outputs across the observed combinations of grouping levels.
+// [[Rcpp::export]]
+SEXP emc_shared_kernels(DataFrame data, List specification, CharacterVector coefficients,
+                        std::vector<int> varying) {
+  PreparedMapping full(data, specification, coefficients);
+  List trend = specification["trend"], kernels = trend["kernels"];
+  CharacterVector ids = kernels.names();
+  auto shared = std::make_unique<SharedKernels>();
+  for (int k = 0; k < kernels.size(); ++k) {
+    List kernel = kernels[k];
+    if (!as<bool>(kernel["sequential"])) continue;
+    auto id = as<std::string>(ids[k]);
+    shared->emplace(id, byom::mapping_api().share(&full.plan(), "kernel:" + id, varying));
+  }
+  return XPtr<SharedKernels>(shared.release(), true);
+}
+
+// Each factor has its own rows and native parameter order.
 // [[Rcpp::export]]
 SEXP emc_likelihood(List dadm_list, List specifications,
-                    CharacterVector coefficient_names, double min_ll, bool assessment = false) {
+                    CharacterVector coefficient_names, double min_ll) {
   if (dadm_list.size() != specifications.size() || !dadm_list.size() ||
       !coefficient_names.size() || !std::isfinite(min_ll))
     stop("Invalid native likelihood preparation dimensions or likelihood floor");
   auto factors = std::make_shared<std::vector<std::unique_ptr<PreparedLikelihood>>>();
   for (int factor = 0; factor < dadm_list.size(); ++factor)
-    factors->emplace_back(new PreparedLikelihood(DataFrame(dadm_list[factor]),
-      List(specifications[factor]), coefficient_names, min_ll, assessment));
+    factors->emplace_back(Rf_isNull(specifications[factor]) ? nullptr :
+      new PreparedLikelihood(DataFrame(dadm_list[factor]), List(specifications[factor]), coefficient_names, min_ll));
   auto callback = new byom::Likelihood{
     [factors](int factor, const byom::Mat& candidates) {
-      return (*factors)[factor]->evaluate_batch(candidates);
+      const auto& plan = (*factors)[factor];
+      return plan ? plan->score(candidates) : byom::Vec::Zero(candidates.rows());
     },
     [factors](int slots) {
-      for (auto& factor : *factors) factor->prepare(slots);
+      for (auto& factor : *factors) if (factor) factor->prepare(slots);
     },
     [factors](int factor, const byom::Mat& candidates, int worker) {
-      return (*factors)[factor]->evaluate_worker(candidates, worker);
+      const auto& plan = (*factors)[factor];
+      return plan ? plan->score(candidates, worker) : byom::Vec::Zero(candidates.rows());
     }
   };
-  if (assessment) callback->pointwise = [factors](int factor, const byom::Mat& rows, int worker) {
-    return (*factors)[factor]->pointwise(rows, worker);
+  if (std::any_of(factors->begin(), factors->end(), [](const auto& p) { return p && p->shared(); }))
+    callback->propose = [factors](int factor, const byom::Mat& rows, int worker, const byom::ProposalBatch& batch) {
+      const auto& plan = (*factors)[factor];
+      return plan ? plan->score(rows, worker, batch) : byom::Vec::Zero(rows.rows());
+    };
+  callback->pointwise = [factors](int factor, const byom::Mat& rows, int worker) {
+    const auto& plan = (*factors)[factor];
+    return plan ? plan->pointwise(rows, worker) : byom::Mat(rows.rows(), 0);
   };
   return XPtr<byom::Likelihood>(callback, true, Rf_install(byom::likelihood_pointer_tag));
 }
@@ -384,9 +520,18 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
   const auto& plan = mapping.plan();
   const auto& api = byom::mapping_api();
   byom::MappingCursor cursor;
-  api.prepare_cursor(&plan,cursor);
+  const bool batch = as<bool>(specification["batch"]);
+  if (!batch) api.prepare_cursor(&plan,cursor);
+  TrialRules rules(as<List>(specification["rules"]));
   const int N = data.nrows(), T = N/rows_per_trial, P = plan.output_names.size();
-  auto generator = prepare_simulator(model,data,plan.output_names,rows_per_trial);
+  auto generator = model.containsElementNamed("custom") ? emc2::custom_simulator(model["custom"], data)
+    : prepare_simulator(model,data,plan.output_names,rows_per_trial);
+  if (generator.history && as<bool>(specification["observed"])) {
+    List custom = model["custom"];
+    const auto observed = emc2::columns(data, custom["outcomes"]);
+    std::copy(observed->begin(), observed->end(), generator.history->data());
+    generator.history.reset(); // The callback retains the recorded sequence.
+  }
   auto index = [](const std::vector<std::string>& names, const std::string& name) {
     auto i = std::find(names.begin(),names.end(),name);
     return i == names.end() ? -1 : int(i-names.begin());
@@ -408,67 +553,135 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
     update = *static_cast<emc_feedback*>(R_ExternalPtrAddr(pointer));
     updated.resize(rows_per_trial,output_names.size());
   }
-  struct Binding { int mapping, history; };
-  std::vector<Binding> responses, times, outputs;
+  struct Binding { int mapping, history, rule; };
+  auto bind = [&](const std::string& name) {
+    return Binding{index(plan.data_names,"data:"+name),index(input_names,name),rules.index(name)};
+  };
+  std::vector<Binding> responses, continuous, outputs;
+  LogicalVector use;
+  if (!Rf_isNull(specification["likelihood_trials"])) use = as<LogicalVector>(specification["likelihood_trials"]);
+  std::vector<IntegerVector> recorded_choices;
+  std::vector<NumericVector> recorded_values;
   for (int rank = 0; rank < generator.ranks; ++rank) {
     const std::string suffix = rank ? std::to_string(rank+1) : "";
-    responses.push_back({index(plan.data_names,"data:R"+suffix),index(input_names,"R"+suffix)});
-    times.push_back({index(plan.data_names,"data:rt"+suffix),index(input_names,"rt"+suffix)});
+    responses.push_back(bind("R"+suffix));
+    if (use.size()) recorded_choices.emplace_back(data["R"+suffix]);
   }
-  for (const auto& name : output_names) outputs.push_back({index(plan.data_names,"data:"+name),index(input_names,name)});
+  for (const auto& name : generator.continuous) {
+    continuous.push_back(bind(name));
+    if (use.size()) recorded_values.push_back(data.containsElementNamed(name.c_str()) ?
+      as<NumericVector>(data[name]) : NumericVector());
+  }
+  for (const auto& name : output_names) outputs.push_back(bind(name));
+  const int ssd = generator.onsets ? index(rules.outputs,"SSD") : -1;
+  std::vector<Binding> variables;
+  for (const auto& name : rules.outputs)
+    variables.push_back({index(plan.data_names,"data:"+name),index(input_names,name),-1});
+  const bool sequential = !batch && std::any_of(plan.operations.begin(),plan.operations.end(),
+    [](const auto& op) {return bool(op.advance);});
   auto write = [&](const Binding& b, int row, double value) {
     if (b.mapping >= 0) cursor.data(row,b.mapping) = value;
     if (b.history >= 0) history(row,b.history) = value;
+    if (b.rule >= 0) rules.values(row/rows_per_trial,b.rule) = value;
   };
   byom::Vec coefficients = mapping.coefficients();
   byom::Mat parameters(rows_per_trial,P);
   std::vector<int> response(generator.ranks);
-  std::vector<double> time(generator.ranks);
+  std::vector<double> values(continuous.size());
   List result(candidates.nrow());
   for (int draw = 0; draw < candidates.nrow(); ++draw) {
     Rcpp::checkUserInterrupt();
     coefficients.head(candidates.ncol()) = Eigen::Map<const byom::Mat>(candidates.begin(),candidates.nrow(),candidates.ncol()).row(draw).transpose();
-    api.reset_cursor(&plan,cursor);
-    cursor.data = plan.data;
+    if (batch) mapping.evaluate(coefficients.head(candidates.ncol()));
+    else {
+      api.reset_cursor(&plan,cursor);
+      cursor.data = plan.data;
+    }
+    rules.reset();
     history = initial_history;
-    for (const auto& bindings : {responses,times,outputs}) for (const auto& b : bindings) {
+    if (!batch) for (const auto& bindings : {responses,continuous,outputs}) for (const auto& b : bindings) {
       if (b.mapping >= 0) cursor.data.col(b.mapping).setConstant(NA_REAL);
       if (b.history >= 0) history.col(b.history).setConstant(NA_REAL);
     }
     IntegerMatrix choices(T,generator.ranks);
-    NumericMatrix rts(T,generator.ranks), feedback_values(N,outputs.size());
+    NumericMatrix numeric(T,continuous.size()), feedback_values(N,outputs.size());
     NumericMatrix trajectory(keep_parameters ? N : 0,P);
     IntegerVector components(T);
     for (int trial = 0; trial < T; ++trial) {
       const int first = trial*rows_per_trial;
-      for (int r = 0; r < rows_per_trial; ++r)
-        api.evaluate_row(&plan,coefficients,cursor,first+r,parameters.middleRows(r,1));
-      for (const auto& b : *mapping.bounds) for (int r = 0; r < rows_per_trial; ++r) {
-        const double value = parameters(r,b.col_idx);
-        if (!((value > b.min_val && value < b.max_val) || (b.has_exception && value == b.exception_val)))
-          stop("Simulation parameter '%s' is outside its bounds at trial %d",plan.output_names[b.col_idx],trial+1);
-      }
-      if (keep_parameters) for (int j = 0; j < P; ++j)
-        for (int r = 0; r < rows_per_trial; ++r) trajectory(first+r,j) = parameters(r,j);
-      components[trial] = generator.draw(parameters,trial,response,time)+1;
-      for (int rank = 0; rank < generator.ranks; ++rank) {
-        choices(trial,rank) = response[rank]; rts(trial,rank) = time[rank];
-        for (int r = 0; r < rows_per_trial; ++r) {
-          write(responses[rank],first+r,response[rank] ? double(response[rank]) : NA_REAL);
-          write(times[rank],first+r,time[rank]);
+      if (!variables.empty()) {
+        rules.start(trial);
+        for (int j = 0; j < rules.pre; ++j)
+          for (int r = 0; r < rows_per_trial; ++r)
+            write(variables[j], first+r, rules.values(trial,rules.first+j));
+        if (ssd >= 0) {
+          const double delay = rules.values(trial,rules.first+ssd);
+          if (delay != R_PosInf) {
+            if (!(delay >= 0)) stop("Invalid SSD at trial %d",trial+1);
+            for (int r : generator.delayed) (*generator.onsets)[first+r] = delay;
+          }
         }
       }
+      if (batch)
+        parameters = Eigen::Map<const byom::Mat>(mapping.parameters.base.begin(),N,P).middleRows(first,rows_per_trial);
+      else for (int r = 0; r < rows_per_trial; ++r)
+        api.evaluate_row(&plan,coefficients,cursor,first+r,parameters.middleRows(r,1));
+      if (!use.size() || use[trial]) {
+        for (const auto& b : *mapping.bounds) for (int r = 0; r < rows_per_trial; ++r) {
+          const double value = parameters(r,b.col_idx);
+          if (!((value > b.min_val && value < b.max_val) || (b.has_exception && value == b.exception_val)))
+            stop("Simulation parameter '%s' is outside its bounds at trial %d",plan.output_names[b.col_idx],trial+1);
+        }
+        components[trial] = generator.draw(parameters,trial,response,values)+1;
+      } else {
+        for (int rank = 0; rank < generator.ranks; ++rank) {
+          const int choice = recorded_choices[rank][first];
+          response[rank] = choice == NA_INTEGER ? 0 : choice;
+        }
+        for (int j = 0; j < int(values.size()); ++j)
+          values[j] = recorded_values[j].size() ? recorded_values[j][first] : NA_REAL;
+      }
+      for (int rank = 0; rank < generator.ranks; ++rank) {
+        choices(trial,rank) = response[rank] ? response[rank] : NA_INTEGER;
+        if (!batch) for (int r = 0; r < rows_per_trial; ++r)
+          write(responses[rank],first+r,response[rank] ? double(response[rank]) : NA_REAL);
+      }
+      for (int j = 0; j < int(values.size()); ++j) {
+        numeric(trial,j) = values[j];
+        if (!batch) for (int r = 0; r < rows_per_trial; ++r) write(continuous[j],first+r,values[j]);
+      }
+      if (generator.history) {
+        if (generator.ranks) (*generator.history)(trial,0) = response[0] ? response[0] : NA_REAL;
+        for (int j = 0; j < int(values.size()); ++j)
+          (*generator.history)(trial,generator.ranks+j) = values[j];
+      }
       if (update) {
-        update(history,first,rows_per_trial,response,time,updated);
+        update(history,first,rows_per_trial,response,values,updated);
         for (int j = 0; j < int(outputs.size()); ++j) for (int r = 0; r < rows_per_trial; ++r) {
           write(outputs[j],first+r,updated(r,j)); feedback_values(first+r,j) = updated(r,j);
         }
       }
-      for (int r = 0; r < rows_per_trial; ++r) api.advance_row(&plan,coefficients,cursor,first+r);
+      if (!variables.empty()) {
+        rules.finish(trial);
+        for (int j = rules.pre; j < int(variables.size()); ++j)
+          for (int r = 0; r < rows_per_trial; ++r)
+            write(variables[j], first+r, rules.values(trial,rules.first+j));
+      }
+      if (sequential) for (int r = 0; r < rows_per_trial; ++r)
+        api.advance_row(&plan,coefficients,cursor,first+r);
+      if (keep_parameters) {
+        Eigen::Map<byom::Mat> values(trajectory.begin(),N,P);
+        if (sequential) for (int r = 0; r < rows_per_trial; ++r)
+          plan.read_row(coefficients,cursor,first+r,values.middleRows(first+r,1));
+        else values.middleRows(first,rows_per_trial) = parameters;
+      }
     }
     colnames(trajectory) = wrap(plan.output_names); colnames(feedback_values) = wrap(output_names);
-    result[draw] = List::create(_["response"] = choices, _["rt"] = rts, _["component"] = components,
+    colnames(numeric) = wrap(generator.continuous);
+    List sample = List::create(_["response"] = choices, _["continuous"] = numeric, _["component"] = components,
       _["feedback"] = feedback_values, _["parameters"] = trajectory);
+    if (!variables.empty()) sample["variables"] = rules.results();
+    result[draw] = sample;
   }
   result.attr("responses") = wrap(generator.responses);
   result.attr("components") = wrap(generator.components);

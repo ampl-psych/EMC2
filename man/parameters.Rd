@@ -4,22 +4,14 @@
 \alias{parameters}
 \title{Convert parameters to a posterior draws array}
 \usage{
-parameters(x, selection = "individual", scale = "natural", formula = NULL,
-  regenerate = NULL, seed = 20260812)
+parameters(x, ..., component = NULL)
 }
 \arguments{
-\item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
+\item{x}{Posterior or prior draws.}
 
-\item{selection}{One of individual, mean, variance, covariance or correlation.}
+\item{...}{Selection, scale, formula and regeneration options for \code{\link[BYOM:draws]{BYOM::draws()}}.}
 
-\item{scale}{One of coefficient, linear or natural.}
-
-\item{formula}{Optional formula retaining conditions to summarize.}
-
-\item{regenerate}{Grouping names to regenerate, for example \code{"subjects"}.
-NULL retains fitted effects. Applies only to \code{selection = "individual"}.}
-
-\item{seed}{Random seed for effect regeneration.}
+\item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. Omit for all components.}
 }
 \value{
 A posterior::draws_array, ordered iteration, chain, variable.

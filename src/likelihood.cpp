@@ -2,14 +2,12 @@
 #include <algorithm>
 #include <unordered_map>
 #include <memory>
-#include <limits>
 
 #include "ParamTable.h"
 #include "likelihood_bridge.h"
 
-#include "model_DDM.h"
 #include "model_CDM.h"
-#include "model_MRI.h"
+#include "gauss.h"
 
 using namespace Rcpp;
 
@@ -70,7 +68,7 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
     if (!active.groups.empty())
       active_bounds.push_back(std::move(active));
   }
-  return {std::move(bindings), std::move(active_bounds)};
+  return {std::move(bindings), std::move(active_bounds), as<std::vector<int>>(bridge["shifted"])};
 }
 
 void fill_accumulatr_runtime_parameters(
@@ -83,6 +81,8 @@ void fill_accumulatr_runtime_parameters(
       binding.length,
       runtime.begin() + binding.destination);
   }
+  // X | X > b equals b + (X - b | X - b > 0) for a location family.
+  for (int row : plan.shifted) runtime(row, 2) -= runtime(row, 1);
 }
 
 void prepare_accumulatr_trial_ok(
@@ -103,79 +103,96 @@ void prepare_accumulatr_trial_ok(
 }
 
 
-static double sum_trials(const std::vector<double>& values, const std::vector<int>& counts,
-                         double min_ll) {
-  double result = 0;
-  for (int trial = 0; trial < values.size(); ++trial) {
-    const double value = values[trial];
-    result += counts[trial] * (std::isfinite(value) && value >= min_ll ? value : min_ll);
+namespace {
+
+struct ProbitChoice {
+  const double* utility;
+  int n, winner;
+};
+
+int probit_integrand(unsigned, const double* x, void* data, unsigned, double* out) {
+  const auto& choice = *static_cast<const ProbitChoice*>(data);
+  double p = std::exp(-0.5 * x[0] * x[0]) * M_1_SQRT_2PI;
+  for (int j = 0; j < choice.n; ++j) {
+    if (j == choice.winner) continue;
+    const double z = x[0] + (choice.utility[choice.winner] - choice.utility[j]);
+    p *= 0.5 * std::erfc(-z * M_SQRT1_2);
   }
-  return result;
+  out[0] = p;
+  return 0;
 }
 
-template<bool Pointwise>
-using NativeResult = std::conditional_t<Pointwise, std::vector<double>, double>;
-template<bool Pointwise>
-using NativeFunction = std::function<NativeResult<Pointwise>(ParamTable&, std::vector<int>&, bool)>;
-template<bool Pointwise>
-static NativeResult<Pointwise> finish_trials(std::vector<double>& values, const std::vector<int>& counts, double floor) {
-  if constexpr (Pointwise) {
-    for (double& value : values) if (!std::isfinite(value) || value < floor) value = floor;
-    return values;
-  } else return sum_trials(values, counts, floor);
+}
+
+static double multinomial_probit_probability(const double* utility, int n, int winner) {
+  if (n == 1) return 1.0;
+  if (n == 2)
+    return 0.5 * std::erfc(-(utility[winner] - utility[1 - winner]) / 2.0);
+
+  // P(winner) = integral phi(x) product_{j != winner} Phi(x + u_winner - u_j) dx.
+  // The omitted standard-normal tails have total mass below 4e-33.
+  ProbitChoice choice{utility, n, winner};
+  const double lower = -12.0, upper = 12.0;
+  double p, error;
+  hcubature(probit_integrand, &choice, 1, &lower, &upper, 4095,
+            1e-24, 1e-10, &p, &error);
+  return p;
 }
 
 static double ordered_cdf(double x, double location, double scale, bool probit) {
-  if (x == (-std::numeric_limits<double>::infinity())) return 0.0;
-  if (x == std::numeric_limits<double>::infinity()) return 1.0;
   const double z = (x - location) / scale;
   return probit ? 0.5 * std::erfc(-z / std::sqrt(2.0)) : 1.0 / (1.0 + std::exp(-z));
 }
 
-template<bool Pointwise>
-static NativeFunction<Pointwise> prepare_native(const std::string& type, const DataFrame& data,
-                                         const ParamTable& parameters, double min_ll) {
+NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
+                                         const ParamTable& parameters, const std::vector<BoundSpec>& bounds) {
+  if (type == "DDM") return prepare_ddm(data, bounds);
   const int rows = data.nrows(), columns = parameters.base.ncol();
   if (type == "MRI" || type == "MRI_AR1") {
-    std::vector<double> y = as<std::vector<double>>(extract_y(data)), y_hat(rows), ll(rows);
     const bool ar1 = type == "MRI_AR1";
-    return [y, y_hat, ll, rows, columns, min_ll, ar1]
-      (ParamTable& table, std::vector<int>& valid, bool) mutable {
-      const double total = ar1 ? c_log_likelihood_MRI_white(table.base, y, valid, rows, columns, min_ll, y_hat, ll)
-                 : c_log_likelihood_MRI(table.base, y, valid, rows, columns, min_ll, y_hat, ll);
-      if constexpr (Pointwise) return ll;
-      else return total;
+    const int betas = columns - 1 - ar1;
+    std::vector<double> y;
+    for (const auto& name : as<std::vector<std::string>>(data.names()))
+      if (name != "subjects" && name != "run" && name != "time" && name != "trials")
+        y = as<std::vector<double>>(data[name]);
+    std::vector<int> continuation(rows, ar1);
+    continuation[0] = false;
+    if (ar1 && data.containsElementNamed("run")) {
+      auto ids = as<std::vector<std::string>>(as<CharacterVector>(data["run"]));
+      for (int i = 1; i < rows; ++i) continuation[i] = ids[i] == ids[i - 1];
+    }
+    std::vector<int> scored;
+    if (data.hasAttribute("scored")) scored = as<std::vector<int>>(data.attr("scored"));
+    const int end = scored.empty() ? rows : scored.back();
+    return [y, continuation, scored, betas, end, columns]
+      (ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
+      const auto& p = table.base;
+      double previous = 0;
+      int output = 0;
+      for (int i = 0; i < end; ++i) {
+        double residual = y[i];
+        for (int j = 0; j < betas; ++j) residual -= p(i, j);
+        const double lag = previous;
+        previous = residual;
+        if (!scored.empty() && i + 1 != scored[output]) continue;
+        const double rho = continuation[i] ? p(i, betas) : 0;
+        const double sd = p(i, columns - 1) * std::sqrt(1 - rho * rho);
+        const double z = (residual - rho * lag) / sd;
+        ll[output++] = valid[i] ? -0.9189385332046727 - std::log(sd) - 0.5 * z * z : -INFINITY;
+      }
     };
   }
 
-  IntegerVector expand = data.attr("expand");
-  if (!expand.size()) stop("Native likelihood data need trial expansion indices");
   const bool ordered = type == "ORDERED_PROBIT" || type == "ORDERED_LOGIT";
-  const bool multinomial = type == "MULTINOMIAL_LOGIT";
+  const bool multinomial = type == "MULTINOMIAL_LOGIT" || type == "MULTINOMIAL_PROBIT";
   int responses = 1;
-  if (ordered || multinomial) {
+  if (multinomial) {
     IntegerVector levels = data["lR"];
     responses = unique(levels).size();
     if (responses < 1 || rows % responses)
       stop("Response rows must form complete trial blocks");
   }
   const int trials = rows / responses;
-  std::vector<int> counts(trials, 0);
-  for (int index : expand) {
-    if (index < 1 || index > trials) stop("Trial expansion index is out of range");
-    ++counts[index - 1];
-  }
-
-  std::vector<double> ll(trials);
-  if (type == "DDM") {
-    std::vector<double> rt = as<std::vector<double>>(data["rt"]);
-    std::vector<int> response = as<std::vector<int>>(data["R"]);
-    return [rt, response, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
-      d_DDM_Wien(rt, response, table.base, valid, ll);
-      return finish_trials<Pointwise>(ll, counts, min_ll);
-    };
-  }
-
   if (type == "CDM" || type == "PSDM" || type == "PHSDM") {
     std::vector<double> rt = as<std::vector<double>>(data["rt"]), response = as<std::vector<double>>(data["R"]);
     using Density = std::function<void(const ParameterMatrix&, const std::vector<int>&, std::vector<double>&)>;
@@ -204,55 +221,33 @@ static NativeFunction<Pointwise> prepare_native(const std::string& type, const D
         c_dCDM(rt, response, pars, valid, out);
       };
     }
-    return [density, ll, counts = std::move(counts), min_ll](ParamTable& table, std::vector<int>& valid, bool) mutable {
+    return [density](ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
       density(table.base, valid, ll);
-      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
 
   if (ordered) {
     const int location_column = parameters.base_index_for("location");
     const int scale_column = parameters.base_index_for("scale");
-    const int cut_column = parameters.base_index_for("cut");
     const bool probit = type == "ORDERED_PROBIT";
-    LogicalVector winner = data["winner"];
-    std::vector<int> levels = as<std::vector<int>>(data["lR"]);
-    std::vector<int> selected;
-    for (int row = 0; row < rows; ++row) if (winner[row]) selected.push_back(row);
-    std::vector<double> cut(rows);
-    return [location_column, scale_column, cut_column, probit, levels, selected,
-            rows, responses, trials, cut, ll, counts = std::move(counts), min_ll]
-      (ParamTable& table, std::vector<int>& valid, bool all_valid) mutable {
-      if (!all_valid) trial_bounds(valid, responses);
-      ParameterMatrix& pars = table.base;
-      std::copy_n(pars.begin() + rows * cut_column, rows, cut.begin());
-      for (int trial = 0; trial < trials; ++trial) {
-        const int base = trial * responses;
-        if (responses == 2) { cut[base + 1] = cut[base]; continue; }
-        double current = cut[base];
-        for (int r = 1; r < responses - 1; ++r) {
-          current += std::exp(cut[base + r]);
-          cut[base + r] = current;
-        }
-        cut[base + responses - 1] = cut[base + responses - 2];
-      }
-      for (int trial = 0; trial < static_cast<int>(selected.size()); ++trial) {
-        const int row = selected[trial];
-        if (!valid[row]) { ll[trial] = min_ll; continue; }
+    IntegerVector response = data["R"];
+    const int categories = Rf_length(response.attr("levels"));
+    const int first = parameters.base_index_for(categories == 2 ? "cut" : "cut1");
+    std::vector<int> levels(response.begin(), response.end());
+    for (int level : levels)
+      if (level < 1 || level > categories) stop("Each choice trial needs a response");
+    return [=](ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
+      const auto& pars = table.base;
+      for (int row = 0; row < rows; ++row) {
+        if (!valid[row]) { ll[row] = -INFINITY; continue; }
         const int level = levels[row];
         const double location = pars(row, location_column), scale = pars(row, scale_column);
-        const double upper = level == responses ? std::numeric_limits<double>::infinity() : cut[row];
-        const double lower = level == 1 ? (-std::numeric_limits<double>::infinity()) : cut[row - 1];
-        const double probability = ordered_cdf(upper, location, scale, probit) -
-          ordered_cdf(lower, location, scale, probit);
-        double value = min_ll;
-        if (std::isfinite(probability) && probability > 0) {
-          value = std::log(probability);
-          if (!std::isfinite(value) || value < min_ll) value = min_ll;
-        }
-        ll[trial] = value;
+        const double upper = level == categories ? 1.0 :
+          ordered_cdf(pars(row, first + level - 1), location, scale, probit);
+        const double lower = level == 1 ? 0.0 :
+          ordered_cdf(pars(row, first + level - 2), location, scale, probit);
+        ll[row] = std::log(upper - lower);
       }
-      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
 
@@ -263,42 +258,27 @@ static NativeFunction<Pointwise> prepare_native(const std::string& type, const D
     for (int trial = 0; trial < trials; ++trial)
       for (int r = 0; r < responses; ++r)
         if (winner[trial * responses + r]) selected[trial] = r;
-    return [utility_column, selected, responses, trials, ll, counts = std::move(counts), min_ll]
-      (ParamTable& table, std::vector<int>& valid, bool all_valid) mutable {
+    if (std::find(selected.begin(), selected.end(), -1) != selected.end())
+      stop("Each choice trial needs a response");
+    return [probit = type == "MULTINOMIAL_PROBIT", utility_column, selected, responses, trials]
+      (ParamTable& table, std::vector<int>& valid, bool all_valid, std::vector<double>& ll) mutable {
       if (!all_valid) trial_bounds(valid, responses);
       ParameterMatrix& pars = table.base;
       for (int trial = 0; trial < trials; ++trial) {
         const int base = trial * responses;
-        if (!valid[base]) { ll[trial] = min_ll; continue; }
-        double max_utility = pars(base, utility_column);
-        for (int r = 1; r < responses; ++r) {
-          const double value = pars(base + r, utility_column);
-          if (value > max_utility) max_utility = value;
+        if (!valid[base]) { ll[trial] = -INFINITY; continue; }
+        const double* u = &pars(base, utility_column);
+        const int choice = selected[trial];
+        if (probit) {
+          ll[trial] = std::log(multinomial_probit_probability(u, responses, choice));
+        } else {
+          const double max = *std::max_element(u, u + responses);
+          double sum = 0;
+          for (int r = 0; r < responses; ++r) sum += std::exp(u[r] - max);
+          ll[trial] = u[choice] - max - std::log(sum);
         }
-        double denom = 0.0, chosen = std::numeric_limits<double>::quiet_NaN();
-        for (int r = 0; r < responses; ++r) {
-          const double value = std::exp(pars(base + r, utility_column) - max_utility);
-          denom += value;
-          if (r == selected[trial]) chosen = value;
-        }
-        double value = min_ll;
-        if (std::isfinite(denom) && denom > 0 && std::isfinite(chosen) && chosen > 0) {
-          value = std::log(chosen / denom);
-          if (!std::isfinite(value) || value < min_ll) value = min_ll;
-        }
-        ll[trial] = value;
       }
-      return finish_trials<Pointwise>(ll, counts, min_ll);
     };
   }
   stop("Unsupported native BYOM likelihood '%s'", type.c_str());
-}
-
-NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
-    const ParamTable& parameters, double min_ll) {
-  return prepare_native<false>(type, data, parameters, min_ll);
-}
-NativePointwise prepare_native_pointwise(const std::string& type, const DataFrame& data,
-    const ParamTable& parameters, double min_ll) {
-  return prepare_native<true>(type, data, parameters, min_ll);
 }

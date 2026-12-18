@@ -79,7 +79,11 @@ echo "  native        : $ENABLE_NATIVE"
 # --------------------------------------------------------------------------- #
 #  Write src/Makevars from src/Makevars.in                                    #
 # --------------------------------------------------------------------------- #
+PARALLEL_LIBS=$("${R_HOME}/bin/Rscript" -e "RcppParallel::LdFlags()")
+HEADERS=$(cd src && echo *.h *.hpp ../inst/include/EMC2/*.hpp)
 sed \
+  -e "s|@PARALLEL_LIBS@|${PARALLEL_LIBS}|g" \
+  -e "s|@HEADERS@|${HEADERS}|g" \
   -e "s|@EXTRA_CXXFLAGS@|${EXTRA_CXXFLAGS}|g" \
   src/Makevars.in > src/Makevars
 

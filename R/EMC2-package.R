@@ -2,7 +2,7 @@
 "_PACKAGE"
 
 ## usethis namespace: start
-#' @importFrom BYOM native_likelihood
+#' @importFrom RcppParallel RcppParallelLibs
 #' @importFrom graphics abline
 #' @importFrom graphics arrows
 #' @importFrom graphics axis
@@ -42,9 +42,62 @@
 #' @importFrom stats sd
 #' @importFrom stats setNames
 #' @importFrom stats terms
-#' @importFrom WienR dWDM
-#' @importFrom WienR pWDM
-#' @importFrom WienR rWDM
+#' @importFrom BYOM prior prior_template derive mixed coefficient huang_wand lkj
+#' @importFrom BYOM covariance_model covariance_parameters half_t half_normal normal
+#' @importFrom BYOM sample_prior draws coefficient_draws diagnostics hypothesis
+#' @importFrom BYOM plot_chains plot_posterior assess compare bridge_sampling
+#' @importFrom BYOM model_average recovery sbc
 #' @useDynLib EMC2, .registration = TRUE
 ## usethis namespace: end
 NULL
+
+#' @export
+BYOM::prior
+#' @export
+BYOM::prior_template
+#' @export
+BYOM::derive
+#' @export
+BYOM::mixed
+#' @export
+BYOM::coefficient
+#' @export
+BYOM::huang_wand
+#' @export
+BYOM::lkj
+#' @export
+BYOM::covariance_model
+#' @export
+BYOM::covariance_parameters
+#' @export
+BYOM::half_t
+#' @export
+BYOM::half_normal
+#' @export
+BYOM::normal
+#' @export
+BYOM::sample_prior
+#' @export
+BYOM::draws
+#' @export
+BYOM::coefficient_draws
+#' @export
+BYOM::diagnostics
+#' @export
+BYOM::hypothesis
+#' @export
+BYOM::plot_chains
+#' @export
+BYOM::plot_posterior
+#' @export
+BYOM::assess
+#' @export
+BYOM::compare
+#' @export
+BYOM::bridge_sampling
+#' @export
+BYOM::model_average
+#' @export
+BYOM::recovery
+#' @export
+BYOM::sbc

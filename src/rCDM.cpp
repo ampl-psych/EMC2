@@ -1,4 +1,4 @@
-#include <Rcpp.h>
+#include "simulation.hpp"
 #include <vector>
 #include <cmath>
 
@@ -84,6 +84,58 @@ inline std::pair<double, std::vector<double>> interpolate_sphere_hit_cpp(const s
   return std::make_pair(s, x);
 }
 
+}
+
+// Feedback requires completing one trajectory before the next drift is known.
+TrialGenerator circular_simulator(const CharacterVector& angles, bool projected,
+                                   const std::function<int(const std::string&)>& column) {
+  const int v = column("v"), a = column("a"), t0 = column("t0"), s = column("s"), sv = column("sv");
+  TrialGenerator result;
+  result.ranks = 0;
+  std::vector<int> theta;
+  for (const auto& name : as<std::vector<std::string>>(angles)) theta.push_back(column(name));
+  for (const auto& name : as<std::vector<std::string>>(angles.names())) result.continuous.push_back(name);
+  const int d = theta.size() + 1 + projected;
+  std::vector<double> drift(d), x(d), y(d);
+  result.draw = [=](const byom::Mat& p, int, std::vector<int>&, std::vector<double>& out) mutable {
+    constexpr double dt = 1e-5;
+    const double radius = p(0,a), noise = std::sqrt(dt) * p(0,s);
+    double length = p(0,v);
+    for (int j = 0; j < d-2; ++j) {
+      const double angle = M_PI * p(0,theta[j]);
+      drift[j] = length * std::cos(angle);
+      length *= std::sin(angle);
+    }
+    const double azimuth = projected ? M_PI/4 : 2*M_PI*(p(0,theta.back())-.5);
+    drift[d-2] = length * std::cos(azimuth);
+    drift[d-1] = length * std::sin(azimuth);
+    for (double& mu : drift) mu = (mu + R::rnorm(0, p(0,sv))) * dt;
+    std::fill(x.begin(), x.end(), 0.);
+    double time = 0;
+    for (int step = 1; step < 100000000; ++step) {
+      double r2 = 0;
+      for (int j = 0; j < d; ++j) {
+        y[j] = x[j] + drift[j] + norm_rand() * noise;
+        r2 += y[j]*y[j];
+      }
+      time += dt;
+      if (r2 >= radius*radius) {
+        const auto hit = interpolate_sphere_hit_cpp(x, y, radius);
+        const auto& h = hit.second;
+        out[0] = p(0,t0) + (time - (1-hit.first)*dt);
+        for (int j = 0; j < d-2; ++j) {
+          double tail = 0;
+          for (int k = j+1; k < d; ++k) tail += h[k]*h[k];
+          out[j+1] = std::atan2(std::sqrt(tail), h[j]);
+        }
+        if (!projected) out.back() = std::atan2(h[d-1], h[d-2]);
+        return -1;
+      }
+      x.swap(y);
+    }
+    stop("Maximum number of diffusion steps reached");
+  };
+  return result;
 }
 
 // [[Rcpp::export]]

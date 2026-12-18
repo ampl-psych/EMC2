@@ -1,39 +1,91 @@
 #' Prepare a cognitive model for BYOM estimation
 #'
-#' EMC2 prepares model-specific observations and likelihoods; BYOM constructs the
-#' hierarchy and retains observation designs for prior and posterior reporting.
+#' Use [prior_template()] and [prior()] on the returned model, then [fit()].
+#' Combine prepared components with [joint_model()] to estimate correlations
+#' between participant coefficients across components.
+#' Specify random effects in [design()] using [BYOM::mixed()] or bar terms.
+#' Crossed models group trials by the combinations actually observed.
+#' In a crossed fit, each learner uses the participant's full trial history.
+#' Its coefficients must be shared across the participant's items. For example,
+#' the learning rate can vary by participant while drift and the weight on the
+#' learned value vary by item. Crossed learning supports fitting and replay.
+#' Simulation with learning, adaptive rules, lags, feedback callbacks and
+#' ordered likelihoods require one likelihood group per participant.
 #' @param data Trial data containing `subjects`.
 #' @param design An EMC2 design.
-#' @param prior Gaussian/Huang--Wand prior returned by `prior()`.
-#' @param group_design Optional population regressions from `group_design()`.
-#' @param covariance_blocks Optional named list specifying independent population covariance blocks.
-#' @param chains Number of MCMC chains.
+#' @param prior Optional list with a Gaussian `mean` and `covariance` matrix
+#'   on the coefficient scale. The defaults are zero and the identity matrix.
+#'   For a hierarchical model, `df` and `scale` set the Huang-Wand prior
+#'   (defaults 2 and 0.3). Supply full vectors in coefficient order or by name.
+#' @param covariance_blocks Optional partition into independent covariance matrices.
+#'   With `mixed()`, name the partition by grouping factor, for example
+#'   `list(subjects = list(c("v", "v_SB"), "a"))`.
+#' @param covariance BYOM random-effect covariance prior, e.g. [lkj()].
+#' @param feedback Optional [register_feedback()] rule for predictive simulation.
+#' @return A BYOM model with its cognitive design and trial data.
+#' @param likelihood_trials A one-sided formula such as `~ !practice` or a
+#'   logical vector in input order. By default all trials contribute to the
+#'   likelihood. Learning, feedback and adaptive rules use the full sequence.
+#'   Model comparison scores only the selected trials. The selection is fixed
+#'   when the model is built. Use a design variable such as a practice flag.
+#'   `predict()` simulates every trial. [recovery()] and [sbc()] keep the
+#'   recorded responses on excluded trials as given history and simulate
+#'   the selected responses before refitting the same trials.
 #' @param compress Compress duplicate likelihood rows.
-#' @param rt_resolution RT bin width in seconds, applied before duplicate
-#'   compression even when `compress = FALSE`. The default `1/60` rounds RTs
-#'   down and approximates the likelihood; `NULL` keeps recorded precision.
+#' @param rt_resolution RT bin width in seconds. The default `1/60` rounds
+#'   `rt` down before building the design, even with `compress = FALSE`.
+#'   The model stores these rounded times. Use `NULL` to keep exact RTs.
+#'   Simulation-based calibration and recovery refit the original simulated
+#'   trial times without rounding or compression.
 #' @param min_ll Numerical log-likelihood floor per observation. LNR, LBA and RDM also apply it to each competing accumulator contribution.
 #' @export
-make_emc <- function(data, design, prior = NULL, group_design = NULL,
-                     covariance_blocks = NULL, chains = 4L, compress = TRUE,
-                     rt_resolution = 1/60, min_ll = log(1e-10)) {
+make_emc <- function(data, design, prior = list(),
+                     covariance_blocks = NULL, covariance = NULL,
+                     compress = TRUE, feedback = NULL,
+                     rt_resolution = 1/60, min_ll = log(1e-10),
+                     likelihood_trials = NULL) {
   if (!inherits(design, "emc.design") || !is.data.frame(data))
     stop("Supply one emc.design and its trial data frame.")
   model <- design$model()
-  if (is.null(model$c_name)) stop("Use a native BYOM likelihood provider for a custom model.")
+  if (is.null(model$c_name)) stop("Use custom_model() to register a native model.")
+  if (!is.null(model$ss_info) && (is.null(data$SSD) || anyNA(data$SSD) || any(data$SSD < 0)))
+    stop("Supply a nonnegative SSD in seconds on signal trials and Inf on go trials.")
   data$subjects <- droplevels(factor(data$subjects))
+  data <- .align_responses(data, design, model)
   data <- add_trials(data)
-  data <- data[order(data$subjects), , drop = FALSE]
-  # Keep original precision for reporting; likelihood compression is independent.
-  reporting <- design_model(data, design, compress = FALSE, verbose = FALSE,
-                            rt_resolution = NULL)
-  if (model$c_name %in% c("MRI", "MRI_AR1"))
-    reporting <- .mri_reporting_rows(reporting, design, model)
-  designs <- BYOM::parameter_designs(get_designs_expanded(reporting),
-                                      outputs = names(model$p_types))
-  attr(reporting, "designs") <- lapply(designs, compress_design)
-  likelihood_data <- .likelihood_rows(reporting, design, model, compress, rt_resolution)
-  prepared <- dm_list(likelihood_data)
+  index <- order(data$subjects)
+  if (is.logical(likelihood_trials) && is.null(dim(likelihood_trials)) && length(likelihood_trials) == nrow(data))
+    likelihood_trials <- likelihood_trials[index]
+  data <- data[index, , drop = FALSE]
+  if (any(vapply(c("LC", "UC", "LT", "UT"), function(k) !is.null(attr(data, k, exact = TRUE)), TRUE)))
+    stop("Supply observation bounds as trial columns.")
+  if (!is.null(feedback)) {
+    design$rules <- .trial_rules(design$trial_functions, feedback, model)
+    .check_feedback(design, feedback)
+  }
+  if (!is.null(rt_resolution) && !is.null(data[["rt"]])) {
+    if (!is.numeric(rt_resolution) || length(rt_resolution) != 1L || !is.finite(rt_resolution) || rt_resolution <= 0)
+      stop("Supply a positive RT bin width in seconds or NULL.")
+    finite <- is.finite(data$rt)
+    bins <- data$rt[finite] / rt_resolution
+    # Keep exact bin boundaries stable when reusing get_data().
+    data$rt[finite] <- floor(bins + 16 * .Machine$double.eps * abs(bins)) * rt_resolution
+  }
+  data <- .recorded_rules(.trial_data(data, design), design$rules)
+  reporting <- .reporting_rows(data, design, model)
+  designs <- get_designs_expanded(reporting)
+  layout <- attr(reporting, "mixed")
+  units <- if (length(layout)) BYOM::likelihood_groups(design$formulas, data, "subjects") else data$subjects
+  crossed <- nlevels(units) > nlevels(data$subjects)
+  if (crossed && (length(design$rules$states) || length(design$rules$lags) ||
+                  !is.null(feedback) || isTRUE(model$custom$ordered) || model$c_name == "MRI_AR1"))
+    stop("An ordered likelihood cannot be split across grouping levels within a participant.")
+  attr(designs, "mixed") <- layout
+  rows <- .prepare_trials(data, reporting, model, likelihood_trials, compress, units)
+  scored <- rows$observations
+  if (model$c_name == "DDM" &&
+      any(scored$rt < scored$LT, scored$rt > scored$UT, scored$rt < scored$LC, scored$rt > scored$UC, na.rm = TRUE))
+    stop("DDM times must lie within the truncation and censoring bounds at the chosen RT resolution.")
   coefficients <- unique(unlist(lapply(designs, colnames), use.names = FALSE))
   coefficients <- setdiff(coefficients, names(design$constants))
   parameters <- names(designs)
@@ -45,148 +97,230 @@ make_emc <- function(data, design, prior = NULL, group_design = NULL,
   offset[linked] <- model$transform$lower[parameters[linked]]
   bounded <- links == "probit"
   multiplier[bounded] <- model$transform$upper[parameters[bounded]] - offset[bounded]
-  metadata <- unique(c("subjects", names(design$Ffactors), design$Fcovariates,
-                       unlist(lapply(design$Flist, function(f) all.vars(f[[3L]])))))
-  # Accumulator identity distinguishes separately mapped race parameters.
-  metadata <- intersect(unique(c(metadata, "lR", names(attr(group_design, "data")))), names(reporting))
-  if (model$c_name %in% c("MRI", "MRI_AR1"))
-    metadata <- unique(c(metadata, intersect(c("run", "time"), names(reporting))))
-  if (is.null(prior)) prior <- EMC2::prior(design, group_design = group_design)
-  identity_data <- lapply(prepared, function(d) {
+  random <- if (length(layout)) length(layout$blocks) > 0L else nlevels(data$subjects) > 1L
+  if (is.null(prior$covariance))
+    prior$covariance <- diag(if (length(layout)) length(intersect(coefficients, layout$fixed)) else length(coefficients))
+  if (random && is.null(covariance) && is.null(prior$scale)) prior$scale <- .3
+  spec <- list2env(list(design = design, data = data, coefficients = coefficients,
+                       compress = compress, resolution = rt_resolution, likelihood_trials = rows$trials,
+                       min_ll = min_ll, feedback = feedback, units = units), parent = emptyenv())
+  if (crossed) spec$restore_order <- order(order(units))
+  identity_data <- lapply(rows$prepared, function(d) {
     attr(d, "AccumulatR_bridge") <- NULL
     d
   })
+  if (!is.null(rows$history)) attr(identity_data, "history") <- rows$history$data
+  if (!all(rows$trials)) attr(identity_data, "likelihood_trials") <- rows$trials
   target_id <- digest::digest(list(identity_data, designs, design$constants,
-    model[c("c_name", "spec", "bound", "transform", "pre_transform", "trend")], min_ll), algo = "sha256")
-  byom <- BYOM::coefficient_model(designs, reporting[, metadata, drop = FALSE],
-    group = "subjects", mean_designs = group_design, prior = prior, covariance_blocks = covariance_blocks,
-    constants = design$constants, links = links, offset = offset, multiplier = multiplier,
-    target_id = target_id,
-    observation_count = vapply(prepared, .compact_trial_count, integer(1)),
-    mapping = .emc_mapping_factory(reporting, model,
-      design$constants, coefficients))
-  out <- structure(list(model = byom, fit = NULL, design = design,
-    data = data, prepared = prepared, prior = prior,
-    group_design = group_design, parameter_columns = match(names(sampled_pars(design)), coefficients),
-    settings = list(chains = chains, min_ll = min_ll)), class = "emc")
-  out$model$likelihoods <- list(.emc_likelihood(out))
-  out
-}
-
-# Reuse the compiled designs and row expansion; only RT values and duplicate
-# likelihood rows differ from the observation rows retained for reporting.
-.likelihood_rows <- function(reporting, design, model, compress, rt_resolution) {
-  if (model$c_name %in% c("MRI", "MRI_AR1")) return(reporting)
-  data <- reporting
-  if (!is.null(rt_resolution) && !is.null(data$rt))
-    data$rt <- floor(data$rt / rt_resolution) * rt_resolution
-  if (!compress || .trend_ordered(model$trend)) return(data)
-  columns <- unique(c(names(design$Ffunctions), intersect(.trend_columns(model$trend), names(data)),
-                       names(data)[startsWith(names(data), ".trend_coding_")],
-                       intersect(model$compression_columns, names(data))))
-  out <- compress_dadm(data, designs = attr(data, "designs"),
-                       Fcov = design$Fcovariates, Ffun = columns)
-  if (!is.null(out$lR)) {
-    attr(out, "expand") <- attr(out, "expand_winner")
-    attr(out, "expand_winner") <- NULL
+    model[c("c_name", "spec", "bound", "transform", "pre_transform", "trend",
+            if (!is.null(model$custom)) "custom")], min_ll), algo = "sha256")
+  formulas <- design$formulas
+  metadata <- reporting
+  if (grepl("MRI", model$type)) {
+    formulas <- NULL
+    metadata <- reporting[intersect(c("subjects", "run", "time"), names(reporting))]
+  } else if (length(model$cuts)) {
+    terms <- strsplit(attr(terms(formulas$regressions$cut), "term.labels"), ":", fixed = TRUE)
+    predictors <- unique(vapply(terms, function(term)
+      paste(setdiff(term, c("lR", "lM")), collapse = ":"), ""))
+    formulas$regressions$cut <- NULL
+    formulas$predictors$cut <- NULL
+    formulas$predictors[model$cuts] <- list(setdiff(unlist(terms), c("lR", "lM")))
+    for (name in model$cuts)
+      formulas$regressions[[name]] <- stats::reformulate(c("1", predictors[nzchar(predictors)]), response = name)
+    formulas$outputs <- parameters
   }
+  result <- BYOM::coefficient_model(designs, metadata, formulas = formulas,
+    group = if (length(layout)) rep(units, each = rows$block) else if (random) "subjects",
+    prior = prior, covariance = covariance, covariance_blocks = covariance_blocks,
+    constants = design$constants, links = links, offset = offset, multiplier = multiplier,
+    post_transform = model$transform$post_transform,
+    target_id = target_id, observation_count = lengths(rows$counts),
+    likelihood = .emc_likelihood(spec, rows), simulator = .simulator_factory(spec),
+    mapping = .emc_mapping_factory(reporting, model, design$constants, coefficients, units, rows$history))
+  result$emc <- spec
+  class(result) <- c("emc_model", class(result))
+  result
+}
+
+.reporting_rows <- function(data, design, model) {
+  if (grepl("MRI", model$type)) return(.mri_reporting_rows(data, design, model))
+  design_model(data, design)
+}
+
+.prepare_trials <- function(data, reporting, model, likelihood_trials, compress, units) {
+  block <- .rows_per_trial(reporting)
+  attr(reporting, "units") <- rep(units, each = block)
+  expand <- NULL
+  if (compress && !.trend_ordered(model$trend) && !isTRUE(model$custom$ordered) && !grepl("MRI", model$type)) {
+    reporting <- .compress_trials(reporting, model, block)
+    expand <- attr(reporting, "expand")
+  }
+  plan <- BYOM::likelihood_rows(data, likelihood_trials, units, expand, block)
+  plan$block <- block
+  plan$prepared <- dm_list(reporting, selection = plan)
+  if (nlevels(units) > nlevels(data$subjects) && .trend_ordered(model$trend))
+    plan$history <- .participant_history(reporting, data, model$trend)
+  plan
+}
+
+.participant_history <- function(reporting, data, trend) {
+  # Only coefficients shared across a participant's units can enter a learner.
+  varying <- lapply(attr(reporting, "mixed")$blocks, function(b) {
+    keys <- union("subjects", strsplit(b$group, ":", fixed = TRUE)[[1L]])
+    if (anyDuplicated(data$subjects[!duplicated(data[keys])])) b$columns
+  })
+  group <- attr(reporting, "units")
+  attr(reporting, "units") <- NULL
+  full <- dm_list(reporting)
+  columns <- .trend_columns(trend, reporting)
+  list(data = lapply(full, function(d) d[columns]),
+       designs = lapply(full, get_designs_expanded),
+       varying = unlist(varying, use.names = FALSE),
+       subject = as.integer(reporting$subjects[!duplicated(group)]),
+       rows = split(sequence(vapply(full, nrow, 0L)) - 1L, group))
+}
+
+.compress_trials <- function(data, model, block) {
+  columns <- unique(c(names(data)[.response_column(names(data), model)],
+                      .trend_columns(model$trend, data), model$compression_columns))
+  designs <- attr(data, "designs")
+  keys <- c(list(attr(data, "units")), as.list(data[intersect(columns, names(data))]), lapply(designs, attr, "expand"))
+  names(keys) <- seq_along(keys)
+  row <- vctrs::vec_group_id(list2DF(keys))
+  trial <- if (block == 1L) row else vctrs::vec_group_id(matrix(row, ncol = block, byrow = TRUE))
+  keep <- rep(!duplicated(trial), each = block)
+  out <- data[keep, , drop = FALSE]
+  attr(out, "units") <- attr(data, "units")[keep]
+  attr(out, "expand") <- as.integer(trial)
+  attr(out, "designs") <- lapply(designs, function(x) {
+    attr(x, "expand") <- attr(x, "expand")[keep]
+    x
+  })
   out
 }
 
-# Rebuild native contexts after serialization; setup is outside MCMC evaluation.
-.emc_likelihood <- function(x, assessment = FALSE) {
-  model <- x$design$model()
-  specifications <- lapply(x$prepared, function(data) {
-    context <- NULL
-    if (identical(model$c_name, "AccumulatR")) {
-      context <- attr(data, "AccumulatR_bridge")
+# A new response can change both the compression groups and the trend inputs.
+.rebuild_likelihood <- function(spec) {
+  force(spec)
+  function(simulated = NULL, mapped = FALSE) {
+    data <- spec$data
+    if (!is.null(simulated)) data <- .replace_outcomes(data, simulated, spec)
+    model <- spec$design$model()
+    rows <- .reporting_rows(data, spec$design, model)
+    plan <- .prepare_trials(data, rows, model, spec$likelihood_trials,
+                            is.null(simulated) && spec$compress, spec$units)
+    if (!is.null(spec$component)) plan$prepared <- plan$prepared[spec$local]
+    provider <- .emc_likelihood(spec, plan)
+    if (!is.null(spec$component)) provider <- .component_likelihood(provider, spec)
+    if (mapped)
+      provider$mapping <- .emc_mapping_factory(rows, model, spec$design$constants,
+        spec$coefficients, spec$units, plan$history, dynamic = isTRUE(spec$design$rules$ordered))
+    provider
+  }
+}
+
+# Native pointers live only in the compiled plans. Rebuild them after loading a fit.
+.share_kernels <- function(specifications, history, coefficients) {
+  varying <- which(coefficients %in% history$varying) - 1L
+  template <- Filter(Negate(is.null), specifications)[[1L]]
+  template$output_rows <- NULL
+  shared <- lapply(names(history$data), function(id) {
+    template$designs <- history$designs[[id]]
+    emc_shared_kernels(history$data[[id]], template, coefficients, varying)
+  })
+  for (i in seq_along(specifications)) if (!is.null(specifications[[i]])) {
+    specifications[[i]]$trend$shared <- shared[[history$subject[i]]]
+    specifications[[i]]$trend$rows <- history$rows[[i]]
+  }
+  specifications
+}
+
+.emc_likelihood <- function(spec, rows) {
+  model <- spec$design$model()
+  custom <- .custom_provider(model)
+  trend <- .prepare_trend(model$trend, rows$block,
+    trial_boundaries = .feedback_mode(model, spec$feedback) || length(spec$design$rules$after) > 0L)
+  specifications <- lapply(rows$prepared, function(d) {
+    if (is.null(d)) return(NULL)
+    context <- attr(d, "AccumulatR_bridge")
+    if (!is.null(context)) {
       context$native <- model$native_context()
       context$independent_race <- identical(model$type, "RACE")
     }
-    list(designs = get_designs_expanded(data), constants = x$design$constants,
+    list(designs = get_designs_expanded(d), constants = spec$design$constants,
+         history = attr(d, "history"), output_rows = attr(d, "output_rows"),
          c_name = model$c_name, bound = model$bound, transform = model$transform,
-         pre_transform = model$pre_transform, trend = .prepare_trend(model$trend), p_types = names(model$p_types),
-         accumulatr_context = context)
+         pre_transform = model$pre_transform, trend = trend, p_types = names(model$p_types),
+         custom = custom, accumulatr_context = context)
   })
-  subject_rows <- split(seq_len(nrow(x$data)), x$data$subjects)
-  observations <- do.call(rbind, lapply(seq_along(x$prepared), function(f) {
-    d <- x$prepared[[f]]
-    rows <- subject_rows[[names(x$prepared)[f]]]
-    out <- x$data[rows, , drop = FALSE]
-    expansion <- attr(d, "expand")
-    if (is.null(expansion)) expansion <- seq_len(nrow(out))
-    if (length(expansion) != nrow(out)) stop("Trial identities do not match likelihood expansion")
-    out$.factor <- f
-    out$.observation <- expansion
-    out$.id <- rows
-    for (name in intersect(c("R", "R2", "R3", "rt"), names(out)))
-      out[[paste0(".response_", name)]] <- if (is.factor(out[[name]])) as.character(out[[name]]) else out[[name]]
-    if ("rt" %in% names(d)) {
-      stride <- if ("lR" %in% names(d)) length(unique(d$lR)) else 1L
-      out$.response_rt <- d$rt[(expansion - 1L) * stride + 1L]
-    }
-    if (model$c_name %in% c("MRI", "MRI_AR1")) {
-      response <- setdiff(names(out), c("subjects", "run", "time", "trials", ".factor", ".observation", ".id"))[1L]
-      out$.response <- out[[response]]
-    }
-    out
-  }))
-  rownames(observations) <- NULL
-  attr(observations, "ordered") <- .trend_ordered(model$trend) || identical(model$c_name, "MRI_AR1")
-  BYOM::native_likelihood(emc_likelihood(x$prepared, specifications,
-    x$model$graph$response_names, x$settings$min_ll, assessment), observations)
+  if (!is.null(rows$history))
+    specifications <- .share_kernels(specifications, rows$history, spec$coefficients)
+  observations <- rows$observations
+  for (name in names(observations)[.response_column(names(observations), model)]) {
+    response <- observations[[name]]
+    observations[[paste0(".response_", name)]] <- if (is.factor(response)) as.character(response) else response
+  }
+  if (grepl("MRI", model$type))
+    observations$.response <- observations[[setdiff(names(spec$data), c("subjects", "run", "time", "trials"))]]
+  attr(observations, "ordered") <- .trend_ordered(model$trend) ||
+    isTRUE(spec$design$rules$ordered) || isTRUE(model$custom$ordered) || identical(model$c_name, "MRI_AR1")
+  pointer <- emc_likelihood(rows$prepared, specifications, spec$coefficients, spec$min_ll)
+  BYOM::native_likelihood(pointer, observations, .rebuild_likelihood(spec))
 }
 
-#' Estimate a prepared cognitive model
-#' @export
-fit <- function(x, ...) UseMethod("fit")
-
-#' @rdname fit
-#' @param x An object from `make_emc()`.
-#' @param iterations Retained iterations per chain.
-#' @param warmup Warm-up iterations per chain.
-#' @param seed Random seed.
-#' @param checkpoint Optional native checkpoint path.
-#' @param resume Resume that checkpoint; iterations is the total retained horizon.
-#' @param ... Additional arguments to `BYOM::sample_mcmc()`.
-#' @export
-fit.emc <- function(x, iterations = 2000L, warmup = 1000L, seed = 20260812,
-                    checkpoint = NULL, resume = FALSE, ...) {
-  if (!emc_likelihood_valid(x$model$likelihoods[[1L]]$pointer))
-    x$model$likelihoods <- list(.emc_likelihood(x))
-  x$fit <- BYOM::sample_mcmc(x$model, iterations = iterations, chains = x$settings$chains,
-    warmup = warmup, seed = seed, checkpoint = checkpoint, resume = resume, ...)
+# Restore the native context only after deserialization.
+.restore_emc <- function(x) {
+  for (i in seq_along(x$likelihoods)) {
+    provider <- x$likelihoods[[i]]
+    if (!emc_likelihood_valid(provider$pointer)) x$likelihoods[[i]] <- provider$rebuild()
+  }
   x
 }
 
-.compact_trial_count <- function(data) {
-  bridge <- attr(data, "AccumulatR_bridge")
-  if (!is.null(bridge)) return(length(bridge$trial_counts))
-  if (!is.null(data$lR)) return(as.integer(nrow(data) / length(unique(data$lR))))
-  nrow(data)
+#' Fit a cognitive model
+#'
+#' @param x A model from [make_emc()] or [joint_model()].
+#' @param iterations Minimum number of retained draws per chain.
+#' @param ... Options for [BYOM::sample_mcmc()], including `chains`, `cores`,
+#'   `warmup`, `adapt`, `rhat`, `ess`, `max_iterations` and `checkpoint`.
+#' @return A BYOM fit retaining the EMC2 design and observed trials.
+#' @export
+fit <- function(x, iterations = 2000L, ...) {
+  result <- BYOM::sample_mcmc(.restore_emc(x), iterations = iterations, ...)
+  result$emc <- x$emc
+  class(result) <- c(if (inherits(x, "emc_joint")) "emc_joint", "emc", class(result))
+  result
 }
 
 # The closure retains serializable declarations. Each extraction prepares native
 # plans once; all draws then use BYOM's C++ executor and existing summary weights.
-.emc_mapping_factory <- function(reporting, model, constants, coefficients) {
+.emc_mapping_factory <- function(reporting, model, constants, coefficients, units, history, dynamic = FALSE) {
+  force(history)
   pretransformed <- any(model$pre_transform$func[coefficients] != "identity", na.rm = TRUE)
-  if (!pretransformed && is.null(model$trend)) return(NULL)
+  if (!dynamic && !pretransformed && is.null(model$trend)) return(NULL)
+  attr(reporting, "units") <- rep(units, each = .rows_per_trial(reporting))
   data <- dm_list(reporting)
-  rows <- split(seq_len(nrow(reporting)), reporting$subjects)[names(data)]
+  rows <- split(seq_len(nrow(reporting)), attr(reporting, "units"))[names(data)]
   specifications <- lapply(data, function(d) list(
-    designs = BYOM::parameter_designs(get_designs_expanded(d), outputs = names(model$p_types)),
-    constants = constants, p_types = names(model$p_types), bound = model$bound,
+    designs = get_designs_expanded(d),
+    constants = constants, p_types = names(attr(d, "designs")), bound = model$bound,
     transform = model$transform, pre_transform = model$pre_transform))
   force(coefficients)
   trend <- model$trend
+  # The mapping already contains the designs. Only trend inputs need trial data.
+  data <- lapply(data, `[`, .trend_columns(trend, reporting))
+  block <- .rows_per_trial(reporting)
   rm(reporting, model, constants)
   function(population = FALSE) {
     if (population) {
       if (pretransformed)
-        stop("Mapped population moments with nonidentity coefficient pre_transform are not implemented; use scale = 'coefficient' or selection = 'individual'.")
+        stop("Mapped population moments with nonidentity coefficient pre_transform are not implemented; use scale = 'coefficient' or selection = 'combined'.")
       return(NULL)
     }
-    for (i in seq_along(specifications)) specifications[[i]]$trend <- .prepare_trend(trend)
+    prepared <- .prepare_trend(trend, block)
+    for (i in seq_along(specifications)) specifications[[i]]$trend <- prepared
+    if (!is.null(history)) specifications <- .share_kernels(specifications, history, coefficients)
     emc_mapping(data, specifications, coefficients, rows)
   }
 }

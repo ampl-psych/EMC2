@@ -9,19 +9,18 @@ credint(
   selection = "mean",
   scale = "natural",
   formula = NULL,
-  probs = c(0.025, 0.5, 0.975)
+  probs = c(0.025, 0.5, 0.975),
+  component = NULL
 )
 }
 \arguments{
-\item{x}{An EMC2 model with a posterior fit, or BYOM prior/posterior draws.}
+\item{x}{Posterior or prior draws.}
 
-\item{selection}{One of individual, mean, variance, covariance or correlation.}
-
-\item{scale}{One of coefficient, linear or natural.}
-
-\item{formula}{Optional formula retaining conditions to summarize.}
+\item{selection, scale, formula}{See \code{\link[BYOM:draws]{BYOM::draws()}}.}
 
 \item{probs}{Quantiles to report.}
+
+\item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. Omit for all components.}
 }
 \value{
 A posterior summary table with one row per parameter.

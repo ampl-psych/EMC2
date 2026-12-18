@@ -1,28 +1,29 @@
-.ordered_interval_prob <- function(lower, upper, pars, cdf_fun) {
-  cdf_fun(upper, pars) - cdf_fun(lower, pars)
-}
-
-.ordered_cut_transform <- function(raw_cut, lR) {
-  nr <- length(levels(lR))
-  if (length(raw_cut) %% nr != 0) {
-    stop("cut vector length must be divisible by the number of response levels")
+.ordered_parameters <- function(design, data) {
+  model <- design$model()
+  if (is.null(data)) {
+    data <- minimal_design(design, drop_subjects = FALSE, drop_R = FALSE,
+                           add_acc = FALSE, do_functions = FALSE, verbose = FALSE)
+  } else {
+    data <- .align_responses(data, design, model)
   }
-
-  cut <- matrix(raw_cut, nrow = nr)
-  if (nr == 2L) {
-    cut[2, ] <- cut[1, ]
-    return(as.vector(cut))
+  rows <- .reporting_rows(data, design, model)
+  designs <- attr(rows, "designs")
+  responses <- nlevels(rows$lR)
+  first <- seq.int(1L, nrow(rows), by = responses)
+  parameters <- c("location", "scale")
+  # Definitions are in dependency order. Follow them back to the actual designs.
+  for (name in rev(names(design$formulas$derived)))
+    if (name %in% parameters)
+      parameters <- union(parameters, all.vars(design$formulas$derived[[name]]$expr))
+  for (name in parameters) {
+    # Identical design rows share a compressed row ID.
+    id <- attr(designs[[name]], "expand")
+    if (any(id != rep(id[first], each = responses)))
+      stop("Ordinal ", name, " must be the same for all responses within a trial. ",
+           "Only cut points can vary by response.", call. = FALSE)
   }
-
-  if (nr > 2L) {
-    increments <- apply(exp(cut[2:(nr - 1), , drop = FALSE]), 2, cumsum)
-    if (!is.matrix(increments)) {
-      increments <- matrix(increments, nrow = 1L)
-    }
-    cut[2:(nr - 1), ] <- sweep(increments, 2, cut[1, ], "+")
-  }
-  cut[nr, ] <- cut[nr - 1, ]
-  as.vector(cut)
+  coefficients <- attr(rows, "sampled_p_names")
+  setNames(numeric(length(coefficients)), coefficients)
 }
 
 .ordered_cut_formula <- function(form, da) {
@@ -31,7 +32,6 @@
   has_intercept <- attr(stats::terms(form), "intercept") != 0
   if (length(rhs_terms) == 0 && has_intercept && nlevels(da$lR) > 1L) {
     new_form <- stats::as.formula(paste0(lhs, " ~ 0 + lR"), env = environment(form))
-    attr(new_form, "Clist") <- attr(form, "Clist")
     return(new_form)
   }
   form
@@ -50,93 +50,65 @@
   da
 }
 
-.ordered_prepare_dm <- function(p_name, form, da) {
-  if (!identical(p_name, "cut")) {
-    return(list(form = form, da = da))
+# Each trial has one latent distribution and K - 1 finite thresholds.
+.ordered_channels <- function(model, levels) {
+  n <- length(levels) - 1L
+  model$cuts <- if (n == 1L) "cut" else paste0("cut", seq_len(n))
+  if (n == 1L) return(model)
+  cuts <- model$cuts
+  if (model$transform$func["cut"] != "identity")
+    stop("Ordered thresholds use a free first cut and log gaps.")
+  split_cut <- function(x) {
+    if ("cut" %in% names(x))
+      x <- c(x[names(x) != "cut"], setNames(rep(x["cut"], n), cuts))
+    x
   }
-
-  da <- .ordered_cut_data(da)
-  form <- .ordered_cut_formula(form, da)
-  list(form = form, da = da)
+  model$p_types <- split_cut(model$p_types)
+  model$transform <- lapply(model$transform, split_cut)
+  model$transform$func[cuts[-1L]] <- "exp"
+  model$transform$lower[cuts[-1L]] <- 0
+  A <- diag(n)
+  A[lower.tri(A)] <- 1
+  dimnames(A) <- list(cuts, cuts)
+  model$transform$post_transform <- A
+  limits <- model$bound$minmax
+  limits <- limits[, c(setdiff(colnames(limits), "cut"), rep("cut", n)), drop = FALSE]
+  colnames(limits)[colnames(limits) == "cut"] <- cuts
+  model$bound$minmax <- limits
+  model$bound$exception <- split_cut(model$bound$exception)
+  model
 }
 
-.ordered_rng <- function(lR, pars, latent_rng,
-                         p_types = c("location", "scale", "cut_expanded"), lower = -Inf) {
-  if (!all(p_types %in% colnames(pars))) {
-    stop("pars must have columns ", paste(p_types, collapse = " "))
+# The formula still uses the response factor for contrasts and coefficient names.
+# After building it, keep just one row per trial and one design per threshold.
+.ordered_rows <- function(data, designs, cuts) {
+  first <- seq.int(1L, nrow(data), by = length(cuts) + 1L)
+  take <- function(x, offset = 0L) {
+    id <- attr(x, "expand")[first + offset]
+    keep <- unique(id)
+    out <- x[keep, , drop = FALSE]
+    attr(out, "assign") <- attr(x, "assign")
+    attr(out, "expand") <- match(id, keep)
+    out
   }
-
-  nr <- length(levels(lR))
-  n <- nrow(pars) / nr
-  first <- seq.int(1L, by = nr, length.out = n)
-  cut <- matrix(pars[, "cut_expanded"], nrow = nr)
-  cut[nrow(cut), ] <- Inf
-
-  bins <- rbind(
-    latent_rng(pars[first, , drop = FALSE]),
-    rep(lower, ncol(cut)),
-    cut
-  )
-  bins[nrow(bins), ] <- Inf
-
-  R <- factor(
-    apply(bins, 2, function(x) .bincode(x[1], x[-1])),
-    levels = seq_len(length(levels(lR))),
-    labels = levels(lR)
-  )
-
-  data.frame(R = R)
-}
-
-.ordered_probit_cdf <- function(x, pars) {
-  pnorm(x, mean = pars[, "location"], sd = pars[, "scale"])
-}
-
-.ordered_logit_cdf <- function(x, pars) {
-  stats::plogis(x, location = pars[, "location"], scale = pars[, "scale"])
-}
-
-.ordered_probit_rng <- function(pars) {
-  rnorm(nrow(pars), pars[, "location"], pars[, "scale"])
-}
-
-.ordered_logit_rng <- function(pars) {
-  eps <- .Machine$double.eps
-  u <- stats::runif(nrow(pars), min = eps, max = 1 - eps)
-  pars[, "location"] + pars[, "scale"] * stats::qlogis(u)
+  thresholds <- lapply(seq_along(cuts), function(i) take(designs$cut, i - 1L))
+  others <- lapply(designs[names(designs) != "cut"], take)
+  data <- data[first, setdiff(names(data), c("lR", "lM", "winner")), drop = FALSE]
+  attr(data, "rows_per_trial") <- 1L
+  attr(data, "designs") <- append(others, setNames(thresholds, cuts), match("cut", names(designs)) - 1L)
+  data
 }
 
 .ordered_model <- function(link = c("probit", "logit")) {
   link <- match.arg(link)
 
-  cdf_fun <- switch(link, probit = .ordered_probit_cdf, logit = .ordered_logit_cdf)
-  rng_fun <- switch(link, probit = .ordered_probit_rng, logit = .ordered_logit_rng)
-  qfun <- switch(link, probit = qnorm, logit = stats::qlogis)
-
   list(
     type = "ORDERED",
     c_name = switch(link, probit = "ORDERED_PROBIT", logit = "ORDERED_LOGIT"),
-    geometry = "ordered",
-    link = link,
     p_types = c("location" = 0, "scale" = log(1), "cut" = 0),
     sampled_by_default = "cut",
     transform = list(func = c(location = "identity", scale = "exp", cut = "identity")),
-    bound = list(minmax = cbind(location = c(-Inf, Inf), scale = c(0, Inf), cut = c(-Inf, Inf))),
-    prepare_dm = .ordered_prepare_dm,
-    Ttransform = function(pars, dadm) {
-      cut_expanded <- .ordered_cut_transform(pars[, "cut"], dadm$lR)
-      pars <- cbind(pars, cut_expanded = cut_expanded)
-      pars
-    },
-    rfun = function(data = NULL, pars) {
-      .ordered_rng(data$lR, pars, rng_fun)
-    },
-    pfun = function(lower, upper, pars) {
-      .ordered_interval_prob(lower, upper, pars, cdf_fun)
-    },
-    qfun = function(p) {
-      qfun(p)
-    }
+    bound = list(minmax = cbind(location = c(-Inf, Inf), scale = c(0, Inf), cut = c(-Inf, Inf)))
   )
 }
 
@@ -150,12 +122,12 @@
 #'    scale (log scale), and
 #'    cut (first threshold free, remaining thresholds modeled as positive increments).
 #'
-#' The `cut ~ 1` specification yields the standard flexible `K - 1` threshold
-#' parameterization from the ordinal regression literature. The final response
-#' category has an implicit upper cut at `Inf`. Internally, `Ttransform` leaves
-#' sampled `cut` values unchanged and returns
-#' the ordered thresholds in a derived `cut_expanded` column used by the
-#' likelihood and random-number generator.
+#' With `cut ~ 1`, there are `K - 1` thresholds for `K` categories in
+#' response level order. For three categories, `draws(fit, scale = "linear")`
+#' gives the first threshold and the log gap. On the natural scale,
+#' `cut1` and `cut2` are the thresholds themselves. For example, coefficients
+#' of `-0.5` and `log(1.5)` give thresholds of `-0.5` and `1`.
+#' Binary models have one threshold named `cut`.
 #'
 #' @return A model list with all the necessary functions to sample
 #' @examples
@@ -177,9 +149,9 @@ ordered_probit <- function() {
 #' Ordered responses based on a latent logistic evidence variable. Binary
 #' response models are the 2-category special case.
 #'
-#' The `scale` parameter is the latent logistic scale, and thresholds follow the
-#' same ordered `K - 1` parameterization as `ordered_probit()`, with derived
-#' ordered thresholds returned in `cut_expanded`.
+#' The `scale` parameter is the latent logistic scale. As in [ordered_probit()],
+#' `draws()` reports the thresholds on the natural scale and the first
+#' threshold followed by log gaps on the linear scale.
 #'
 #' @return A model list with all the necessary functions to sample
 #' @examples

@@ -1,52 +1,39 @@
-make_circular_design <- function(model, parameters) {
-  design(
-    model = model,
-    factors = list(subjects = 1),
-    Rlevels = "resp",
-    formula = lapply(parameters, function(p) as.formula(paste0(p, "~ 1"))),
-    report_p_vector = FALSE
-  )
+# Log likelihoods from the independent density expansions for the fixed draws below.
+reference <- list(
+  CDM = c(-16.3561744163, -37.2816563696, -14.9062035362, -24.2908886547, -18.5880597524, -13.1696534421,
+          -38.1358276577, -14.7905775166, -37.1755506037, -15.8295336920, -29.7942046468, -19.7915650773,
+          -28.1211722584, -31.3443998847, -17.6884778037, -13.6502328575, -15.7635985030, -92.1034037198),
+  SDM = c(-19.2823512589, -16.7952471170, -21.1173721410, -35.6403107178, -19.9175781651, -36.8831274987,
+          -41.6993704004, -22.4884965269, -14.0023130712, -41.7985366029, -17.2699240134, -19.5768695791,
+          -38.0899504735, -18.0800761233, -16.3890901647, -25.3379041786, -21.7760549137, -92.1034037198),
+  HSDM = c(-21.2495191605, -50.1476807252, -30.9345425686, -19.9092502462, -35.8854992798, -23.2599354143,
+           -36.6637410925, -40.7133459912, -37.5503994732, -23.8805819252, -43.6194627573, -39.4272139179,
+           -38.4318833226, -23.9489521588, -39.7616275458, -35.8051507228, -25.3689332782, -92.1034037198),
+  PSDM = c(-10.2960914098, -29.2090549174, -10.4678489304, -14.8150501912, -11.3814915267, -10.0058823725,
+           -43.6272880847, -9.4658507156, -32.2661830571, -19.5772446406, -28.9928032905, -12.9821859473,
+           -18.9915654753, -28.5691224037, -9.2519624342, -10.0588035290, -10.2317607561, -92.1034037198),
+  PHSDM = c(-14.5421056570, -10.0958618048, -18.2304209481, -25.8026946020, -17.7758095412, -33.5557558582,
+            -35.0011319339, -24.5942423952, -8.3758310240, -44.3064684693, -16.1188798645, -19.7585348839,
+            -36.0406095372, -13.0270123140, -12.6597092814, -29.0125713468, -17.7042122215, -92.1034037198)
+)
+
+for (name in names(circular_parameters)) {
+  test_that(paste(name, "fixed-input likelihood agrees with reference densities"), {
+    dat <- data.frame(subjects = factor(1), rt = c(.25, .4, .8, 1.6),
+                      R = c(.2, .8, 1.6, 2.8))
+    if (name == "CDM") dat$R <- dat$R - pi
+    if (name %in% c("SDM", "HSDM", "PHSDM")) dat$R2 <- c(.3, .9, 1.7, 2.8)
+    if (name == "SDM") dat$R2 <- dat$R2 - pi
+    if (name == "HSDM") dat$R3 <- c(-2, -.3, .6, 2.4)
+
+    emc <- make_emc(dat, circular_design(name), compress = FALSE, rt_resolution = NULL)
+    parameters <- likelihood_parameters(circular_parameters[[name]])
+    parameters[1:8, "sv"] <- -1000  # exp(-1000) = 0
+    parameters <- rbind(parameters, invalid = circular_parameters[[name]])
+    parameters[nrow(parameters), "t0"] <- log(10)
+
+    expected <- reference[[name]]
+    actual <- model_likelihood(emc, parameters)
+    expect_lt(max(abs(as.numeric(actual) - expected)), 1e-7)
+  })
 }
-
-cdm_design <- make_circular_design(CDM, c("v", "theta", "a", "t0", "s", "sv"))
-sdm_design <- make_circular_design(SDM, c("v", "theta1", "theta2", "a", "t0", "s", "sv"))
-hsdm_design <- make_circular_design(HSDM, c("v", "theta1", "theta2", "theta3", "a", "t0", "s", "sv"))
-psdm_design <- make_circular_design(PSDM, c("v", "theta", "a", "t0", "s", "sv"))
-phsdm_design <- make_circular_design(PHSDM, c("v", "theta1", "theta2", "a", "t0", "s", "sv"))
-
-cdm_pars <- c(v = log(1.1), theta = qnorm(0.55), a = log(1.0), t0 = log(0.2), s = log(1.0), sv = log(0.1))
-sdm_pars <- c(v = log(1.1), theta1 = qnorm(0.35), theta2 = qnorm(0.6), a = log(1.0), t0 = log(0.2), s = log(1.0), sv = log(0.1))
-hsdm_pars <- c(v = log(1.0), theta1 = qnorm(0.32), theta2 = qnorm(0.57), theta3 = qnorm(0.66), a = log(1.0), t0 = log(0.2), s = log(1.0), sv = log(0.1))
-psdm_pars <- c(v = log(1.0), theta = qnorm(0.38), a = log(1.0), t0 = log(0.2), s = log(1.0), sv = log(0.1))
-phsdm_pars <- c(v = log(1.0), theta1 = qnorm(0.33), theta2 = qnorm(0.58), a = log(1.0), t0 = log(0.2), s = log(1.0), sv = log(0.1))
-
-RNGkind("L'Ecuyer-CMRG")
-set.seed(123)
-
-
-test_that("CDM simulates", {
-  cdm_data <- make_data(cdm_pars, cdm_design, n_trials = 4)
-  expect_true(all(is.finite(cdm_data$rt) & cdm_data$rt > 0))
-})
-
-test_that("SDM simulates", {
-  sdm_data <- make_data(sdm_pars, sdm_design, n_trials = 4)
-  expect_true(all(is.finite(sdm_data$rt) & sdm_data$rt > 0))
-})
-
-test_that("HSDM simulates", {
-  hsdm_data <- make_data(hsdm_pars, hsdm_design, n_trials = 4)
-  expect_true(all(is.finite(hsdm_data$rt) & hsdm_data$rt > 0))
-})
-
-test_that("PSDM simulates", {
-  RNGkind("L'Ecuyer-CMRG")
-  set.seed(123)
-  psdm_data <- make_data(psdm_pars, psdm_design, n_trials = 4)
-  expect_true(all(is.finite(psdm_data$rt) & psdm_data$rt > 0))
-})
-
-test_that("PHSDM simulates", {
-  phsdm_data <- make_data(phsdm_pars, phsdm_design, n_trials = 4)
-  expect_true(all(is.finite(phsdm_data$rt) & phsdm_data$rt > 0))
-})

@@ -13,3 +13,4 @@
 ^\.positai$
 ^\.claude$
 ^build$
+^compatibility[.]MD$

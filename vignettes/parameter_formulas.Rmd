@@ -1,0 +1,550 @@
+---
+title: "Sharing and calculating model parameters"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Sharing and calculating model parameters}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+In a stop-signal experiment, does a cue slow down both going and
+stopping? We might expect the cue to increase both finishing times
+by the same percentage, or to add the same number of milliseconds.
+These hypotheses require different formulas.
+
+We'll use `SSEXG()`. The GO and STOP accumulators have ex-Gaussian
+finishing times. We focus on the locations of their Gaussian components,
+`mu` and `muS`, in seconds. Each has an exponential transformation.
+These locations are only one part of the finishing-time distribution.
+
+```{r}
+library(EMC2)
+
+d <- data.frame(
+  subjects = factor(rep(1:4, each = 8)),
+  cue = factor(rep(c("low", "high"), each = 4), levels = c("low", "high")),
+  R = factor(c("left", "right", "left", NA)),
+  rt = c(.51, .60, .54, NA),
+  SSD = c(Inf, Inf, .20, .25)
+)
+
+go_stop <- function(formula, ...) {
+  design(formula, model = SSEXG, data = d, report_p_vector = FALSE, ...)
+}
+```
+
+The first two trials of each cue type are GO trials. On the other
+two, the stop signal occurs 200 or 250 ms after trial onset. We'll use
+these few rows to inspect designs, keeping the other parameters at
+their defaults.
+
+## One regression for two parameters
+
+Separate formulas give the two locations their own intercepts and
+cue effects. Put the names together on the left to share coefficients.
+
+```{r}
+separate <- go_stop(list(mu ~ cue, muS ~ cue))
+shared <- go_stop(cbind(mu, muS) ~ cue)
+sampled_pars(separate)
+sampled_pars(shared)
+```
+
+The shared model gives GO and STOP exactly the same location within
+each cue. To give them different locations but keep the same cue
+effect, add `contrast(process)`.
+
+```{r}
+f <- cbind(mu, muS) ~ contrast(process) + cue
+des <- go_stop(f)
+sampled_pars(des)
+```
+
+`process` names a comparison we just created. Its levels are the
+parameters in `cbind()`, in that order. It needs no column in `d`.
+Without a name, `contrast()` uses `mu.muS`.
+
+Here are the weights used for the low and high cues, respectively.
+
+```{r}
+cues <- unique(d["cue"])
+X <- BYOM::design_matrices(f, cues)
+X[c("mu", "muS")]
+```
+
+The `process` coefficient is the log GO location under the low cue.
+`process_muS` adds the STOP minus GO difference on the log scale.
+`process_cuehigh` adds the same log change to both.
+
+```{r}
+b <- c(process = log(.45), process_muS = log(.5),
+       process_cuehigh = log(1.1))
+locations <- function(design, coefficients) {
+  unique(mapped_pars(design, coefficients, digits = 4)[c("cue", "mu", "muS")])
+}
+locations(des, b)
+```
+
+Both locations increase by 10%. The STOP location stays half the GO
+location. The gap in seconds changes from .225 to .2475.
+
+## What does each formula estimate?
+
+For `cbind(mu, muS)` with two cues and default treatment coding, the
+following counts are for the fixed coefficients.
+
+| Right side | Coefficients | Meaning on the linear scale |
+|---|---:|---|
+| `~ 1` | 1 | One common intercept |
+| `~ cue` | 2 | One common intercept and one common cue effect |
+| `~ contrast(process)` | 2 | GO intercept and STOP minus GO |
+| `~ 0 + contrast(process)` | 2 | Separate GO and STOP intercepts |
+| `~ contrast(process) + cue` | 3 | Different intercepts, common cue effect |
+| `~ contrast(process) * cue` | 4 | Different intercepts and cue effects |
+
+The last model can represent the same values as the two separate
+regressions. Its interaction is the change in the STOP minus GO
+difference from low to high. Independent priors on the four new
+coefficients generally imply different priors on the locations.
+
+To see what removing the intercept does, inspect the columns for an
+unnamed comparison. Each location now selects its own coefficient.
+`design_formulas()` prepares a formula for reuse on different data.
+
+```{r}
+cells <- BYOM::design_formulas(cbind(mu, muS) ~ 0 + contrast())
+BYOM::design_matrices(cells, cues)[c("mu", "muS")]
+```
+
+The shared coefficients are always on the linear scale. If two
+parameters have different transformations, the same predictor can
+give different natural values.
+
+## Choose the reference or estimate a midpoint
+
+Use the ordinary `contrasts` argument for both experimental factors
+and comparisons between parameters. Here the intercept becomes the
+midpoint of the two log locations under the low cue. The difference
+is still STOP minus GO. On the natural scale the exponentiated
+midpoint is their geometric mean.
+
+```{r}
+coding <- matrix(c(-.5, .5), dimnames = list(c("mu", "muS"), "gap"))
+centred <- go_stop(
+  cbind(mu, muS) ~ contrast(process) * cue,
+  contrasts = list(process = coding)
+)
+sampled_pars(centred)
+```
+
+Row names match the parameter names. Without them, rows follow the
+order in `cbind()`. To centre the cue effect too, add a `cue` matrix
+to the same list, with rows for `low` and `high`.
+
+### Move between two equivalent parameterizations
+
+Suppose the low-cue locations are .45 and .225 seconds. The high cue
+multiplies them by 1.10 and .99. We can specify those four numbers
+directly, or use a midpoint and a gap for both the baseline and the
+cue effect.
+
+```{r}
+direct <- c(mu = log(.45), mu_cuehigh = log(1.10),
+            muS = log(.225), muS_cuehigh = log(.99))
+midpoint <- c(process = log(sqrt(.45 * .225)), process_gap = log(.225 / .45),
+              process_cuehigh = log(sqrt(1.10 * .99)),
+              "process_gap:cuehigh" = log(.99 / 1.10))
+locations(centred, midpoint)
+all.equal(locations(separate, direct), locations(centred, midpoint))
+```
+
+## Compare three parameters
+
+With three parameters, treatment coding gives two differences from
+the first. For example, we can compare the two Gaussian standard
+deviations and the GO exponential time constant. All three are in
+seconds and use the same link.
+
+```{r}
+three <- go_stop(list(
+  mu ~ 1, muS ~ 1,
+  cbind(sigma, sigmaS, tau) ~ contrast(spread)
+))
+sampled_pars(three)
+```
+
+`spread_sigmaS` is $\log(\mathrm{sigmaS}/\mathrm{sigma})$ and
+`spread_tau` is $\log(\mathrm{tau}/\mathrm{sigma})$.
+
+### Ask two specific questions about three parameters
+
+Replace the two reference contrasts by the comparisons we want. Let
+`stop` compare STOP and GO Gaussian spreads, and `tail` compare the GO
+exponential time constant with their geometric mean.
+
+```{r}
+weights <- rbind(
+  sigma  = c(stop = -.5, tail = -1/3),
+  sigmaS = c(stop =  .5, tail = -1/3),
+  tau    = c(stop =   0, tail =  2/3)
+)
+three <- go_stop(
+  cbind(sigma, sigmaS, tau) ~ contrast(spread),
+  contrasts = list(spread = weights)
+)
+b3 <- c(spread = log(.05), spread_stop = log(.5), spread_tail = log(2))
+s <- unique(mapped_pars(three, b3, digits = 8)[c("sigma", "sigmaS", "tau")])
+with(s, c(stop = sigmaS / sigma, tail = tau / sqrt(sigma * sigmaS)))
+```
+
+Subtracting row one from row two leaves just the `stop` coefficient.
+Subtracting the average of the first two rows from row three leaves
+just `tail`. The resulting ratios are 0.5 and 2.
+
+## Combine two regressions with two exact constraints
+
+We can also choose the cue coding separately for each regression.
+Here we centre the cue for locations, retain treatment coding for
+spreads and constrain each exponential time constant to twice the
+corresponding Gaussian spread.
+
+```{r}
+cue_code <- cbind(change = c(-.5, .5))
+two_parts <- go_stop(list(
+  cbind(mu, muS) ~ contrast(process) * cue,
+  cbind(sigma, sigmaS) ~ contrast(noise) + cue,
+  derive(tau ~ sigma + log(2)),
+  derive(tauS ~ sigmaS + log(2))
+), contrasts = list(process = list(cue = cue_code)))
+
+b2 <- sampled_pars(two_parts)
+b2[c("process", "process_muS", "noise", "noise_sigmaS")] <-
+  log(c(.45, .5, .05, .5))
+b2[c("process_cuechange", "noise_cuehigh")] <- log(c(1.1, .8))
+unique(mapped_pars(two_parts, b2, digits = 4)[
+  c("cue", "mu", "muS", "sigma", "sigmaS", "tau", "tauS")
+])
+```
+
+Both `tau` formulas add $\log 2$ before exponentiation. The data
+can change the estimated spreads, but the factor of two stays fixed.
+
+## Let only some differences vary across participants
+
+The cue effect below is fixed. Each participant has a deviation for
+the GO intercept and for the STOP minus GO contrast. Removing
+`contrast(process)` from the random term gives one common participant
+shift, keeping the ratio the same for everyone.
+
+```{r}
+varying <- go_stop(
+  cbind(mu, muS) ~ contrast(process) + cue +
+    (1 + contrast(process) | subjects)
+)
+model <- make_emc(d, varying)
+summary(model)
+prior_template(model)
+```
+
+Set a constant on the coefficient that produces the difference.
+For example, fixing the ratio at one half removes one free coefficient.
+
+```{r}
+half <- go_stop(f, constants = c(process_muS = log(.5)))
+sampled_pars(half)
+```
+
+## Transform a predictor, a coefficient or a parameter?
+
+These operations happen at different points in the calculation.
+
+| Expression | What varies? | When is it calculated? |
+|---|---|---|
+| `mu ~ log(foreperiod)` | A column of recorded times | When building the design |
+| `pre_transform` on `process_cuehigh` | A sampled coefficient | Before multiplying by the design |
+| `transform` on `mu` | A whole linear predictor | After combining the coefficients |
+| `derive(mu ~ ...)` | A function of parameters | On the chosen scale |
+
+For example, let a cue effect differ between processes, but give both
+processes the same practice curve and foreperiod effect. `I()` asks R
+to square the recorded predictor. Outside `I()`, formula operators
+describe regression terms.
+
+```{r}
+timed <- transform(d,
+  time = rep(seq(-1, 1, length.out = 8), 4),
+  foreperiod = rep(c(.4, .6, .9, 1.2), 8)
+)
+curve <- design(
+  cbind(mu, muS) ~ contrast(process) * cue + log(foreperiod) + time + I(time^2),
+  data = timed, model = SSEXG, report_p_vector = FALSE
+)
+sampled_pars(curve)
+```
+
+For predictors that change during simulation, calculate the transformed
+column in `functions` first, for example `list(previous = ~ lag(rt,
+default = .5), logtime = ~ log(previous))`. Use `logtime` in the regression.
+
+Now constrain the high cue to increase both locations. Exponentiate
+the cue **coefficient** to make it positive. The usual exponential
+transformation still applies to each location.
+
+```{r}
+increasing <- go_stop(
+  f, pre_transform = list(func = c(process_cuehigh = "exp"))
+)
+up <- b
+up["process_cuehigh"] <- log(log(1.1))
+locations(increasing, up)
+```
+
+The increment on the log scale is $\exp(b_{\mathrm{cue}})$, so the
+ratio on the natural scale is $\exp(\exp(b_{\mathrm{cue}}))$.
+The prior remains on $b_{\mathrm{cue}}$. For such coefficient
+transformations use coefficient draws or mapped `"combined"` draws.
+
+For a bounded parameter, transform the **whole predictor** instead.
+This DDM gives nondecision time $t_0=.05+.40\Phi(\eta)$ in seconds.
+
+```{r}
+choice <- d[!is.na(d$R), c("subjects", "cue", "R", "rt")]
+bounded <- design(
+  t0 ~ cue, data = choice, model = DDM, report_p_vector = FALSE,
+  transform = list(func = c(t0 = "pnorm"), lower = c(t0 = .05),
+                   upper = c(t0 = .45))
+)
+mapped_pars(bounded, c(t0 = 0, t0_cuehigh = qnorm(.75)))[c("cue", "t0")]
+```
+
+## Calculate a parameter from other parameters
+
+Use `derive()` to write the relationship directly. Names on the right
+refer to other parameters. Each input can have its own regression.
+Here `mid` and `gap` are new names we choose. Only these inputs have
+coefficients and priors.
+
+```{r}
+by_gap <- go_stop(list(
+  mid ~ cue, gap ~ 1,
+  derive(mu  ~ mid - gap / 2),
+  derive(muS ~ mid + gap / 2)
+))
+locations(by_gap, c(mid = log(.45) + log(.5) / 2,
+                    mid_cuehigh = log(1.1), gap = log(.5)))
+```
+
+This reproduces the first example. The default `scale = "linear"`
+means EMC2 exponentiates the result for each location. Linear
+combinations are incorporated into the design matrices.
+
+### A positive proportional difference
+
+To force GO to have the larger location while estimating the ratio,
+add a positive amount on the log scale. With
+$\log\mu=\log\mu_S+\log(1+\exp(g))$, the ratio is $1+\exp(g)$.
+
+```{r}
+proportional <- go_stop(list(
+  muS ~ cue, gap ~ 1, derive(mu ~ muS + log1p(exp(gap)))
+))
+locations(proportional, c(muS = log(.25), muS_cuehigh = log(1.1),
+                          gap = log(.5)))
+```
+
+Both GO locations are 1.5 times the corresponding STOP location.
+The difference grows from 125 to 137.5 ms.
+
+### A constant difference in seconds
+
+Now suppose the GO location must exceed the STOP location by a
+positive delay. Define the relationship after transformation.
+
+```{r}
+by_delay <- go_stop(list(
+  muS ~ cue, delay ~ 1,
+  derive(mu ~ muS + exp(delay), scale = "natural")
+))
+locations(by_delay, c(muS = log(.25), muS_cuehigh = log(1.1),
+                      delay = log(.12)))
+```
+
+Here `muS` is already in seconds. Our auxiliary `delay` has an
+identity transformation, so we exponentiate it to ensure a positive
+gap. EMC2 uses the sum directly. The GO location increases by the same
+25 ms as the STOP location.
+
+Definitions can refer to other definitions in any order, provided
+there is no circular dependency. You can use arithmetic, powers,
+`abs()`, `sqrt()`, `exp()`, `log()`, `expm1()`, `log1p()`, `pnorm()`,
+`plogis()` and `tanh()`. Use `"fixed"` or `"combined"` in `draws()`
+for nonlinear or natural-scale definitions. Population moments are
+available for linear combinations on the linear scale.
+
+## Reparameterize a race using a total and a fraction
+
+In the linear ballistic accumulator model (LBA), the start point ranges
+from 0 to $A$. The distance from the top of that range to threshold is
+$B$. Suppose the cue changes the threshold $b=A+B$ while the fraction
+$A/b$ stays constant. Estimate log threshold and logit fraction, then
+calculate the two distances.
+
+```{r}
+lba <- design(
+  data = choice, model = LBA, report_p_vector = FALSE,
+  formula = list(
+    v ~ lR, total ~ cue, fraction ~ 1,
+    derive(A ~ exp(total) * plogis(fraction), scale = "natural"),
+    derive(B ~ exp(total) - A, scale = "natural")
+  )
+)
+pars <- sampled_pars(lba)
+pars[c("v", "total", "total_cuehigh", "fraction")] <-
+  c(2, log(1), log(1.4), qlogis(.3))
+ab <- unique(mapped_pars(lba, pars)[c("cue", "A", "B")])
+transform(ab, threshold = A + B, proportion = A / (A + B))
+```
+
+The second definition uses the first. Increasing the threshold from
+1 to 1.4 moves both $A$ and $B$ but keeps $A/b=.30$. Ordinary
+`A ~ cue` and `B ~ cue` would allow that proportion to change.
+Put priors on `total` and `fraction` and keep the drift scale fixed
+to identify the model.
+
+## Apply the same formulas to learning rates
+
+The target and kernel supply the parameter names. A two-rate delta
+rule on drift creates `v.alphaPos` and `v.alphaNeg`. The cue can
+affect their difference just as it affected GO and STOP.
+
+```{r}
+learn <- make_trend(make_base(
+  "v", "lin", make_kernel("reward", "delta2lr"), phase = "pretransform"
+))
+get_trend_pnames(learn)
+
+trials <- transform(d[is.finite(d$rt), ], reward = as.numeric(R == "right"))
+rates <- design(
+  data = trials, model = DDM, trend = learn,
+  formula = list(v ~ 1, a ~ 1, t0 ~ 1,
+                 cbind(v.alphaPos, v.alphaNeg) ~ contrast(valence) * cue),
+  report_p_vector = FALSE
+)
+sampled_pars(rates)
+```
+
+The learning rates use a probit transformation. With treatment coding
+the contrast is negative minus positive on that linear scale. To
+estimate one learning rate per cue, omit `contrast(valence)` and use
+`cbind(v.alphaPos, v.alphaNeg) ~ cue`.
+
+### Constrain the two rates without fixing either
+
+What if positive prediction errors should always have more influence?
+Give the negative rate its own regression. Let the positive rate
+close a fraction $\Phi(f)$ of the remaining distance to one.
+
+```{r}
+ordered_rates <- design(
+  list(v ~ 1, a ~ 1, t0 ~ 1, v.alphaNeg ~ cue, fraction ~ 1,
+       derive(v.alphaPos ~ v.alphaNeg + (1 - v.alphaNeg) * pnorm(fraction),
+              scale = "natural")),
+  data = trials, model = DDM, trend = learn, report_p_vector = FALSE
+)
+p <- sampled_pars(ordered_rates)
+p[c("v.alphaNeg", "v.alphaNeg_cuehigh")] <- c(qnorm(.2), qnorm(.4) - qnorm(.2))
+p[c("fraction", "t0", "v.q0", "v.w")] <- c(0, log(.18), .5, 1)
+mapped_pars(ordered_rates, p)[c("cue", "v.alphaNeg", "v.alphaPos")]
+trajectories(make_emc(trials, ordered_rates), subjects = 1, output = "state",
+             parameters = p)[c("trials", "mean")]
+```
+
+With $f=0$ the fraction is one half. The two pairs of rates are
+$(.2,.6)$ and $(.4,.7)$. The first failure moves the prediction from
+.5 to .4. The next success brings it to $.4+.6(1-.4)=.76$.
+
+## Simulate, fit and test a difference in effects
+
+Return to the stop task. Simulate a GO ratio of 1.1 between cues and
+a STOP ratio of $1.1 \times .9=.99$. The interaction is therefore
+$\log(.99/1.1)=\log(.9)$.
+
+```{r}
+full <- go_stop(cbind(mu, muS) ~ contrast(process) * cue)
+truth <- c(process = log(.44), process_muS = log(.6),
+           process_cuehigh = log(1.1), "process_muS:cuehigh" = log(.9))
+set.seed(15)
+sim <- make_data(truth, full, data = d, expand = 8)
+m <- make_emc(sim, full, rt_resolution = NULL,
+              covariance = lkj(2, half_normal(.1)))
+prior_template(m)
+```
+
+The template uses the contrast name `process`. Set the prior on the
+average and the three differences in seconds.
+
+```{r}
+m <- prior(m, process = list(
+  average = c(mean = .35, sd = .06),
+  process = c(mean = -.15, sd = .07),
+  cue = c(mean = 0, sd = .05),
+  `process:cue` = c(mean = 0, sd = .06)
+))
+fit1 <- fit(m, chains = 3, cores = 2, iterations = 300, max_iterations = 600,
+            seed = 31, progress = FALSE)
+fit1$stopping[c("reason", "iterations", "max_rhat")]
+ratios <- hypothesis(fit1, cbind(mu, muS) ~ contrast(process):cue)
+ratios
+```
+
+The formula test uses the fixed linear predictors. Equality says the
+**ratios** are the same. We can also ask how much the two changes
+differ in milliseconds. First transform the locations, then subtract
+within each draw.
+
+```{r}
+x <- draws(fit1, "fixed", "natural", ~ cue)$all
+change <- x[, , 'cue="high"', ] - x[, , 'cue="low"', ]
+ms <- 1000 * (change[, , "muS"] - change[, , "mu"])
+quantile(ms, c(.025, .5, .975))
+```
+
+Plot both cue effects from each **joint draw**. Points on the
+diagonal give equal changes in milliseconds. The cross marks the
+generating effects.
+
+```{r cue-changes, fig.width=5, fig.height=4}
+go <- 1000 * change[, , "mu"]
+stop_change <- 1000 * change[, , "muS"]
+op <- par(mar = c(4, 4, .5, .5))
+plot(c(go), c(stop_change), asp = 1,
+     pch = 16, col = "#245B7950", cex = .6,
+     xlab = "GO change (ms)", ylab = "STOP change (ms)")
+abline(0, 1, lty = 2)
+points(44, -2.64, pch = 3, cex = 1.5, lwd = 2, col = "#A23B16")
+par(op)
+```
+
+The corresponding generating value is
+$1000[.264(.99-1)-.44(1.1-1)]=-46.64$ ms. Equal changes in
+milliseconds and equal ratios are different hypotheses. To test equal
+changes in seconds, ask for the natural scale. The estimate is now
+the vertical distance from the diagonal, in seconds, with its sign.
+
+```{r}
+seconds <- hypothesis(fit1, cbind(mu, muS) ~ contrast(process):cue,
+                      scale = "natural")
+seconds
+```
+
+The simulated data give $BF_{10}$ of `r round(ratios$BF10, 1)` for
+unequal ratios and `r round(seconds$BF10, 1)` for unequal changes in
+seconds. When the GO location is twice the STOP location, a 10%
+increase adds twice as many milliseconds to GO.
+
+See `vignette("trends", package = "EMC2")` for the order of prediction
+and learning, and `vignette("priors", package = "EMC2")` for priors
+on the differences.

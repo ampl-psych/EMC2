@@ -3,12 +3,11 @@
 // Authors: Christoph Klauer and Raphael Hartmann
 #define R_NO_REMAP
 //#include <cmath>
-#include <mutex>
 #include <limits>
 #include "tools.h"
 #include <Rinternals.h>
 
-std::mutex mtx_samp, mtx_RCUI;
+
 
 
 double logsum(double xa, double xb) {
@@ -170,42 +169,6 @@ double exp_mean(int pm, double a, double v, double w) {
 
 }
 
-double oneuni() {
-	double u;
-	std::lock_guard<std::mutex> guard(mtx_samp);
-	do {
-		GetRNGstate();
-		u = unif_rand();
-		PutRNGstate();
-	} while (u <= 0 || u >= 1);
-	return u;
-
-}
-
-double oneuniL() {
-	double u;
-	std::lock_guard<std::mutex> guard(mtx_samp);
-	do {
-		GetRNGstate();
-		u = unif_rand();
-		PutRNGstate();
-	} while (u < 0 || u >= 1);
-	return u;
-
-}
-
-void R_CheckUserInterruptGuarded() {
-  std::lock_guard<std::mutex> guard(mtx_RCUI);
-  R_CheckUserInterrupt();
-}
-
-
-/* ----------------------------------- */
-
-
-
-
-
 /* The following functions ...
 
 rat_eval
@@ -229,9 +192,9 @@ gsl_sf_erfc
 
 ... and the following functions ...
 
-gsl_ran_gaussian
-gsl_ran_gaussian_tail
-gsl_ran_ugaussian_tail
+
+
+
 gsl_error
 
 ... are also copied from the GNU scientific library version 2.6 but modified, too
@@ -379,82 +342,6 @@ static inline int cheb_eval_e(const cheb_series * cs,
   result->err = GSL_DBL_EPSILON * e + fabs(cs->c[cs->order]);
 
   return GSL_SUCCESS;
-}
-
-/* modified gsl_ran_gaussian and renamed */
-double onenorm() {
-  double x, y, r2;
-
-  do
-    {
-      /* choose x,y in uniform square (-1,-1) to (+1,+1) */
-      //x = -1 + 2 * gsl_rng_uniform_pos (r);
-			x = -1 + 2 * oneuni();
-      //y = -1 + 2 * gsl_rng_uniform_pos (r);
-			y = -1 + 2 * oneuni();
-
-      /* see if it is in the unit circle */
-      r2 = x * x + y * y;
-    }
-  while (r2 > 1.0 || r2 == 0);
-
-  /* Box-Muller transform */
-	// return sigma * y * sqrt (-2.0 * log (r2) / r2);
-	return 1.0 * y * sqrt (-2.0 * log (r2) / r2);
-}
-
-
-/* modified gsl_ran_gaussian_tail */
-double gsl_ran_gaussian_tail(const double a, const double sigma) {
-  /* Returns a gaussian random variable larger than a
-   * This implementation does one-sided upper-tailed deviates.
-   */
-
-  double s = a / sigma;
-
-  if (s < 1)
-    {
-      /* For small s, use a direct rejection method. The limit s < 1
-         can be adjusted to optimise the overall efficiency */
-
-      double x;
-
-      do
-        {
-          //x = gsl_ran_gaussian (r, 1.0);
-					x = onenorm();
-        }
-      while (x < s);
-      return x * sigma;
-    }
-  else
-    {
-      /* Use the "supertail" deviates from the last two steps
-       * of Marsaglia's rectangle-wedge-tail method, as described
-       * in Knuth, v2, 3rd ed, pp 123-128.  (See also exercise 11, p139,
-       * and the solution, p586.)
-       */
-
-      double u, v, x;
-
-      do
-        {
-          u = oneuniL(); //gsl_rng_uniform (r);
-          do
-            {
-              v = oneuniL(); //gsl_rng_uniform (r);
-            }
-          while (v == 0.0);
-          x = sqrt (s * s - 2 * log (v));
-        }
-      while (x * u > s);
-      return x * sigma;
-    }
-}
-
-/* modified gsl_ran_ugaussian_tail */
-double gsl_ran_ugaussian_tail(const double a) {
-  return gsl_ran_gaussian_tail (a, 1.0) ;
 }
 
 static double erfc_xlt1_data[20] = {

@@ -9,8 +9,20 @@ map_parameters <- function(candidates, designs, constants, bounds, transforms, p
     .Call(`_EMC2_map_parameters`, candidates, designs, constants, bounds, transforms, pretransforms, data, trend, responses)
 }
 
-emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll, assessment = FALSE) {
-    .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll, assessment)
+kernel_trajectories <- function(candidates, data, specification, level) {
+    .Call(`_EMC2_kernel_trajectories`, candidates, data, specification, level)
+}
+
+emc_simulator <- function(generate, outcomes, observations) {
+    .Call(`_EMC2_emc_simulator`, generate, outcomes, observations)
+}
+
+emc_shared_kernels <- function(data, specification, coefficients, varying) {
+    .Call(`_EMC2_emc_shared_kernels`, data, specification, coefficients, varying)
+}
+
+emc_likelihood <- function(dadm_list, specifications, coefficient_names, min_ll) {
+    .Call(`_EMC2_emc_likelihood`, dadm_list, specifications, coefficient_names, min_ll)
 }
 
 emc_likelihood_valid <- function(pointer) {
@@ -71,5 +83,9 @@ rPHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
 
 rHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
     .Call(`_EMC2_rHSDM`, pars, ok, dt, max_steps)
+}
+
+replay_trials <- function(plan) {
+    .Call(`_EMC2_replay_trials`, plan)
 }
 

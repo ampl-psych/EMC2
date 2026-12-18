@@ -40,9 +40,50 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// kernel_trajectories
+List kernel_trajectories(NumericMatrix candidates, DataFrame data, List specification, double level);
+RcppExport SEXP _EMC2_kernel_trajectories(SEXP candidatesSEXP, SEXP dataSEXP, SEXP specificationSEXP, SEXP levelSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type candidates(candidatesSEXP);
+    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type specification(specificationSEXP);
+    Rcpp::traits::input_parameter< double >::type level(levelSEXP);
+    rcpp_result_gen = Rcpp::wrap(kernel_trajectories(candidates, data, specification, level));
+    return rcpp_result_gen;
+END_RCPP
+}
+// emc_simulator
+SEXP emc_simulator(Function generate, CharacterVector outcomes, IntegerVector observations);
+RcppExport SEXP _EMC2_emc_simulator(SEXP generateSEXP, SEXP outcomesSEXP, SEXP observationsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Function >::type generate(generateSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type outcomes(outcomesSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type observations(observationsSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_simulator(generate, outcomes, observations));
+    return rcpp_result_gen;
+END_RCPP
+}
+// emc_shared_kernels
+SEXP emc_shared_kernels(DataFrame data, List specification, CharacterVector coefficients, std::vector<int> varying);
+RcppExport SEXP _EMC2_emc_shared_kernels(SEXP dataSEXP, SEXP specificationSEXP, SEXP coefficientsSEXP, SEXP varyingSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type specification(specificationSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type coefficients(coefficientsSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type varying(varyingSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_shared_kernels(data, specification, coefficients, varying));
+    return rcpp_result_gen;
+END_RCPP
+}
 // emc_likelihood
-SEXP emc_likelihood(List dadm_list, List specifications, CharacterVector coefficient_names, double min_ll, bool assessment);
-RcppExport SEXP _EMC2_emc_likelihood(SEXP dadm_listSEXP, SEXP specificationsSEXP, SEXP coefficient_namesSEXP, SEXP min_llSEXP, SEXP assessmentSEXP) {
+SEXP emc_likelihood(List dadm_list, List specifications, CharacterVector coefficient_names, double min_ll);
+RcppExport SEXP _EMC2_emc_likelihood(SEXP dadm_listSEXP, SEXP specificationsSEXP, SEXP coefficient_namesSEXP, SEXP min_llSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -50,8 +91,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< List >::type specifications(specificationsSEXP);
     Rcpp::traits::input_parameter< CharacterVector >::type coefficient_names(coefficient_namesSEXP);
     Rcpp::traits::input_parameter< double >::type min_ll(min_llSEXP);
-    Rcpp::traits::input_parameter< bool >::type assessment(assessmentSEXP);
-    rcpp_result_gen = Rcpp::wrap(emc_likelihood(dadm_list, specifications, coefficient_names, min_ll, assessment));
+    rcpp_result_gen = Rcpp::wrap(emc_likelihood(dadm_list, specifications, coefficient_names, min_ll));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -292,11 +332,25 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// replay_trials
+NumericMatrix replay_trials(List plan);
+RcppExport SEXP _EMC2_replay_trials(SEXP planSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type plan(planSEXP);
+    rcpp_result_gen = Rcpp::wrap(replay_trials(plan));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
     {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 9},
-    {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 5},
+    {"_EMC2_kernel_trajectories", (DL_FUNC) &_EMC2_kernel_trajectories, 4},
+    {"_EMC2_emc_simulator", (DL_FUNC) &_EMC2_emc_simulator, 3},
+    {"_EMC2_emc_shared_kernels", (DL_FUNC) &_EMC2_emc_shared_kernels, 4},
+    {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
     {"_EMC2_emc_likelihood_valid", (DL_FUNC) &_EMC2_emc_likelihood_valid, 1},
     {"_EMC2_emc_mapping", (DL_FUNC) &_EMC2_emc_mapping, 4},
     {"_EMC2_simulate_parameters", (DL_FUNC) &_EMC2_simulate_parameters, 7},
@@ -312,6 +366,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_rPSDM", (DL_FUNC) &_EMC2_rPSDM, 4},
     {"_EMC2_rPHSDM", (DL_FUNC) &_EMC2_rPHSDM, 4},
     {"_EMC2_rHSDM", (DL_FUNC) &_EMC2_rHSDM, 4},
+    {"_EMC2_replay_trials", (DL_FUNC) &_EMC2_replay_trials, 1},
     {NULL, NULL, 0}
 };
 

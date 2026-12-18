@@ -6,25 +6,22 @@
 \usage{
 \method{summary}{emc}(
   object,
-  selection = "mean",
-  scale = "natural",
+  selection = "fixed",
+  scale = if (is.null(formula)) "coefficient" else "linear",
   formula = NULL,
-  probs = c(0.025, 0.5, 0.975),
-  ...
+  ...,
+  probs = c(0.025, 0.5, 0.975)
 )
 }
 \arguments{
-\item{object}{An EMC2 model with a posterior fit.}
+\item{object}{A fitted EMC2 model.}
 
-\item{selection}{One of individual, mean, variance, covariance or correlation.}
+\item{selection, scale, formula}{See \code{\link[BYOM:draws]{BYOM::draws()}}. By default summarize fixed
+coefficients, or fixed linear predictors when a formula is supplied.}
 
-\item{scale}{One of coefficient, linear or natural.}
-
-\item{formula}{Optional formula retaining conditions to summarize.}
+\item{...}{Additional arguments to \code{\link[BYOM:draws]{BYOM::draws()}}.}
 
 \item{probs}{Quantiles to report.}
-
-\item{...}{Further arguments to posterior::summarise_draws.}
 }
 \description{
 Summarize posterior parameters

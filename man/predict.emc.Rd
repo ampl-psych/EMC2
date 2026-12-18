@@ -2,58 +2,70 @@
 % Please edit documentation in R/s3_funcs.R
 \name{predict.emc}
 \alias{predict.emc}
-\title{Simulate joint posterior or prior predictive data}
+\alias{predict.emc_model}
+\alias{predict.emc_joint_prior}
+\title{Simulate responses on the original trials}
 \usage{
 \method{predict}{emc}(
   object,
   n_post = 50L,
-  n_cores = 1L,
-  prior = FALSE,
   regenerate = NULL,
   seed = NULL,
-  data = NULL,
-  expand = 1L,
-  functions = NULL,
-  return_trialwise_parameters = FALSE,
-  feedback = NULL
+  cores = 1L,
+  history = c("simulated", "observed"),
+  adaptive = history == "simulated",
+  component = NULL,
+  ...
 )
+
+\method{predict}{emc_model}(
+  object,
+  n_post = 50L,
+  seed = NULL,
+  cores = 1L,
+  history = c("simulated", "observed"),
+  adaptive = history == "simulated",
+  component = NULL,
+  ...
+)
+
+\method{predict}{emc_joint_prior}(object, n_post = NULL, ..., simulator = NULL)
 }
 \arguments{
-\item{object}{An EMC2 model, fitted unless prior is TRUE.}
+\item{object}{An EMC2 fit, a model for prior prediction or prior draws from
+a joint model.}
 
-\item{n_post}{Number of replicated data sets.}
+\item{n_post}{Number of replicated data sets. With joint prior draws,
+the default uses each draw once.}
 
-\item{n_cores}{Number of simulation processes.}
+\item{regenerate}{Grouping factors to regenerate, e.g. \code{"subjects"}
+for new participants with the same items or \code{"item"} for new items.}
 
-\item{prior}{Generate draws from the declared prior instead of the posterior.}
+\item{seed}{Random seed.}
 
-\item{regenerate}{NULL retains fitted effects. Grouping names regenerate
-only those groups, for example \code{"subjects"}.
-Unselected effects stay aligned with the same posterior draw. With
-\code{prior = TRUE}, all effects are generated from the prior.}
+\item{cores}{Number of workers requested from BYOM. EMC2 simulations use R's
+random number generator on the calling thread.}
 
-\item{seed}{Optional random seed.}
+\item{history}{With \code{"simulated"}, generated responses and feedback drive
+subsequent learning. With \code{"observed"}, each response is generated from
+the recorded history and experimental schedule.}
 
-\item{data}{Optional simulation data, with the model's participant identities.}
+\item{adaptive}{Update experimental variables such as SSD using simulated
+outcomes. Set to \code{FALSE} to simulate learning with the recorded schedule.}
 
-\item{expand}{Number of repetitions of supplied observation rows.}
+\item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. When specified, simulate
+only this component.}
 
-\item{functions}{Named functions creating observation covariates.}
+\item{...}{Reserved for the generic.}
 
-\item{return_trialwise_parameters}{Attach mapped observation parameters.}
-
-\item{feedback}{Native post-trial feedback from \code{register_feedback()}.}
+\item{simulator}{Native simulator supplied by BYOM during recovery and SBC.}
 }
 \value{
-Simulated data with postn and attributes pars and draw_indices.
+The replicated trials with a \code{postn} column and a \code{draw_indices}
+attribute identifying the joint draws used.
+A \code{\link[=joint_model]{joint_model()}} returns a named list unless one component is selected.
+Pair trials from the same draw by \code{postn} and participant label.
 }
 \description{
-Each replicated data set uses one joint draw for every participant.
-New individuals regenerate Gaussian effects conditional on that population
-draw at the model's existing grouping identities and covariates.
-}
-\details{
-Sequential feedback follows \code{make_data()}. Trend state resets for every
-participant and replicated data set. \code{n_cores} distributes participants
-across independent processes; trials within a participant run in order.
+Simulate responses on the original trials
 }

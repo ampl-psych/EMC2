@@ -1,144 +1,140 @@
-#' @export
-print.emc <- function(x, ...) {
-  cat("EMC2:", length(x$prepared), "participants\n")
-  if (is.null(x$fit)) cat("Model compiled; no posterior draws\n") else print(x$fit)
-  invisible(x)
-}
-
 #' Summarize posterior parameters
-#' @inheritParams draws
-#' @param object An EMC2 model with a posterior fit.
+#' @param object A fitted EMC2 model.
 #' @param probs Quantiles to report.
-#' @param ... Further arguments to posterior::summarise_draws.
+#' @param selection,scale,formula See [BYOM::draws()]. By default summarize fixed
+#'   coefficients, or fixed linear predictors when a formula is supplied.
+#' @param ... Additional arguments to [BYOM::draws()].
 #' @export
-summary.emc <- function(object, selection = "mean", scale = "natural", formula = NULL,
-                        probs = c(.025, .5, .975), ...) {
-  posterior::summarise_draws(parameters(object, selection, scale, formula),
+summary.emc <- function(object, selection = "fixed",
+                        scale = if (is.null(formula)) "coefficient" else "linear",
+                        formula = NULL, ..., probs = c(.025, .5, .975)) {
+  posterior::summarise_draws(parameters(object, selection, scale, formula, ...),
     "mean", "sd", quantiles = function(z) stats::quantile(z, probs = probs),
-    "rhat", "ess_bulk", "ess_tail", ...)
+    "rhat", "ess_bulk", "ess_tail")
 }
 
 #' @export
-plot.emc <- function(x, ...) plot_pars(x, ...)
+plot.emc <- function(x, ...) plot_posterior(x, ...)
 
-# Select entire joint draws before mapping or generating new individuals.
-.joint_draws <- function(fit, n) {
-  shape <- dim(fit$draws$fixed)
-  indices <- sample.int(shape[1L] * shape[2L], n, replace = TRUE)
-  fit$draws <- lapply(fit$draws[c("fixed", "effects", "covariance")], function(a) {
-    if (is.null(a)) return(NULL)
-    dimensions <- dim(a)
-    labels <- dimnames(a)
-    dim(a) <- c(prod(dimensions[1:2]), prod(dimensions[-(1:2)]))
-    a <- a[indices, , drop = FALSE]
-    dim(a) <- c(1L, n, dimensions[-(1:2)])
-    if (!is.null(labels)) dimnames(a) <- c(list(NULL, NULL), labels[-(1:2)])
-    a
-  })
-  list(fit = fit, indices = data.frame(
-    .chain = (indices - 1L) %% shape[1L] + 1L,
-    .iteration = (indices - 1L) %/% shape[1L] + 1L))
+#' Trial data and design of an EMC2 model
+#' @param x An EMC2 model or fit.
+#' @param component Name supplied to [joint_model()]. Omit for all components.
+#' @return The trial data at the model's RT resolution or the cognitive design.
+#'   Joint models return a named list unless one component is selected.
+#' @export
+get_data <- function(x, component = NULL) .model_field(x, component, "data")
+
+#' @rdname get_data
+#' @export
+get_design <- function(x, component = NULL) .model_field(x, component, "design")
+
+.model_field <- function(x, component, field) {
+  spec <- .component(x, component)$emc
+  if (length(spec$components)) lapply(spec$components, function(m) m$emc[[field]])
+  else spec[[field]]
 }
 
-.sampling_median <- function(x) {
-  a <- BYOM::coefficient_draws(.emc_fit(x))
-  values <- apply(a, c(3L, 4L), stats::median)
-  values <- matrix(values, nrow = dim(a)[3L], ncol = dim(a)[4L],
-                   dimnames = dimnames(a)[3:4])
-  values <- values[, x$parameter_columns, drop = FALSE]
-  colnames(values) <- names(sampled_pars(x$design))
-  values
+#' @rdname sampled_pars
+#' @export
+sampled_pars.emc <- function(x, ..., component = NULL) {
+  design <- get_design(x, component)
+  if (inherits(design, "emc.design")) sampled_pars(design, ...)
+  else unlist(lapply(design, sampled_pars, ...))
 }
 
-#' Simulate joint posterior or prior predictive data
+#' @export
+sampled_pars.emc_model <- sampled_pars.emc
+
+#' @export
+sampled_pars.emc_joint_prior <- sampled_pars.emc
+
+#' Simulate responses on the original trials
 #'
-#' Each replicated data set uses one joint draw for every participant.
-#' New individuals regenerate Gaussian effects conditional on that population
-#' draw at the model's existing grouping identities and covariates.
-#' @param object An EMC2 model, fitted unless prior is TRUE.
-#' @param n_post Number of replicated data sets.
-#' @param n_cores Number of simulation processes.
-#' @param prior Generate draws from the declared prior instead of the posterior.
-#' @param regenerate NULL retains fitted effects. Grouping names regenerate
-#'   only those groups, for example "subjects".
-#'   Unselected effects stay aligned with the same posterior draw. With
-#'   prior = TRUE, all effects are generated from the prior.
-#' @param seed Optional random seed.
-#' @param data Optional simulation data, with the model's participant identities.
-#' @inheritParams make_data
-#' @return Simulated data with postn and attributes pars and draw_indices.
+#' @param object An EMC2 fit, a model for prior prediction or prior draws from
+#'   a joint model.
+#' @param n_post Number of replicated data sets. With joint prior draws,
+#'   the default uses each draw once.
+#' @param seed Random seed.
+#' @param regenerate Grouping factors to regenerate, e.g. `"subjects"`
+#'   for new participants with the same items or `"item"` for new items.
+#' @param cores Number of workers requested from BYOM. EMC2 simulations use R's
+#'   random number generator on the calling thread.
+#' @param history With `"simulated"`, generated responses and feedback drive
+#'   subsequent learning. With `"observed"`, each response is generated from
+#'   the recorded history and experimental schedule.
+#' @param adaptive Update experimental variables such as SSD using simulated
+#'   outcomes. Set to `FALSE` to simulate learning with the recorded schedule.
+#' @param component Name supplied to [joint_model()]. When specified, simulate
+#'   only this component.
+#' @param ... Reserved for the generic.
+#' @return The replicated trials with a `postn` column and a `draw_indices`
+#'   attribute identifying the joint draws used.
+#'   A [joint_model()] returns a named list unless one component is selected.
+#'   Pair trials from the same draw by `postn` and participant label.
 #' @export
-predict.emc <- function(object, n_post = 50L, n_cores = 1L, prior = FALSE,
-                        regenerate = NULL, seed = NULL, data = NULL,
-                        expand = 1L, functions = NULL, return_trialwise_parameters = FALSE, feedback = NULL) {
-  if (length(n_post) != 1L || !is.finite(n_post) || n_post < 1 || n_post != floor(n_post))
-    stop("n_post must be a positive integer")
-  if (!is.null(seed)) set.seed(seed)
-  if (prior) {
-    selected <- list(fit = BYOM::sample_prior(object$model, n_post, seed = sample.int(.Machine$integer.max, 1L)),
-                     indices = data.frame(.chain = 1L, .iteration = seq_len(n_post)))
-  } else selected <- .joint_draws(.emc_fit(object), n_post)
-  if (prior) regenerate <- NULL
-  alpha <- BYOM::coefficient_draws(selected$fit, regenerate = regenerate,
-    seed = if (is.null(regenerate)) 0 else sample.int(.Machine$integer.max, 1L))
-  if (is.null(data)) data <- object$data
-  subjects <- dimnames(alpha)[[3L]]
-  model <- object$design$model()
-  if (.feedback_mode(model, feedback)) {
-    .check_feedback(object$design, feedback)
-    model$trend <- .prepare_trend(model$trend)
-    if (!is.null(feedback)) .native_pointer(feedback$source, "feedback_pointer")
-  }
-  prepared <- .prepare_simulation(object$design, model, data, subjects,
-                                   expand = expand, functions = functions)
-  columns <- object$parameter_columns
-  coefficient_names <- names(sampled_pars(object$design))
-  simulated_subjects <- unique(as.character(data$subjects))
-  pars <- lapply(seq_len(n_post), function(i) {
-    out <- matrix(alpha[1L, i, , columns, drop = FALSE], length(subjects), length(columns),
-                  dimnames = list(subjects, coefficient_names))
-    out[simulated_subjects, , drop = FALSE]
-  })
-  simulate <- function(subject) {
-    candidates <- matrix(alpha[1L, , subject, columns, drop = FALSE], n_post, length(columns),
-                          dimnames = list(NULL, coefficient_names))
-    rows <- prepared[[subject]]
-    .simulate_candidates(candidates, rows, model, return_trialwise_parameters, feedback)
-  }
-  simulated <- auto_mclapply(names(prepared), simulate, mc.cores = n_cores)
-  failed <- vapply(simulated, inherits, logical(1L), "try-error")
-  if (any(failed)) stop("Predictive simulation failed: ", simulated[[which(failed)[1L]]])
-  result <- do.call(rbind, lapply(seq_len(n_post), function(i)
-    cbind(postn = i, do.call(rbind, lapply(simulated, `[[`, i)))))
-  rownames(result) <- NULL
-  attr(result, "pars") <- pars
-  attr(result, "draw_indices") <- selected$indices
-  if (return_trialwise_parameters)
-    attr(result, "trialwise_parameters") <- lapply(seq_len(n_post), function(i)
-      do.call(rbind, lapply(simulated, function(s) attr(s[[i]], "trialwise_parameters"))))
-  if (return_trialwise_parameters && .feedback_mode(model, feedback))
-    attr(result, "trialwise_feedback") <- lapply(seq_len(n_post), function(i)
-      do.call(rbind, lapply(simulated, function(s) attr(s[[i]], "trialwise_feedback"))))
-  result
+predict.emc <- function(object, n_post = 50L, regenerate = NULL, seed = NULL, cores = 1L,
+                        history = c("simulated", "observed"), adaptive = history == "simulated",
+                        component = NULL, ...) {
+  history <- match.arg(history)
+  if (...length()) stop("Use predict(model) for prior draws and make_data() for a new design.")
+  .predict_trials(object, n_post, regenerate, seed, cores, history, adaptive, component)
 }
 
-#' Original data associated with a compiled EMC2 model
-#' @param x An EMC2 model.
-#' @return The original data frame.
+#' @rdname predict.emc
 #' @export
-get_data <- function(x) x$data
+predict.emc_model <- function(object, n_post = 50L, seed = NULL, cores = 1L,
+                              history = c("simulated", "observed"), adaptive = history == "simulated",
+                              component = NULL, ...) {
+  history <- match.arg(history)
+  if (...length()) stop("Use make_data() for a new design.")
+  if (!is.null(seed)) set.seed(seed)
+  p <- sample_prior(object, n_post, seed = sample.int(.Machine$integer.max, 1L))
+  p$emc <- object$emc
+  .predict_trials(p, NULL, NULL, NULL, cores, history, adaptive, component)
+}
 
-#' Designs associated with a compiled EMC2 model
-#' @param x An EMC2 model.
-#' @return The EMC2 design.
+#' @rdname predict.emc
+#' @param simulator Native simulator supplied by BYOM during recovery and SBC.
 #' @export
-get_design <- function(x) x$design
+predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL) {
+  # Recovery and SBC supply their own simulator and consume BYOM's raw rows.
+  if (!is.null(simulator)) return(NextMethod())
+  predict.emc(object, n_post = n_post, ...)
+}
 
-#' Prior specification associated with a compiled EMC2 model
-#' @param x An EMC2 model.
-#' @return The generic BYOM prior specification.
-#' @export
-get_prior <- function(x) x$prior
+.predict_trials <- function(x, n_post, regenerate, seed, cores, history, adaptive, component) {
+  m <- .component(x, component)
+  simulator <- .simulator_factory(m$emc, history, adaptive)()
+  if (!is.null(component)) simulator <- setNames(list(simulator), component)
+  class(x) <- if (inherits(x, "byom_prior")) "byom_prior" else "byom_fit"
+  simulated <- predict(x, n_post = n_post, regenerate = regenerate, seed = seed,
+                       cores = cores, simulator = simulator)
+  components <- m$emc$components
+  if (!length(components)) return(.trial_frame(m$emc, simulated))
+  Map(function(model, data) .trial_frame(model$emc, data), components, simulated)
+}
 
-#' @export
-sampled_pars.emc <- function(x, ...) sampled_pars(x$design, ...)
+.trial_frame <- function(spec, simulated) {
+  data <- spec$data
+  rows <- rep_len(seq_len(nrow(data)), nrow(simulated))
+  out <- .replace_outcomes(data[rows, , drop = FALSE], simulated, spec)
+  out$postn <- simulated$postn
+  rownames(out) <- NULL
+  attr(out, "draw_indices") <- attr(simulated, "draw_indices")
+  out
+}
+
+.replace_outcomes <- function(data, simulated, spec) {
+  # Providers return outcomes by likelihood group. Restore trial order.
+  if (!is.null(spec$restore_order)) {
+    n <- length(spec$restore_order)
+    rows <- rep(seq(0L, nrow(simulated)-1L, by = n), each = n) + spec$restore_order
+    simulated <- simulated[rows, , drop = FALSE]
+  }
+  for (name in setdiff(names(simulated), c("postn", ".data_index", ".factor", ".observation"))) {
+    value <- simulated[[name]]
+    if (is.factor(data[[name]])) value <- factor(value, seq_along(levels(data[[name]])), levels(data[[name]]))
+    data[[name]] <- value
+  }
+  data
+}

@@ -1,0 +1,338 @@
+---
+title: "Mixed designs in EMC2"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Mixed designs in EMC2}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Suppose each participant judges the direction of motion in several
+displays. All displays move to the right. We show each under easy and
+hard viewing conditions.
+Does difficulty affect drift rate? Does this effect vary across
+participants? Are some displays consistently easier than others?
+
+We'll write this model three ways and check that they give the same
+predictions for the parameters.
+
+```{r}
+library(EMC2)
+
+d <- expand.grid(
+  item = factor(1:6),
+  condition = factor(c("easy", "hard")),
+  subjects = factor(1:12)
+)
+d$R <- factor(rep(c("left", "right"), length.out = nrow(d)))
+d$rt <- .5
+head(d)
+```
+
+These are example trials for inspecting designs. The choices and times
+are placeholders. In a diffusion decision model (DDM), positive drift
+favours the second response level, here `right`.
+
+## Start with participants
+
+In an ordinary EMC2 formula list, `v ~ condition` gives each participant
+a drift intercept and a condition effect. `a ~ 1` gives each participant
+one boundary separation. The three coefficients can correlate.
+
+```{r}
+des <- design(
+  data = d, model = DDM,
+  formula = list(v ~ condition, a ~ 1),
+  report_p_vector = FALSE
+)
+summary(make_emc(d, des))
+```
+
+With one participant, the same formulas give fixed effects only.
+For several participants, `mixed(fixed = list(v ~ condition, a ~ 1))`
+would give everyone the same two drift rates and boundary separation.
+
+## Add a random intercept for each display
+
+Let $x=0$ for easy and $x=1$ for hard. For participant $i$ seeing
+display $j$, our model is
+
+$$
+\begin{aligned}
+v_{ij}(x) &= \beta_0 + b_{0i} + u_j + (\beta_1 + b_{1i})x, \\
+\log a_i &= \beta_a + b_{ai}.
+\end{aligned}
+$$
+
+For example, $\beta_1$ is the average change in drift from easy to
+hard. Participant $i$'s change is $\beta_1+b_{1i}$. The display
+deviation $u_j$ shifts both conditions by the same amount.
+
+### Start from what varies
+
+Each section of `mixed()` describes one grouping factor. BYOM combines
+the terms to make the fixed part. Although both sections include a
+drift intercept, the fixed model has just one.
+
+```{r}
+by_group <- mixed(
+  subjects = list(v ~ condition, a ~ 1),
+  item = v ~ 1
+)
+
+prepare <- function(formula, ...) {
+  des <- design(formula, data = d, model = DDM, report_p_vector = FALSE)
+  make_emc(d, des, ...)
+}
+
+model <- prepare(by_group)
+summary(model)
+```
+
+Read the `subjects` row as a single covariance matrix for three
+deviations. The `item` row has just one variance.
+
+### Start from the fixed effects
+
+Here `subjects = ~ .` copies all the fixed formulas. Items still vary
+only in their drift intercept.
+
+```{r}
+by_parameter <- mixed(
+  fixed = list(v ~ condition, a ~ 1),
+  subjects = ~ .,
+  item = v ~ 1
+)
+summary(prepare(by_parameter))
+```
+
+An explicit `fixed` section specifies the entire fixed model. Use
+inheritance in one direction, from fixed to random or from random to
+fixed. The order of the sections makes no difference.
+
+### Write the random effects in each formula
+
+The terms after the bars identify the grouping factors. The shared
+label `p` puts the two participant terms in the same covariance matrix.
+Choose any label. It needn't be a column in the data.
+
+```{r}
+with_bars <- list(
+  v ~ condition + (1 + condition | p | subjects) + (1 | item),
+  a ~ 1 + (1 | p | subjects)
+)
+summary(prepare(with_bars))
+```
+
+Once you supply any random term, specify all the random effects you
+want. For example, `v ~ condition + (1 | item)` gives item deviations
+only, even with multiple participants.
+
+We can compare the three designs before fitting. Here the coefficient
+order and priors also agree, so the same seed gives the same parameter
+values on every trial.
+
+```{r}
+mapped <- function(formula) {
+  draws(sample_prior(prepare(formula), iterations = 3, seed = 8))
+}
+all.equal(mapped(by_group), mapped(by_parameter))
+all.equal(mapped(by_group), mapped(with_bars))
+```
+
+## Change which coefficients correlate
+
+Removing `p` separates the participant drift coefficients from boundary
+separation. The random intercept and slope for drift still correlate.
+Here are two ways to specify that model.
+
+```{r}
+separate <- list(
+  v ~ condition + (1 + condition | subjects) + (1 | item),
+  a ~ 1 + (1 | subjects)
+)
+summary(prepare(separate))
+
+blocks <- list(subjects = list(c("v", "v_conditionhard"), "a"))
+summary(prepare(by_group, covariance_blocks = blocks))
+```
+
+Use `(1 + condition || subjects)` to separate the drift intercept and
+slope as well. Independent blocks fix the corresponding covariances at
+zero. A prior favouring small correlations still estimates them.
+
+## Give participants and items different slopes
+
+Suppose displays also vary in brightness. To estimate an item-specific
+brightness effect, each display needs to appear at several brightness
+levels. Here we add a second presentation of each display.
+
+```{r}
+bright <- rbind(transform(d, brightness = -.5),
+                transform(d, brightness =  .5))
+spec <- mixed(
+  subjects = v ~ condition,
+  item = v ~ brightness
+)
+des <- design(spec, data = bright, model = DDM, report_p_vector = FALSE)
+summary(make_emc(bright, des))
+```
+
+The fixed regression is `v ~ condition + brightness`. Participants vary
+in the condition effect and items vary in the brightness effect. If
+brightness is constant within an item, use it as a fixed predictor of
+the item baseline instead.
+
+## Explain differences between participants
+
+Can age explain why difficulty affects some participants more than
+others? We add age in decades relative to age 35. In `fixed`, `~ .`
+keeps the original model. The two selectors then add age to the drift
+slope and the log boundary intercept.
+
+```{r}
+d$age <- (seq(24, 46, by = 2)[d$subjects] - 35) / 10
+age_model <- mixed(
+  subjects = list(v ~ condition, a ~ 1),
+  item = v ~ 1,
+  fixed = list(
+    ~ .,
+    effect(v, condition) ~ age,
+    intercept(a) ~ age
+  )
+)
+summary(prepare(age_model))
+```
+
+The hard-minus-easy difference is now
+$\beta_1+\beta_{\mathrm{age}}\mathrm{age}_i+b_{1i}$. At age 35 its
+population value is $\beta_1$. Easy-trial drift has no age effect.
+To let age predict easy-trial drift too, add `v ~ . + age` to `fixed`.
+
+## Separate within-participant and between-participant effects
+
+Suppose the displays vary in physical contrast, and participants have
+different average exposure. A single slope could mix two comparisons.
+Split exposure into each participant's mean and each trial's deviation
+from it. Here we give the two slopes different names and only the
+within-participant slope a random effect.
+
+```{r}
+set.seed(48)
+d$exposure <- rnorm(nrow(d)) + d$age / 2
+d$usual <- ave(d$exposure, d$subjects)
+d$relative <- d$exposure - d$usual
+split_model <- mixed(
+  subjects = v ~ condition + relative,
+  item = v ~ 1,
+  fixed = v ~ condition + relative + usual
+)
+summary(prepare(split_model))
+```
+
+`relative` compares two trials for the same participant. `usual`
+compares participants at their own typical exposure. A participant
+slope for `usual` would be hard to distinguish from the participant
+intercept because `usual` is constant within a participant.
+
+## Nest participants within laboratories
+
+Suppose two labs both label participants 1 through 6. Give the pair
+of identifiers its own grouping factor. Items are still crossed with
+participants because both labs use the same displays.
+
+```{r}
+labs <- d
+labs$lab <- factor(ifelse(as.integer(d$subjects) <= 6, "A", "B"))
+labs$subjects <- factor((as.integer(d$subjects) - 1) %% 6 + 1)
+
+nested <- mixed(
+  lab = v ~ 1,
+  `lab:subjects` = v ~ condition,
+  item = v ~ 1
+)
+des_lab <- design(nested, data = labs, model = DDM, report_p_vector = FALSE)
+summary(make_emc(labs, des_lab))
+```
+
+Here the labs differ in baseline drift. To vary both intercept and
+slope at both levels, replace the first two lines inside `mixed()`
+with `` `lab/subjects` = v ~ condition ``. With only two laboratories,
+the data tell us little about variation among labs.
+
+## Inspect the quantities you will estimate
+
+Return to the original crossed model. The first matrix below describes
+correlations between participant coefficients. The second describes
+covariances of the two drift rates after applying the design. You can
+use the same calls on the result of `fit(model)`.
+
+```{r}
+p <- sample_prior(model, iterations = 2, seed = 3)
+draws(p, "correlation", "coefficient")$subjects[1, 1, , ]
+
+V <- draws(p, "covariance", "natural", ~ condition)
+V$subjects[1, 1, , "v", , "v"]
+V$item[1, 1, , "v", , "v"]
+```
+
+The four entries of the item matrix are equal. Each display contributes
+the very same $u_j$ to easy and hard drift. Taking the difference cancels
+that contribution.
+
+## Estimate who is most affected by difficulty
+
+Let's replace the placeholders with simulated choices and response
+times. We give participant and item variability different priors.
+`predict()` on a prepared model generates a dataset from the prior.
+
+```{r}
+variation <- list(
+  subjects = lkj(2, half_normal(c(.35, .4, .12))),
+  item = lkj(sd = half_normal(.2))
+)
+generator <- prepare(by_group, covariance = variation)
+generator <- prior(generator,
+  v = list(average = c(mean = 1, sd = .4),
+           condition = c(mean = -1, sd = .3)),
+  a = c(mean = 1.4, sd = .1)
+)
+y <- predict(generator, n_post = 1, seed = 12)
+
+analysis <- make_emc(y, get_design(generator), rt_resolution = NULL,
+                     covariance = variation)
+fit1 <- fit(analysis, iterations = 400, max_iterations = 1200,
+            cores = 2, seed = 16, progress = FALSE)
+fit1$stopping[c("reason", "iterations", "max_rhat")]
+```
+
+The analysis uses the same design and variability priors and leaves
+the fixed coefficients at their default priors. For each participant,
+average across their items and subtract easy drift from hard drift
+**within each draw**. This retains the dependence between conditions.
+
+```{r mixed-differences, fig.width=6, fig.height=4}
+v <- draws(fit1, "combined", "linear", ~ condition | subjects)
+interval <- vapply(v, function(x) {
+  difference <- x[, , 'condition="hard"', "v"] - x[, , 'condition="easy"', "v"]
+  quantile(difference, c(.05, .5, .95))
+}, numeric(3))
+i <- order(interval[2, ])
+id <- seq_along(i)
+plot(interval[2, i], id, xlim = range(interval), pch = 16, yaxt = "n",
+     xlab = "Change in drift (hard minus easy)", ylab = "Participant")
+axis(2, at = id, labels = levels(d$subjects)[i], las = 1)
+segments(interval[1, i], id, interval[3, i], id)
+abline(v = 0, lty = 2)
+```
+
+The dots are posterior medians and the lines are 90% credible
+intervals. Sorting by median helps us read the plot. With only six
+trials per condition, the order itself is uncertain.
+
+For new participants judging the same displays, use
+`predict(fit1, regenerate = "subjects")`. To ask about the same
+participants judging new displays instead, set `regenerate = "item"`.
