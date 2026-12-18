@@ -8,7 +8,7 @@ add_ICs_MLL(
   emc,
   stage = "sample",
   filter = NULL,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   BayesFactor = TRUE,
   cores_for_props = 4,
   cores_per_prop = 1,
@@ -23,8 +23,9 @@ add_ICs_MLL(
 \item{filter}{An integer or vector. If it's an integer, iterations up until the value set by \code{filter} will be excluded.
 If a vector is supplied, only the iterations in the vector will be considered.}
 
-\item{use_best_fit}{Boolean, defaults to \code{TRUE}, uses the minimal or mean likelihood (whichever is better) in the
-calculation, otherwise always uses the mean likelihood.}
+\item{use_best_fit}{By default (\code{FALSE}), DIC and BPIC use the deviance at
+the posterior mean of each participant's parameters. If \code{TRUE}, use the
+deviance of that participant's best-fitting posterior draw when it is lower.}
 
 \item{BayesFactor}{Boolean, defaults to \code{TRUE}. Include marginal likelihoods as estimated using WARP-III bridge sampling.
 Usually takes a minute per model added to calculate}

@@ -29,6 +29,7 @@
 
 ## Breaking changes
 
+- `compare()`, `compare_subject()` and `add_ICs_MLL()` now default to `use_best_fit = FALSE`. DIC and BPIC use the deviance at the posterior mean of the parameters. Set `use_best_fit = TRUE` for the previous behaviour.
 - Removed `DDMGNG()` and `type = "factor"`.
 - Replaced R-based custom likelihoods with `custom_model()`.
 - Replaced `register_trend()` and the previous `make_trend()` interface.

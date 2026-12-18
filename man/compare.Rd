@@ -8,7 +8,7 @@ compare(
   sList,
   stage = "sample",
   filter = NULL,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   type = "conditional",
   BayesFactor = TRUE,
   WAIC = TRUE,
@@ -28,7 +28,9 @@ compare(
 \item{filter}{An integer or vector. If it's an integer, iterations up until the value set by \code{filter} will be excluded.
 If a vector is supplied, only the iterations in the vector will be considered.}
 
-\item{use_best_fit}{Boolean; defaults to \code{TRUE} If \code{TRUE}, uses the smaller of (i) the deviance at the posterior mean parameters and (ii) the lowest deviance across posterior draws (i.e., the best-fitting draw). If \code{FALSE}, uses only the deviance at the posterior mean parameters (i.e., standard DIC/BPIC).}
+\item{use_best_fit}{By default (\code{FALSE}), DIC and BPIC use the deviance at
+the posterior mean of each participant's parameters. If \code{TRUE}, use the
+deviance of that participant's best-fitting posterior draw when it is lower.}
 
 \item{type}{Character. \code{"conditional"} (default) uses only the data likelihood
 for DIC/BPIC. \code{"joint"} uses the joint likelihood including the hierarchical
@@ -65,10 +67,8 @@ Computes DIC and BPIC using a deviance based on either (a) the data likelihood
 only ("conditional", default) or (b) the joint likelihood including the
 hierarchical prior over subject-level parameters ("joint", non-standard, experimental).
 
-If \code{use_best_fit = TRUE} (default), the deviance anchor is taken as the better
-of the deviance at the posterior mean parameters and the best-fitting posterior
-draw. If \code{FALSE}, the deviance at the posterior mean parameters is used
-(standard DIC/BPIC).
+If the model already contains DIC and BPIC values saved by \code{\link[=add_ICs_MLL]{add_ICs_MLL()}},
+\code{compare()} reuses them. Run \code{\link[=add_ICs_MLL]{add_ICs_MLL()}} again to change \code{use_best_fit}.
 }
 \examples{
 \donttest{

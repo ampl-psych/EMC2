@@ -8,7 +8,7 @@ compare_subject(
   sList,
   stage = "sample",
   filter = 0,
-  use_best_fit = TRUE,
+  use_best_fit = FALSE,
   print_summary = TRUE,
   digits = 3,
   return_summary = FALSE,
@@ -25,8 +25,9 @@ compare_subject(
 \item{filter}{An integer or vector. If it's an integer, iterations up until the value set by \code{filter} will be excluded.
 If a vector is supplied, only the iterations in the vector will be considered.}
 
-\item{use_best_fit}{Boolean, defaults to \code{TRUE}, use minimal likelihood or mean likelihood
-(whichever is better) in the calculation, otherwise always uses the mean likelihood.}
+\item{use_best_fit}{By default (\code{FALSE}), DIC and BPIC use the deviance at
+the posterior mean of each participant's parameters. If \code{TRUE}, use the
+deviance of that participant's best-fitting posterior draw when it is lower.}
 
 \item{print_summary}{Boolean (defaults to \code{TRUE}) print tables of model weight results}
 

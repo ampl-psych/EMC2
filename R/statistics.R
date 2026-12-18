@@ -6,16 +6,16 @@
 #' only ("conditional", default) or (b) the joint likelihood including the
 #' hierarchical prior over subject-level parameters ("joint", non-standard, experimental).
 #'
-#' If `use_best_fit = TRUE` (default), the deviance anchor is taken as the better
-#' of the deviance at the posterior mean parameters and the best-fitting posterior
-#' draw. If `FALSE`, the deviance at the posterior mean parameters is used
-#' (standard DIC/BPIC).
+#' If the model already contains DIC and BPIC values saved by [add_ICs_MLL()],
+#' `compare()` reuses them. Run [add_ICs_MLL()] again to change `use_best_fit`.
 #'
 #' @param sList List of samples objects
 #' @param stage A string. Specifies which stage the samples are to be taken from `"preburn"`, `"burn"`, `"adapt"`, or `"sample"`
 #' @param filter An integer or vector. If it's an integer, iterations up until the value set by `filter` will be excluded.
 #' If a vector is supplied, only the iterations in the vector will be considered.
-#' @param use_best_fit Boolean; defaults to `TRUE` If `TRUE`, uses the smaller of (i) the deviance at the posterior mean parameters and (ii) the lowest deviance across posterior draws (i.e., the best-fitting draw). If `FALSE`, uses only the deviance at the posterior mean parameters (i.e., standard DIC/BPIC).
+#' @param use_best_fit By default (`FALSE`), DIC and BPIC use the deviance at
+#' the posterior mean of each participant's parameters. If `TRUE`, use the
+#' deviance of that participant's best-fitting posterior draw when it is lower.
 #' @param type Character. `"conditional"` (default) uses only the data likelihood
 #' for DIC/BPIC. `"joint"` uses the joint likelihood including the hierarchical
 #' prior; this option is experimental.
@@ -58,7 +58,7 @@
 #' }
 #' @export
 
-compare <- function(sList,stage="sample",filter=NULL,use_best_fit=TRUE,
+compare <- function(sList,stage="sample",filter=NULL,use_best_fit=FALSE,
                         type = "conditional",
                         BayesFactor = TRUE, WAIC = TRUE, cores_for_props =4, cores_per_prop = 1,
                         print_summary=TRUE,digits=0,digits_p=3, ...) {
@@ -296,8 +296,8 @@ gelman_diag_robust <- function(mcl, omit_mpsrf = TRUE)
 # #' @param stage A string. Specifies which stage you want to plot.
 # #' @param filter An integer or vector. If it's an integer, iterations up until the value set by `filter` will be excluded.
 # #' If a vector is supplied, only the iterations in the vector will be considered.
-# #' @param use_best_fit Boolean, default TRUE use best of minD and Dmean in
-# #' calculation otherwise always use Dmean
+# #' @param use_best_fit Use Dmean by default (FALSE) or the lower of minD
+# #' and Dmean for each participant (TRUE).
 # #' @param print_summary Boolean (default TRUE) print table of results
 # #' @param digits Integer, significant digits in printed table
 # #' @param subject Integer or string selecting a single subject, default NULL
@@ -306,7 +306,7 @@ gelman_diag_robust <- function(mcl, omit_mpsrf = TRUE)
 # #'
 # #' @return Table of DIC, BPIC, EffectiveN, meanD, Dmean, and minD
 
-IC <- function(emc,stage="sample",filter=0,use_best_fit=TRUE,
+IC <- function(emc,stage="sample",filter=0,use_best_fit=FALSE,
                print_summary=TRUE,digits=0,subject=NULL,
                group_only = FALSE, type = "conditional")
   # Gets DIC, BPIC, effective parameters, mean deviance, and deviance of mean
@@ -402,8 +402,7 @@ get_BayesFactor <- function(MLL1, MLL2){
 #' @param stage A string. Specifies which stage the samples are to be taken from `"preburn"`, `"burn"`, `"adapt"`, or `"sample"`
 #' @param filter An integer or vector. If it's an integer, iterations up until the value set by `filter` will be excluded.
 #' If a vector is supplied, only the iterations in the vector will be considered.
-#' @param use_best_fit Boolean, defaults to `TRUE`, use minimal likelihood or mean likelihood
-#' (whichever is better) in the calculation, otherwise always uses the mean likelihood.
+#' @inheritParams compare
 #' @param print_summary Boolean (defaults to `TRUE`) print tables of model weight results
 #' @param return_summary Return tables of model weight results
 #' @param digits Integer, significant digits in printed table
@@ -419,7 +418,7 @@ get_BayesFactor <- function(MLL1, MLL2){
 #' compare_subject(list(m0 = samples_LNR, m1 = samples_LNR))
 #' @param WAIC Logical. Include WAIC; requires pointwise likelihoods in every component.
 #' @export
-compare_subject <- function(sList,stage="sample",filter=0,use_best_fit=TRUE,
+compare_subject <- function(sList,stage="sample",filter=0,use_best_fit=FALSE,
   print_summary=TRUE,digits=3,return_summary=FALSE,n_cores=1,subject=NULL,WAIC=TRUE) {
   .loo_warn_store$msgs <- character(0)  # clear loo warning store for this run
 
@@ -707,8 +706,7 @@ model_averaging <- function(IC_for, IC_against) {
 #' @param stage A string. Specifies which stage the samples are to be taken from `"preburn"`, `"burn"`, `"adapt"`, or `"sample"`
 #' @param filter An integer or vector. If it's an integer, iterations up until the value set by `filter` will be excluded.
 #' If a vector is supplied, only the iterations in the vector will be considered.
-#' @param use_best_fit Boolean, defaults to `TRUE`, uses the minimal or mean likelihood (whichever is better) in the
-#' calculation, otherwise always uses the mean likelihood.
+#' @inheritParams compare
 #' @param BayesFactor Boolean, defaults to `TRUE`. Include marginal likelihoods as estimated using WARP-III bridge sampling.
 #' Usually takes a minute per model added to calculate
 #' @param cores_for_props Integer, how many cores to use for the Bayes factor calculation, here 4 is the default for the 4 different proposal densities to evaluate, only 1, 2 and 4 are sensible.
@@ -727,7 +725,7 @@ model_averaging <- function(IC_for, IC_against) {
 #' # but the first is extracted, the second computed in compare().
 #' }
 #' @export
-add_ICs_MLL <- function(emc, stage='sample', filter=NULL, use_best_fit=TRUE, BayesFactor=TRUE, cores_for_props=4, cores_per_prop=1, ...) {
+add_ICs_MLL <- function(emc, stage='sample', filter=NULL, use_best_fit=FALSE, BayesFactor=TRUE, cores_for_props=4, cores_per_prop=1, ...) {
   if (is.numeric(filter)) filter <- filter[1] else filter <- 0
   dots <- add_defaults(list(...), group_only = FALSE)
   attr(emc, 'ICs') <- IC(emc,
