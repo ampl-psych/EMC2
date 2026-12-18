@@ -1172,17 +1172,17 @@ plot_stop_signal_summary <- function(input,
 #'   R = factor(rep(c("go", NA, "go", NA, "go", "go", "go", "go"), 2)),
 #'   rt = rep(c(.40, NA, .45, NA, .50, .55, .60, .65), 2)
 #' )
-#' EMC2:::plot_ss_if(dat, ssd_binning = "value",
+#' plot_ss_if(dat, ssd_binning = "value",
 #'                     to_plot = "data", use_lim = "data")
-#' EMC2:::plot_ss_if(dat, on_duplicate_quantiles = "value",
+#' plot_ss_if(dat, on_duplicate_quantiles = "value",
 #'                     to_plot = "data", use_lim = "data")
-#' EMC2:::plot_ss_if(dat, on_duplicate_quantiles = "reduce",
+#' plot_ss_if(dat, on_duplicate_quantiles = "reduce",
 #'                     to_plot = "data", use_lim = "data")
 #'
 #' # Overlay each combination of difficulty and age group.
 #' dat$difficulty <- factor(rep(c("easy", "difficult"), length.out = nrow(dat)))
 #' dat$age_group <- factor(ifelse(dat$subjects == "1", "younger", "older"))
-#' EMC2:::plot_ss_if(
+#' plot_ss_if(
 #'   dat,
 #'   functions = list(
 #'     condition = function(d) interaction(
@@ -1194,6 +1194,7 @@ plot_stop_signal_summary <- function(input,
 #'   to_plot = "data",
 #'   use_lim = "data"
 #' )
+#' @export
 plot_ss_if <- function(input,
                     post_predict = NULL,
                     prior_predict = NULL,
@@ -1628,17 +1629,17 @@ get_response_probability_by_ssd_value <- function(x, group_factor, probs, dots) 
 #'   R = factor(rep(c("go", NA, "go", NA, "go", "go", "go", "go"), 2)),
 #'   rt = rep(c(.40, NA, .45, NA, .50, .55, .60, .65), 2)
 #' )
-#' EMC2:::plot_ss_srrt(dat, ssd_binning = "value",
+#' plot_ss_srrt(dat, ssd_binning = "value",
 #'                     to_plot = "data", use_lim = "data")
-#' EMC2:::plot_ss_srrt(dat, on_duplicate_quantiles = "value",
+#' plot_ss_srrt(dat, on_duplicate_quantiles = "value",
 #'                     to_plot = "data", use_lim = "data")
-#' EMC2:::plot_ss_srrt(dat, on_duplicate_quantiles = "reduce",
+#' plot_ss_srrt(dat, on_duplicate_quantiles = "reduce",
 #'                     to_plot = "data", use_lim = "data")
 #'
 #' # Overlay each combination of difficulty and age group.
 #' dat$difficulty <- factor(rep(c("easy", "difficult"), length.out = nrow(dat)))
 #' dat$age_group <- factor(ifelse(dat$subjects == "1", "younger", "older"))
-#' EMC2:::plot_ss_srrt(
+#' plot_ss_srrt(
 #'   dat,
 #'   functions = list(
 #'     condition = function(d) interaction(
@@ -1650,6 +1651,7 @@ get_response_probability_by_ssd_value <- function(x, group_factor, probs, dots) 
 #'   to_plot = "data",
 #'   use_lim = "data"
 #' )
+#' @export
 plot_ss_srrt <- function(input,
                       post_predict = NULL,
                       prior_predict = NULL,

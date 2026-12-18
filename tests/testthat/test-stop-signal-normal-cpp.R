@@ -14,7 +14,7 @@ make_ssnorm_cpp_design <- function() {
 
 make_ssrdnorm_cpp_design <- function() {
   design(
-    model = function() stop_signal(go = "racing_diffusion", stop = "normal"),
+    model = function() ss_model(go = "racing_diffusion", stop = "normal"),
     factors = list(subjects = 1, S = c("left", "right")),
     Rlevels = c("left", "right"),
     matchfun = function(d) as.numeric(d$S) == as.numeric(d$lR),

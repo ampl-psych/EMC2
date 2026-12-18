@@ -752,7 +752,7 @@ make_emc <- function(data,design,model=NULL,
   if(!is.null(prior_list) & !is.null(prior_list$theta_mu_mean)){
     prior_list <- list(prior_list)
   }
-  if(!is.null(prior_list)){
+  if (missing(type) && !is.null(prior_list)) {
     type <- attr(prior_list[[1]], "type")
   }
   if(!is.null(group_design) && !type %in% c("standard", "diagonal", "blocked")){
