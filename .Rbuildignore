@@ -14,3 +14,5 @@
 ^\.claude$
 ^build$
 ^compatibility[.]MD$
+^ToDo[.]MD$
+^transition[.]md$
