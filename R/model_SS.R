@@ -750,40 +750,15 @@ ss_go_spec <- function(go, exg_approximation = c(
 }
 
 
+ss_backends <- list(
+  exgaussian = c(exgaussian = "SSEXG", lognormal = "SSLNORM",
+                 weibull = "SSWEIBULL", normal = "SSNORM"),
+  racing_diffusion = c(exgaussian = "SSRDEX", lognormal = "SSRDLNORM",
+                       weibull = "SSRDWEIBULL", normal = "SSRDNORM")
+)
+
 ss_model_c_name <- function(go_spec, stop_spec) {
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "exgaussian")) {
-    return("SSEXG")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "lognormal")) {
-    return("SSLNORM")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "weibull")) {
-    return("SSWEIBULL")
-  }
-  if (identical(go_spec$family, "exgaussian") &&
-      identical(stop_spec$family, "normal")) {
-    return("SSNORM")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "exgaussian")) {
-    return("SSRDEX")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "lognormal")) {
-    return("SSRDLNORM")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "weibull")) {
-    return("SSRDWEIBULL")
-  }
-  if (identical(go_spec$family, "racing_diffusion") &&
-      identical(stop_spec$family, "normal")) {
-    return("SSRDNORM")
-  }
-  NULL
+  ss_backends[[go_spec$family]][[stop_spec$family]]
 }
 
 
