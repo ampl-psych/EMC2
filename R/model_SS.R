@@ -444,8 +444,8 @@ ss_lnormal_stop_spec <- function() {
       parsS <- pars[, c("meanlogS", "sdlogS", "SSD"), drop = FALSE]
       plnormalS(rt, parsS)
     },
-    rfun = function(n, stop_pars) {
-      stats::rlnorm(n, meanlog = stop_pars[, "meanlogS"], sdlog = stop_pars[, "sdlogS"])
+    rfun = function(pars, rows) {
+      stats::rlnorm(length(rows), pars[rows, "meanlogS"], pars[rows, "sdlogS"])
     },
     mean = function(pars) {
       exp(pars[, "meanlogS"] + pars[, "sdlogS"]^2 / 2)
@@ -540,17 +540,11 @@ ss_normal_stop_spec <- function() {
       parsS <- pars[, c("muS", "sigmaS", "SSD", "normS_lb"), drop = FALSE]
       ptnormalS(rt, parsS)
     },
-    rfun = function(n, stop_pars) {
-      lower_p <- stats::pnorm(
-        stop_pars[, "normS_lb"],
-        mean = stop_pars[, "muS"],
-        sd = stop_pars[, "sigmaS"]
-      )
-      stats::qnorm(
-        stats::runif(n, lower_p, 1),
-        mean = stop_pars[, "muS"],
-        sd = stop_pars[, "sigmaS"]
-      )
+    rfun = function(pars, rows) {
+      mu <- pars[rows, "muS"]
+      sigma <- pars[rows, "sigmaS"]
+      lower <- stats::pnorm(pars[rows, "normS_lb"], mu, sigma)
+      stats::qnorm(stats::runif(length(rows), lower, 1), mu, sigma)
     },
     mean = function(pars) {
       moments <- ss_normal_lower_truncated_moments(
@@ -616,8 +610,8 @@ ss_weibull_stop_spec <- function() {
       parsS <- pars[, c("shapeS", "scaleS", "SSD"), drop = FALSE]
       pweibullS(rt, parsS)
     },
-    rfun = function(n, stop_pars) {
-      stats::rweibull(n, shape = stop_pars[, "shapeS"], scale = stop_pars[, "scaleS"])
+    rfun = function(pars, rows) {
+      stats::rweibull(length(rows), pars[rows, "shapeS"], pars[rows, "scaleS"])
     },
     mean = function(pars) {
       pars[, "scaleS"] * gamma(1 + 1 / pars[, "shapeS"])
@@ -673,7 +667,10 @@ ss_exgaussian_stop_spec <- function(exg_approximation = c(
       exg_normal_ratio = 0,
       exg_shifted_exp_sigma = 0
     ),
-    rfun = NULL,
+    rfun = function(pars, rows) {
+      rtexG(length(rows), pars[rows, "muS"], pars[rows, "sigmaS"],
+            pars[rows, "tauS"], pars[rows, "exgS_lb"])
+    },
     mean = function(pars) {
       pars[, "muS"] + pars[, "tauS"]
     },
@@ -730,7 +727,11 @@ ss_go_spec <- function(go, exg_approximation = c(
         exg_shifted_exp_sigma = 0
       ),
       dfun = function(rt, pars) dtexGaussianG(rt, pars),
-      pfun = function(rt, pars) ptexGaussianG(rt, pars)
+      pfun = function(rt, pars) ptexGaussianG(rt, pars),
+      rfun = function(pars, rows) {
+        rtexG(length(rows), pars[rows, "mu"], pars[rows, "sigma"],
+              pars[rows, "tau"], pars[rows, "exg_lb"])
+      }
     ),
     racing_diffusion = list(
       family = "racing_diffusion",
@@ -744,7 +745,12 @@ ss_go_spec <- function(go, exg_approximation = c(
       ),
       exception = c(v = 0, A = 0),
       dfun = function(rt, pars) dRDM(rt, pars),
-      pfun = function(rt, pars) pRDM(rt, pars)
+      pfun = function(rt, pars) pRDM(rt, pars),
+      rfun = function(pars, rows) {
+        s <- pars[rows, "s"]
+        pars[rows, "t0"] + rWald(length(rows), pars[rows, "B"] / s,
+                                 pars[rows, "v"] / s, pars[rows, "A"] / s)
+      }
     )
   )
 }
@@ -797,22 +803,8 @@ ss_model_sfun <- function(go_spec, stop_spec) {
 ss_model_rfun <- function(go_spec, stop_spec) {
   force(go_spec)
   force(stop_spec)
-  if (identical(go_spec$family, "exgaussian")) {
-    switch(
-      stop_spec$family,
-      exgaussian = function(data = NULL, pars) rSSexGaussian(data, pars, ok = attr(pars, "ok")),
-      lognormal = function(data = NULL, pars) rSSexGaussianLNormal(data, pars, ok = attr(pars, "ok")),
-      weibull = function(data = NULL, pars) rSSexGaussianWeibull(data, pars, ok = attr(pars, "ok")),
-      normal = function(data = NULL, pars) rSSexGaussianNormal(data, pars, ok = attr(pars, "ok"))
-    )
-  } else {
-    switch(
-      stop_spec$family,
-      exgaussian = function(data = NULL, pars) rSShybrid(data, pars, ok = attr(pars, "ok")),
-      lognormal = function(data = NULL, pars) rSShybridLNormal(data, pars, ok = attr(pars, "ok")),
-      weibull = function(data = NULL, pars) rSShybridWeibull(data, pars, ok = attr(pars, "ok")),
-      normal = function(data = NULL, pars) rSShybridNormal(data, pars, ok = attr(pars, "ok"))
-    )
+  function(data = NULL, pars) {
+    rSS(data, pars, go_spec$rfun, stop_spec$rfun)
   }
 }
 
@@ -1084,192 +1076,85 @@ rexGaussian <- function(lR,pars,p_types=c("mu","sigma","tau"),
 }
 
 
-#### EXG Stop signal random -----
+#### Stop-signal simulation ----
 
-rSSexGaussian <- function(data,pars,ok=rep(TRUE,dim(pars)[1]),
-                          stop_sampler = NULL)
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars must contain an SSD column and an lI column indicating if an
-  # accumulator is triggered by the stop signal (ST = stop-triggered).
+# Go and stop-triggered responses share a distribution. Only the latter
+# start at the signal and can still finish after successful inhibition.
+rSS <- function(data, pars, go_sampler, stop_sampler) {
+  labels <- levels(data$lR)
+  nacc <- length(labels)
+  first <- seq.int(1L, nrow(pars), by = nacc)
+  n <- length(first)
+  ssd <- pars[first, "SSD"]
+  is_st <- pars[, "lI"] == 1
+  acc_st <- which(is_st[seq_len(nacc)])
 
-  # NB1: Go failures will only apply to accumulators where lI = TRUE
-  #      and can still have a stop-triggered response on a go-failure trial.
-{
-  lR <- data$lR
-  nacc <- length(levels(lR))   # Does not include stop runner
-  ntrials <- dim(pars)[1]/nacc # Number of trials to simulate
-  is1 <- lR==levels(lR)[1]     # First go accumulator
-  acc <- 1:nacc                # choice (go and ST) accumulator index
-  allSSD <- data$SSD[is1]
+  # One go failure and one trigger failure decision per trial.
+  go_failed <- pars[first, "gf"] > runif(n)
+  go <- which(!rep(go_failed, each = nacc) & !is_st)
+  dt <- matrix(Inf, nrow = nacc, ncol = n)
+  if (length(go)) dt[go] <- go_sampler(pars, go)
 
-  # set default for latent inhibitor: simple stop-signal task
-  if(!"lI" %in% colnames(pars)){
-    pars <- cbind(pars, lI = 2)
+  # A missing SSD denotes a staircase trial. An infinite SSD denotes a go trial.
+  signals <- which(!is.infinite(ssd))
+  triggered <- logical(n)
+  triggered[signals] <- pars[first[signals], "tf"] < runif(length(signals))
+  if (length(acc_st)) {
+    st <- which(is_st & rep(triggered, each = nacc))
+    if (length(st)) dt[st] <- go_sampler(pars, st)
   }
+  dt <- rbind(Inf, dt)
+  if (any(triggered)) dt[1L, triggered] <- stop_sampler(pars, first[triggered])
 
-
-  # stop-triggered racers
-  isST <- pars[,"lI"]==1              # Boolean for all pars
-  accST <- acc[pars[1:nacc,"lI"]==1]  # Index of ST accumulator, from 1st trial
-
-  # Setup race among nacc+1 (includes stop accumulator)
-  # Default Inf finishing time so if not changed always looses
-  dt <- matrix(Inf,nrow=nacc+1,ncol=ntrials)
-
-  # Go failure trials (rep for each accumulator)
-  isgf <- rep(pars[is1,"gf"] > runif(ntrials),each=nacc)
-  # Go accumulators that don't fail (removing ST)
-  isGO <- !isgf & !isST
-  ngo <- sum(isGO)
-
-  # Fill in go accumulators (apply lower bound exg_lb)
-  if (any(isGO)) dt[-1,][isGO] <- rtexG(
-    ngo,
-    mu = pars[isGO, "mu"], sigma = pars[isGO, "sigma"], tau = pars[isGO, "tau"],
-    lb = pars[isGO, "exg_lb"]
-  )
-
-  # pick out stop trials and races with SSD that is not Inf (i.e., finite or
-  # NA, the latter so a staircase can be filled in)
-  isStrial <- !is.infinite(pars[is1,"SSD"])
-  isSrace <- rep(isStrial,each=nacc)
-
-  # pick out stop trials that are triggered
-  isT <- pars[is1,"tf"][isStrial] < runif(sum(isStrial))
-
-  # Logical to pick stop-triggered accumulators that are triggered
-  isSTT <- logical(ntrials*nacc) # Default false
-
-  # Pick out stop-triggered accumulators that are triggered
-  # NB: can occur on gf trials
-  isSTT[isSrace][rep(isT,each=nacc) & isST[isSrace]] <- TRUE
-  nst <- sum(isSTT) # Number of triggered ST accumulators
-
-  # Fill in stop-triggered accumulators (apply lower bound exg_lb)
-  if (any(isSTT)) dt[-1,][isSTT] <- rtexG(
-    nst,
-    mu = pars[isSTT, "mu"], sigma = pars[isSTT, "sigma"], tau = pars[isSTT, "tau"],
-    lb = pars[isSTT, "exg_lb"]
-  )
-
-  # pick out triggered stop racers
-  isTS <- logical(ntrials)
-  isTS[isStrial][isT] <- TRUE
-  ns <- sum(isTS)
-
-  # Fill in stop accumulators
-  if (any(isTS)) {
-    stop_pars <- pars[is1,,drop=FALSE][isTS,,drop=FALSE]
-    if (is.null(stop_sampler)) {
-      dt[1, isTS] <- rtexG(
-        ns,
-        mu = stop_pars[, "muS"], sigma = stop_pars[, "sigmaS"], tau = stop_pars[, "tauS"],
-        lb = stop_pars[, "exgS_lb"]
-      )
-    } else {
-      dt[1, isTS] <- stop_sampler(ns, stop_pars)
-    }
-  }
-
-  # staircase algorithm
-  pstair <- is.na(pars[,"SSD"])
-  stair <- pstair[is1]
+  response <- rt <- rep(NA_real_, n)
+  stair <- is.na(ssd)
   if (any(stair)) {
-    if (is.null(attr(data,"staircase")))
-      stop("When SSD has NAs a staircase list must be supplied!")
-    staircase <- attr(data,"staircase")
+    staircase <- attr(data, "staircase")
+    if (is.null(staircase)) stop("When SSD has NAs a staircase list must be supplied!")
+    result <- apply_staircase_trials(dt[, stair, drop = FALSE], staircase, acc_st)
+    response[stair] <- result$sR
+    rt[stair] <- result$srt
+    ssd[stair] <- result$SSD
+  }
 
-    allR <- allrt <- allSSD <- numeric(ncol(dt))  # to store unified results
-    allSSD[] <- Inf
-    dts <- dt[,stair,drop=F]
-
-    # Non-staircase trials
-    dt <- dt[,!stair,drop=F]
-    spars <- pars[pstair,,drop=F]
-    pars <- pars[!pstair,,drop=F]
-    isTS <- isTS[!stair]
-    isSTT <- isSTT[!pstair]
-    isST <- isST[!pstair]
-    ntrials <- sum(!stair)
-    is1 <- is1[!pstair]
-    stair_res <- apply_staircase_trials(dts, staircase, accST)
-    allR[stair] <- stair_res$sR
-    allrt[stair] <- stair_res$srt
-    if (inherits(staircase, "emc_staircase") && !is.null(staircase$specs)) {
-      stair_idx <- which(stair)
-      gid <- as.character(staircase$group_id)
-      base_spec <- attr(staircase$specs, "base_spec")
-      for (lvl in names(staircase$specs)) {
-        cols <- which(gid == lvl)
-        if (!length(cols)) next
-        pos <- stair_idx[cols[1]]
-        spec <- staircase$specs[[lvl]]
-        ssd0 <- spec$SSD0
-        if (is.null(ssd0) && !is.null(base_spec)) ssd0 <- base_spec$SSD0
-        if (!is.null(ssd0)) {
-          stair_res$SSD[cols[1]] <- ssd0
-          allSSD[pos] <- ssd0
-        }
+  fixed <- which(!stair)
+  if (length(fixed)) {
+    delayed <- c(1L, 1L + acc_st)
+    dt[delayed, fixed] <- sweep(dt[delayed, fixed, drop = FALSE], 2, ssd[fixed], "+")
+    winner <- apply(dt[, fixed, drop = FALSE], 2, which.min)
+    # When inhibition wins, only a stop-triggered response can be observed.
+    if (length(acc_st)) {
+      stopped <- which(winner == 1L)
+      if (length(stopped)) {
+        st_times <- dt[1L + acc_st, fixed[stopped], drop = FALSE]
+        winner[stopped] <- 1L + acc_st[apply(st_times, 2, which.min)]
       }
     }
-    allSSD[stair] <- stair_res$SSD
+    times <- dt[cbind(winner, fixed)]
+    observed <- winner != 1L & is.finite(times)
+    response[fixed[observed]] <- winner[observed] - 1L
+    rt[fixed[observed]] <- times[observed]
   }
 
-
-  # All SSD already filled in so return R and rt
-
-  # Add SSD to triggered stop accumulators
-  if (any(isTS)) dt[1,isTS] <- dt[1,isTS] + pars[is1,"SSD"][isTS]
-
-  # Add SSD to stop-triggered accumulators that are triggered
-  if (any(isSTT)) dt[-1,][isSTT] <- dt[-1,][isSTT] + pars[isSTT,"SSD"]
-
-  # R <- factor(rep(NA,ntrials),levels=levels(lR))
-  R <- rt <- rep(NA,ntrials)
-
-  # All accumulators Inf (usually when both gf and tf)
-  allinf <- apply(dt,2,function(x)all(is.infinite(x)))
-
-  # get winner of stop and go where there is a race
-  r <- c(0, acc)[apply(dt[,!allinf,drop=FALSE],2,which.min)]
-
-  # stop wins
-  stopwins <- r==0
-
-  # First fill in cases where stop looses, can include wins by ST
-  if (any(!stopwins)) {
-    rgo <- r[!stopwins]
-    R[!allinf][!stopwins] <- rgo
-    pick <- cbind(rgo,c(1:sum(!stopwins))) # Matrix to pick winner
-    rt[!allinf][!stopwins] <-
-      dt[-1,!allinf,drop=FALSE][,!stopwins,drop=FALSE][pick]
-  }
-
-  # then if stop wins and kills go, find ST winner
-  if (any(isST) & any(stopwins)) {
-    # stop triggered accumulators that are racing
-    rst <- dt[-1,!allinf,drop=FALSE][accST,stopwins,drop=FALSE]
-    # stop-triggered winners
-    rtw <- apply(rst,2,which.min)
-    # index for stop-triggered
-    R[!allinf][stopwins] <- accST[rtw]
-    pick <- cbind(rtw,1:ncol(rst))
-    rt[!allinf][stopwins] <- rst[pick]
-  }
-
-  rt[is.na(R)] <- NA
-
-  if (any(stair)) {
-    allrt[!stair] <- rt
-    allR[!stair] <- R
-    allSSD[stair] <- stair_res$SSD
-    out <- cbind.data.frame(R=factor(allR,levels=1:nacc,labels=levels(lR)),
-                            rt=allrt, SSD = allSSD)
-    return(out)
-  }
-  cbind.data.frame(R=factor(R,levels=1:nacc,labels=levels(lR)),rt=rt)
+  out <- data.frame(R = factor(response, levels = seq_len(nacc), labels = labels), rt = rt)
+  if (any(stair)) out$SSD <- ssd
+  out
 }
 
+# Saved stop-dist fits call these names with an extra 'ok' argument.
+ss_saved_rfun <- function(go, stop = "exgaussian") {
+  simulate <- ss_model(go, stop)$rfun
+  function(data, pars, ok = NULL) simulate(data, pars)
+}
+
+rSSexGaussian        <- ss_saved_rfun("exgaussian")
+rSSexGaussianLNormal <- ss_saved_rfun("exgaussian", "lognormal")
+rSSexGaussianNormal  <- ss_saved_rfun("exgaussian", "normal")
+rSSexGaussianWeibull <- ss_saved_rfun("exgaussian", "weibull")
+rSShybrid            <- ss_saved_rfun("racing_diffusion")
+rSShybridLNormal     <- ss_saved_rfun("racing_diffusion", "lognormal")
+rSShybridNormal      <- ss_saved_rfun("racing_diffusion", "normal")
+rSShybridWeibull     <- ss_saved_rfun("racing_diffusion", "weibull")
 
 #### ExG stop probability (no stop triggered) ----
 
@@ -1353,33 +1238,6 @@ pstopTEXG <- function(
                  ))
   })
   ups[as.numeric(factor(cells,levels=cells[uniq]))]
-}
-
-
-rSSexGaussianLNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_lnormal_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSSexGaussianNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_normal_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSSexGaussianWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_weibull_stop_spec()
-  rSSexGaussian(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
 }
 
 
@@ -1486,180 +1344,6 @@ SSEXG <- function(exgaussian_approximation = NULL) {
 
 #####################  RDEX ----
 
-#### RDEX SS random ----
-rSShybrid <- function(data,pars,ok=rep(TRUE,dim(pars)[1]),
-                      stop_sampler = NULL)
-  # lR is an empty latent response factor lR with one level for each accumulator.
-  # pars must contain an SSD column and an lI column indicating if an
-  # accumulator is triggered by the stop signal (ST = stop-triggered).
-
-  # NB1: Go failures will only apply to accumulators where lI = TRUE
-  #      and can still have a stop-triggered response on a go-failure trial.
-{
-  lR <- data$lR # For Michelle as an example
-  pars[,c("A","B","v")] <- pars[,c("A","B","v")]/pars[ok,"s"]
-
-  nacc <- length(levels(lR))   # Does not include stop runner
-  ntrials <- dim(pars)[1]/nacc # Number of trials to simulate
-  is1 <- lR==levels(lR)[1]     # First go accumulator
-  acc <- 1:nacc                # choice (go and ST) accumulator index
-  allSSD <- data$SSD[is1]
-
-  # stop-triggered racers
-  isST <- pars[,"lI"]==1              # Boolean for all pars
-  accST <- acc[pars[1:nacc,"lI"]==1]  # Index of ST accumulator, from 1st trial
-
-  # Setup race among nacc+1 (includes stop accumulator)
-  # Default Inf finishing time so if not changed always looses
-  dt <- matrix(Inf,nrow=nacc+1,ncol=ntrials)
-
-  # Go failure trials (rep for each accumulator)
-  isgf <- rep(pars[is1,"gf"] > runif(ntrials),each=nacc)
-  # Go accumulators that don't fail (removing ST)
-  isGO <- !isgf & !isST
-  ngo <- sum(isGO)
-
-  # Fill in go accumulators
-  if (any(isGO)) dt[-1,][isGO] <-
-    pars[isGO,"t0"] + rWald(ngo,pars[isGO,"B"],pars[isGO,"v"],pars[isGO,"A"])
-
-  # pick out stop trials and races with SSD that is not Inf (i.e., finite or
-  # NA, the latter so a staircase can be filled in)
-  isStrial <- !is.infinite(pars[is1,"SSD"])
-  isSrace <- rep(isStrial,each=nacc)
-
-  # pick out stop trials that are triggered
-  isT <- pars[is1,"tf"][isStrial] < runif(sum(isStrial))
-
-  # Logical to pick stop-triggered accumulators that are triggered
-  isSTT <- logical(ntrials*nacc) # Default false
-
-  # Pick out stop-triggered accumulators that are triggered
-  # NB: can occur on gf trials
-  isSTT[isSrace][rep(isT,each=nacc) & isST[isSrace]] <- TRUE
-  nst <- sum(isSTT)
-
-  # Fill in stop-triggered accumulators (ST; Wald go process)
-  if (any(isSTT)) dt[-1,][isSTT] <-
-    pars[isSTT, "t0"] + rWald(nst, pars[isSTT, "B"], pars[isSTT, "v"], pars[isSTT, "A"])
-
-  # pick out triggered stop racers
-  isTS <- logical(ntrials)
-  isTS[isStrial][isT] <- TRUE
-  ns <- sum(isTS)
-
-  # Fill in stop accumulators
-  if (any(isTS)) {
-    stop_pars <- pars[is1,,drop=FALSE][isTS,,drop=FALSE]
-    if (is.null(stop_sampler)) {
-      dt[1, isTS] <- rtexG(
-        ns,
-        mu = stop_pars[, "muS"], sigma = stop_pars[, "sigmaS"], tau = stop_pars[, "tauS"],
-        lb = stop_pars[, "exgS_lb"]
-      )
-    } else {
-      dt[1, isTS] <- stop_sampler(ns, stop_pars)
-    }
-  }
-
-  # staircase algorithm
-  pstair <- is.na(pars[,"SSD"])
-  stair <- pstair[is1]
-  if (any(stair)) {
-    if (is.null(attr(pars,"staircase")))
-      stop("When SSD has NAs a staircase list must be supplied!")
-
-    staircase <- attr(pars,"staircase")
-
-    allR <- allrt <- numeric(ncol(dt))  # to store unified results
-    dts <- dt[,stair,drop=F]
-
-    # Non-staircase trials
-    dt <- dt[,!stair,drop=F]
-    spars <- pars[pstair,,drop=F]
-    pars <- pars[!pstair,,drop=F]
-    isTS <- isTS[!stair]
-    isSTT <- isSTT[!pstair]
-    isST <- isST[!pstair]
-    ntrials <- sum(!stair)
-    is1 <- is1[!pstair]
-    stair_res <- apply_staircase_trials(dts, staircase, accST)
-    if (inherits(staircase, "emc_staircase") && !is.null(staircase$specs)) {
-      stair_idx <- which(stair)
-      gid <- as.character(staircase$group_id)
-      base_spec <- attr(staircase$specs, "base_spec")
-      for (lvl in names(staircase$specs)) {
-        cols <- which(gid == lvl)
-        if (!length(cols)) next
-        pos <- stair_idx[cols[1]]
-        spec <- staircase$specs[[lvl]]
-        ssd0 <- spec$SSD0
-        if (is.null(ssd0) && !is.null(base_spec)) ssd0 <- base_spec$SSD0
-        if (!is.null(ssd0)) {
-          stair_res$SSD[cols[1]] <- ssd0
-          allSSD[pos] <- ssd0
-        }
-      }
-    }
-    allR[stair] <- stair_res$sR
-    allrt[stair] <- stair_res$srt
-    allSSD[stair] <- stair_res$SSD
-  }
-
-
-  # All SSD already filled in so return R and rt
-
-  # Add SSD to triggered stop accumulators
-  if (any(isTS)) dt[1,isTS] <- dt[1,isTS] + pars[is1,"SSD"][isTS]
-
-  # Add SSD to stop-triggered accumulators that are triggered
-  if (any(isSTT)) dt[-1,][isSTT] <- dt[-1,][isSTT] + pars[isSTT,"SSD"]
-
-  # R <- factor(rep(NA,ntrials),levels=levels(lR))
-  R <- rt <- rep(NA,ntrials)
-
-  # All accumulators Inf (usually when both gf and tf)
-  allinf <- apply(dt,2,function(x)all(is.infinite(x)))
-
-  # get winner of stop and go where there is a race
-  r <- c(0, acc)[apply(dt[,!allinf,drop=FALSE],2,which.min)]
-
-  # stop wins
-  stopwins <- r==0
-
-  # First fill in cases where stop looses, can include wins by ST
-  if (any(!stopwins)) {
-    rgo <- r[!stopwins]
-    R[!allinf][!stopwins] <- rgo
-    pick <- cbind(rgo,c(1:sum(!stopwins))) # Matrix to pick winner
-    rt[!allinf][!stopwins] <-
-      dt[-1,!allinf,drop=FALSE][,!stopwins,drop=FALSE][pick]
-  }
-
-  # then if stop wins and kills go, find ST winner
-  if (any(isST) & any(stopwins)) {
-    # stop triggered accumulators that are racing
-    rst <- dt[-1,!allinf,drop=FALSE][accST,stopwins,drop=FALSE]
-    # stop-triggered winners
-    rtw <- apply(rst,2,which.min)
-    # index for stop-triggered
-    R[!allinf][stopwins] <- accST[rtw]
-    pick <- cbind(rtw,1:ncol(rst))
-    rt[!allinf][stopwins] <- rst[pick]
-  }
-
-  rt[is.na(R)] <- NA
-
-  if (any(stair)) {
-    allrt[!stair] <- rt
-    allR[!stair] <- R
-    out <- cbind.data.frame(R=factor(allR,levels=1:nacc,labels=levels(lR)),
-                            rt=allrt, SSD = allSSD)
-    return(out)
-  }
-  cbind.data.frame(R=factor(R,levels=1:nacc,labels=levels(lR)),rt=rt)
-}
-
 #### RDEX stop probability ----
 
 # # NB: these functions are in Rcpp
@@ -1722,33 +1406,6 @@ pstopHybrid <- function(
     )
   })
   ups[as.numeric(factor(cells,levels=cells[uniq]))]
-}
-
-
-rSShybridLNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_lnormal_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSShybridNormal <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_normal_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
-}
-
-
-rSShybridWeibull <- function(data, pars, ok = rep(TRUE, dim(pars)[1])) {
-  stop_spec <- ss_weibull_stop_spec()
-  rSShybrid(
-    data, pars, ok = ok,
-    stop_sampler = stop_spec$rfun
-  )
 }
 
 
