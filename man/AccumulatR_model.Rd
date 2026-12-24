@@ -4,10 +4,13 @@
 \alias{AccumulatR_model}
 \title{Use an AccumulatR model in EMC2}
 \usage{
-AccumulatR_model(model)
+AccumulatR_model(model, gradient_rtol = 3e-4)
 }
 \arguments{
 \item{model}{A finalized AccumulatR model.}
+
+\item{gradient_rtol}{Relative integration tolerance for proposal gradients.
+Use 1e-8 for stricter refinement. Likelihood values are unaffected.}
 }
 \value{
 An EMC2 model function suitable for \code{design()}.

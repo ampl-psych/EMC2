@@ -17,6 +17,7 @@
 #' @param parameters A named vector of coefficients or matrix with participant
 #'   row names for evaluating a prepared model at known values.
 #' @param component Name of the component to replay in a [joint_model()].
+#'   Participants are matched by label and reported in that component's order.
 #' @return A data frame with posterior means and pointwise credible intervals
 #'   or individual values. The default update unit gives one row per trial
 #'   per output and input. Rowwise kernels can have several rows per trial.
@@ -71,7 +72,7 @@ trajectories <- function(x, subjects = NULL, kernel = NULL, output = NULL, level
   }
   reporting <- .reporting_rows(spec$data, design, model)
   block <- .rows_per_trial(reporting)
-  if (!is.null(spec$restore_order) && .trend_ordered(model$trend)) {
+  if (nlevels(spec$units) > length(ids) && .trend_ordered(model$trend)) {
     if (!all(vapply(kernels[kernel], function(k) k$sequential, TRUE)))
       stop("Select sequential kernels when replaying crossed learning.")
     # All inputs to these kernels are shared across the participant's units.

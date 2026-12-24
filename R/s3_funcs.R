@@ -50,6 +50,11 @@ sampled_pars.emc_joint_prior <- sampled_pars.emc
 
 #' Simulate responses on the original trials
 #'
+#' With crossed effects, each participant carries their learning history
+#' across items. For example, feedback on item A can change the prediction
+#' for item B on the next trial. Item effects can change drift or the weight
+#' given to learning. The learning rate and initial state are shared across items.
+#'
 #' @param object An EMC2 fit, a model for prior prediction or prior draws from
 #'   a joint model.
 #' @param n_post Number of replicated data sets. With joint prior draws,
@@ -70,7 +75,8 @@ sampled_pars.emc_joint_prior <- sampled_pars.emc
 #' @return The replicated trials with a `postn` column and a `draw_indices`
 #'   attribute identifying the joint draws used.
 #'   A [joint_model()] returns a named list unless one component is selected.
-#'   Pair trials from the same draw by `postn` and participant label.
+#'   Each component keeps its own participant and trial order. Match draws
+#'   across components by `postn` and participant label.
 #' @export
 predict.emc <- function(object, n_post = 50L, regenerate = NULL, seed = NULL, cores = 1L,
                         history = c("simulated", "observed"), adaptive = history == "simulated",
@@ -110,25 +116,26 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
   simulated <- predict(x, n_post = n_post, regenerate = regenerate, seed = seed,
                        cores = cores, simulator = simulator)
   components <- m$emc$components
-  if (!length(components)) return(.trial_frame(m$emc, simulated))
+  # A selected component already uses its own participant order.
+  if (!length(components)) return(.trial_frame(m$emc, simulated, restore = is.null(component)))
   Map(function(model, data) .trial_frame(model$emc, data), components, simulated)
 }
 
-.trial_frame <- function(spec, simulated) {
+.trial_frame <- function(spec, simulated, restore = TRUE) {
   data <- spec$data
   rows <- rep_len(seq_len(nrow(data)), nrow(simulated))
-  out <- .replace_outcomes(data[rows, , drop = FALSE], simulated, spec)
+  out <- .replace_outcomes(data[rows, , drop = FALSE], simulated, if (restore) spec$restore_order)
   out$postn <- simulated$postn
   rownames(out) <- NULL
   attr(out, "draw_indices") <- attr(simulated, "draw_indices")
   out
 }
 
-.replace_outcomes <- function(data, simulated, spec) {
+.replace_outcomes <- function(data, simulated, restore) {
   # Providers return outcomes by likelihood group. Restore trial order.
-  if (!is.null(spec$restore_order)) {
-    n <- length(spec$restore_order)
-    rows <- rep(seq(0L, nrow(simulated)-1L, by = n), each = n) + spec$restore_order
+  if (!is.null(restore)) {
+    n <- length(restore)
+    rows <- rep(seq(0L, nrow(simulated)-1L, by = n), each = n) + restore
     simulated <- simulated[rows, , drop = FALSE]
   }
   for (name in setdiff(names(simulated), c("postn", ".data_index", ".factor", ".observation"))) {

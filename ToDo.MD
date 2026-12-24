@@ -15,12 +15,10 @@
 - [ ] Support calculated parameters in explicit `byom_graph()` designs.
 - [ ] Extend `hypothesis()` beyond scalar equalities where the null prior is well defined. Covariance, correlation, variance and SD-ratio tests currently use coefficient-scale Huang–Wand or LKJ priors. Compare a zero-variance model by fitting the reduced model separately.
 - [ ] Allow recovery from explicit generating values for custom covariance structures. Currently these require joint draws.
-- [ ] Declare which factors share a learning history. The holdout check currently covers each factor separately. Holding out an item can still pass its response into later training trials for that participant. Use whole participant holdouts or leave-future-out by participant.
 
 ## EMC2 integration
 
 - [ ] Extend `joint_model()` to crossed effects and partially shared participant effects. Currently each sampled coefficient needs a participant deviation in multi-participant models. Fixed priors are independent across components.
-- [ ] Simulate crossed learning histories for prediction, recovery and SBC. Fitting can already share a history when the within-participant effects enter after learning.
 - [ ] Handle item effects that change a shared learning state. Changing an early learning rate can affect every later trial. Adaptive rules, lags, feedback callbacks and ordered likelihoods also need the full participant sequence.
 - [ ] Rebuild custom trend coding that depends on simulated outcomes. Currently the coding matrix is fixed. Use trial functions for changing inputs.
 - [ ] Support population moments after nonlinear coefficient pre-transforms. Keep summaries of learning trajectories distinct from moments of the static design.

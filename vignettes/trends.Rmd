@@ -419,14 +419,52 @@ A response shortens the next delay. A successful stop (`R = NA`)
 lengthens it. Use `factors = "condition"` inside `make_ssd()` for a
 separate staircase in each condition.
 
-## Crossed effects and custom learners
+## Follow a participant across items
 
-An item can shift the boundary or the weight on a participant's
-learned expectation. For fitting, that participant can keep one history
-across all items. An item-specific learning rate would change later
-predictions for other items. The crossed implementation currently
-requires shared learning parameters within each participant. Simulation
-with learning requires one likelihood group per participant.
+Suppose two participants see the same three items. Each participant
+has their own initial expectation and learning rate. Each item can
+shift the boundary and change how strongly expectation affects it.
+
+```{r}
+trials <- rbind(transform(d, subjects = "A"), transform(d, subjects = "B"))
+trials$item <- factor(rep(c("x", "y", "x", "z"), 6))
+crossed <- design(
+  mixed(subjects = list(v ~ target, a ~ 1, a.q0 ~ 1, a.alpha ~ 1),
+        item = list(a ~ 1, a.w ~ 1)),
+  data = trials, model = DDM, functions = rules, trend = learning,
+  report_p_vector = FALSE
+)
+experiment <- make_emc(trials, crossed, covariance = lkj(2, half_normal(.1)),
+                       likelihood_trials = ~ !practice)
+replica <- predict(experiment, n_post = 1, seed = 16)
+head(replica[c("subjects", "trials", "item", "R", "reward")])
+```
+
+On trial 3 the participant sees item x again. Its item effect is
+unchanged, but the expectation includes feedback from y on trial 2.
+Use `history = "observed"` to replay the recorded feedback instead.
+During recovery and SBC, practice responses stay fixed and still
+update the learner. An item-specific learning rate would change the
+state carried into other items, so learning parameters must be shared
+across items.
+
+### Cross-validation
+
+Holding out item x would leave its feedback in the predictions for
+item y. EMC2 tells BYOM which trials share a history so that
+`assess()` can reject this split before refitting.
+
+```{r, eval=FALSE}
+fit2 <- fit(experiment, iterations = 400, max_iterations = 1200, cores = 2, seed = 99)
+
+# Predict a new participant's complete sequence
+assess(fit2, method = "kfold", holdout = ~ subjects, folds = 2)
+
+# Predict the next two scored trials from each participant's earlier trials
+assess(fit2, method = "lfo", holdout = ~ subjects, initial = 5, horizon = 2)
+```
+
+## Custom learners
 
 A custom row-wise kernel implements `evaluate()`. A sequential kernel
 keeps state in the instance. Here is a learner that adjusts more

@@ -64,8 +64,12 @@ only this component.}
 The replicated trials with a \code{postn} column and a \code{draw_indices}
 attribute identifying the joint draws used.
 A \code{\link[=joint_model]{joint_model()}} returns a named list unless one component is selected.
-Pair trials from the same draw by \code{postn} and participant label.
+Each component keeps its own participant and trial order. Match draws
+across components by \code{postn} and participant label.
 }
 \description{
-Simulate responses on the original trials
+With crossed effects, each participant carries their learning history
+across items. For example, feedback on item A can change the prediction
+for item B on the next trial. Item effects can change drift or the weight
+given to learning. The learning rate and initial state are shared across items.
 }

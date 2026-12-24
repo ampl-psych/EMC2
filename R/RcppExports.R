@@ -13,8 +13,8 @@ kernel_trajectories <- function(candidates, data, specification, level) {
     .Call(`_EMC2_kernel_trajectories`, candidates, data, specification, level)
 }
 
-emc_simulator <- function(generate, outcomes, observations) {
-    .Call(`_EMC2_emc_simulator`, generate, outcomes, observations)
+emc_simulator <- function(generate, outcomes, observations, sequence, order) {
+    .Call(`_EMC2_emc_simulator`, generate, outcomes, observations, sequence, order)
 }
 
 emc_shared_kernels <- function(data, specification, coefficients, varying) {

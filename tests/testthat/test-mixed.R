@@ -25,6 +25,8 @@ test_that("crossed DDM scores use each trial's participant and item", {
   fit1 <- fit(m, 10, chains = 2, cores = 2, warmup = 10, adapt = 10, rhat = NULL, store_predictors = TRUE)
   expect_equal(unname(fit1$draws$predictors), unname(coefficient_draws(fit1)))
   expect_equal(predict(fit1, 2, seed = 6)$item, rep(d$item, 2))
+  cv <- assess(fit1, method = "kfold", holdout = ~ item, folds = 2, integration_draws = 16)
+  expect_true(all(is.finite(cv$pointwise$kfold)))
 })
 
 test_that("crossed effects can act on a learned value but cannot change its history", {
@@ -32,7 +34,8 @@ test_that("crossed effects can act on a learned value but cannot change its hist
                   R = factor(rep(c("A", "B"), 8)), rt = .6, reward = rep(0:1, 8))
   build <- function(f, kernel) {
     trend <- make_trend(make_base("v", "lin", make_kernel("reward", kernel), phase = "pretransform"))
-    make_emc(d, design(f, model = DDM, data = d, trend = trend, report_p_vector = FALSE))
+    make_emc(d, design(f, model = DDM, data = d, trend = trend, report_p_vector = FALSE),
+             covariance = lkj(2, half_normal(.1)))
   }
   a <- build(mixed(subjects = v ~ 1), "delta")
   b <- build(v ~ 1 + (1 | subjects), "delta")
@@ -40,8 +43,8 @@ test_that("crossed effects can act on a learned value but cannot change its hist
   expect_equal(predict(a, 2, seed = 1), predict(b, 2, seed = 1))
   f <- mixed(subjects = v ~ 1, item = v ~ 1)
   expect_error(build(mixed(subjects = v ~ 1, item = v.alpha ~ 1), "delta"), "v.alpha")
-  expect_error(predict(build(f, "delta"), 2), "crossed learning")
-  expect_equal(nrow(predict(build(f, "lin_incr"), 2)), 2 * nrow(d))
+  expect_equal(predict(build(f, "delta"), 2, seed = 2)$item, rep(d$item, 2))
+  expect_equal(nrow(predict(build(f, "lin_incr"), 2, seed = 2)), 2 * nrow(d))
 })
 
 test_that("crossed fitting uses feedback across items and replays retained draws", {
@@ -77,4 +80,43 @@ test_that("crossed fitting uses feedback across items and replays retained draws
   use <- m$emc$likelihood_trials
   for (k in seq_len(ncol(saved)))
     expect_equal(saved[, k], rowSums(expected[, use & as.integer(m$emc$units) == k, drop = FALSE]))
+})
+
+test_that("crossed predictions follow each participant across items and resets", {
+  skip_on_cran()
+  # Return the drift itself so every prediction can be checked without simulation noise.
+  file <- tempfile(fileext = ".cpp")
+  on.exit(unlink(file))
+  writeLines(c("double log_likelihood(Row p, Row x, Row y) { return -.5*(y[0]-p[0])*(y[0]-p[0]); }",
+               "void simulate(Row p, Row x, double* y) { y[0] = p[0]; }"), file)
+  d <- data.frame(subjects = factor(rep(c("B", "A"), c(6, 4)), levels = c("B", "A")),
+                  item = c(2, 1, 3, 2, 3, 1, 1, 2, 1, 2), score = rep(c(-1, 1), 5),
+                  restart = 1:10 == 4)
+  trend <- make_trend(make_base("v", "lin", make_kernel("reward", "delta", reset = "restart"),
+                                phase = "pretransform"))
+  f <- mixed(subjects = list(v ~ 1, v.alpha ~ 1), item = list(v ~ 1, v.w ~ 1))
+  des <- design(f, model = custom_model(file, "v", "score"), data = d, trend = trend,
+                functions = list(reward = ~ score > 0), report_p_vector = FALSE)
+  m <- make_emc(d, des, likelihood_trials = ~ trials > 1)
+  x <- fit(m, 33, chains = 2, cores = 2, warmup = 10, adapt = 10, rhat = NULL, seed = 12)
+  expect_error(assess(x, method = "kfold", holdout = ~ item, folds = 2), "splits a shared history")
+  expect_error(assess(x, method = "loo", holdout = ~ subjects:item), "splits a shared history")
+  cv <- assess(x, method = "lfo", holdout = ~ subjects, initial = 2, horizon = 3,
+               integration_draws = 16)
+  expect_equal(cv$observations$trials[cv$results$folds[[1]]$train], c(2, 3, 2, 3))
+  p <- coefficient_draws(x)[, , as.integer(m$emc$units), ]
+  for (history in c("simulated", "observed")) {
+    y <- predict(x, n_post = NULL, history = history, seed = 5)
+    q <- p[, , , "v.q0"]
+    v <- p[, , , "v"]
+    for (i in seq_len(nrow(d))) {
+      j <- i - 1L
+      if (j && !d$restart[i] && d$subjects[i] == d$subjects[j]) {
+        previous <- if (history == "observed") d$score[j] else v[, , j]
+        q[, , i] <- q[, , j] + pnorm(p[, , j, "v.alpha"]) * ((previous > 0) - q[, , j])
+      }
+      v[, , i] <- v[, , i] + p[, , i, "v.w"] * q[, , i]
+    }
+    expect_equal(y$score, as.vector(aperm(v, c(3, 1, 2))))
+  }
 })

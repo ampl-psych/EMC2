@@ -36,3 +36,21 @@ test_that("component designs follow participant labels within a joint draw", {
   expect_equal(y$choice$subjects, rep(other$subjects, 4))
   expect_equal(predict(p, component = "choice", seed = 7)$subjects, rep(other$subjects, 4))
 })
+
+test_that("a learner follows participant labels in the joint model and on its own", {
+  a <- data.frame(subjects = factor(c("A", "A", "B", "B")), R = factor(c("L", "R")), rt = .6)
+  b <- transform(a, subjects = factor(c("C", "C", "C", "A"), levels = c("C", "A")))
+  a$target <- a$R
+  b$target <- factor(c("L", "L", "L", "R"))
+  tr <- make_trend(make_base("v", "lin", make_kernel("correct", "delta"), phase = "pretransform"))
+  build <- function(d) make_emc(d, design(v ~ 1, data = d, model = DDM, trend = tr,
+    functions = list(correct = ~ R == target), report_p_vector = FALSE))
+  p <- sample_prior(joint_model(first = build(a), second = build(b)), 3, seed = 8)
+  states <- trajectories(p, component = "second", output = "state")
+  initial <- coefficient_draws(p)[, , c("C", "A"), "second.v.q0"]
+  expect_equal(states$mean[states$trials == 1], unname(colMeans(initial)))
+  for (y in list(predict(p, seed = 7)$second, predict(p, component = "second", seed = 7))) {
+    expect_equal(y$subjects, rep(b$subjects, 3))
+    expect_equal(y$correct, as.numeric(y$R == y$target))
+  }
+})

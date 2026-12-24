@@ -4,7 +4,9 @@
 #' cell. Coefficient mapping and links are evaluated by BYOM; the cognitive
 #' model supplies the random generator.
 #' @param parameters Named coefficient vector, matrix with participant row names,
-#'   or a fitted EMC2 object whose posterior medians are used.
+#'   or a fitted EMC2 object whose posterior medians are used. For a crossed
+#'   fit, omit `data` and `design` to use the fitted participant and item
+#'   combinations. Use `predict()` to simulate from individual posterior draws.
 #' @param design An emc.design object.
 #' @param n_trials Trials per design cell when data is absent.
 #' @param data Optional observation data to reproduce.
@@ -25,14 +27,20 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
                       return_trialwise_parameters = FALSE, feedback = NULL,
                       history = c("simulated", "observed"), adaptive = history == "simulated") {
   history <- match.arg(history)
+  units <- NULL
   if (inherits(parameters, "emc")) {
-    if (length(parameters$emc$components)) stop("Use predict() to simulate a joint fit.")
-    if (!is.null(parameters$emc$restore_order)) stop("Use predict() to simulate a crossed fit.")
-    if (is.null(design)) design <- get_design(parameters)
-    if (is.null(data)) data <- get_data(parameters)
+    spec <- parameters$emc
+    if (length(spec$components)) stop("Use predict() to simulate a joint fit.")
+    if (nlevels(spec$units) > nlevels(spec$data$subjects)) {
+      if (!is.null(data) || !is.null(design))
+        stop("Use the original data and design when simulating a crossed fit.")
+      units <- split(as.integer(spec$units), spec$data$subjects)
+    }
+    if (is.null(design)) design <- spec$design
+    if (is.null(data)) data <- spec$data
     alpha <- coefficient_draws(parameters)
     parameters <- apply(alpha, c(3L, 4L), stats::median)
-    rownames(parameters) <- levels(data$subjects)
+    rownames(parameters) <- levels(spec$units)
     colnames(parameters) <- sub("^mean:", "", colnames(parameters))
   }
   if (!inherits(design, "emc.design")) stop("design must be an emc.design")
@@ -57,12 +65,17 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     if (is.null(rownames(parameters))) stop("Parameter matrix rows must name participants")
   }
   if (!is.null(data)) data <- .align_responses(data, design, model)
-  subjects <- .prepare_simulation(design, model, data, rownames(parameters),
+  ids <- if (is.null(units)) rownames(parameters) else names(units)
+  subjects <- .prepare_simulation(design, model, data, ids,
                                   n_trials, expand, functions, covariates, history, adaptive, feedback)
   model$custom <- .custom_provider(model)
   simulated <- lapply(names(subjects), function(subject) {
-    generate <- .subject_simulator(subjects[[subject]], model, feedback, return_trialwise_parameters)
-    generate(parameters[subject, , drop = FALSE])[[1L]]
+    unit <- units[[subject]]
+    rows <- if (is.null(unit)) subject else unique(unit)
+    if (!is.null(unit) && expand > 1L) unit <- rep(unit, expand)
+    generate <- .subject_simulator(subjects[[subject]], model, feedback, return_trialwise_parameters,
+                                   trial_unit = unit)
+    generate(parameters[rows, , drop = FALSE])[[1L]]
   })
   out <- do.call(rbind, simulated)
   rownames(out) <- NULL
@@ -74,20 +87,24 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   out
 }
 
-.subject_simulator <- function(rows, model, feedback, keep_parameters = FALSE, outcomes = NULL) {
+.subject_simulator <- function(rows, model, feedback, keep_parameters = FALSE, outcomes = NULL,
+                               trial_unit = NULL) {
   rules <- attr(rows, "rules")
-  batch <- isTRUE(attr(rows, "observed")) || (!length(rules) && !.feedback_mode(model, feedback))
+  if (!is.null(trial_unit)) trial_unit <- trial_unit - trial_unit[1L]
+  dynamic <- !isTRUE(attr(rows, "observed")) && (length(rules) || .feedback_mode(model, feedback))
+  batch <- is.null(trial_unit) && !dynamic
   if (!is.null(model$rfun) && batch) return(function(candidates) {
     mapped <- mapped_parameters(candidates, rows, model)
     lapply(mapped, function(p) .simulate_subject(rows, p, model, keep_parameters, outcomes))
   })
   block <- .rows_per_trial(rows)
   spec <- list(designs = get_designs_expanded(rows), batch = batch, rules = rules %||% list(),
+    trial_unit = trial_unit, dynamic = dynamic,
     observed = isTRUE(attr(rows, "observed")),
     likelihood_trials = attr(rows, "likelihood_trials"),
     p_types = names(model$p_types), constants = attr(rows, "constants"), bound = model$bound,
     transform = model$transform, pre_transform = model$pre_transform,
-    trend = .prepare_trend(model$trend, block, trial_boundaries = !batch))
+    trend = .prepare_trend(model$trend, block, trial_boundaries = dynamic))
   if (length(attr(rows, "multipliers"))) spec$multipliers <- attr(rows, "multipliers")
   if (!is.null(feedback)) {
     if (!all(feedback$inputs %in% names(rows))) stop("Missing feedback input columns")
@@ -105,8 +122,9 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     template <- as.data.frame(as.list(rows[first, setdiff(names(rows), internal), drop = FALSE]))
   }
   function(candidates) {
-    native <- simulate_parameters(candidates[, coefficients, drop = FALSE], rows, spec, model,
-                                  feedback, block, keep_parameters)
+    if (!identical(colnames(candidates), coefficients))
+      candidates <- candidates[, coefficients, drop = FALSE]
+    native <- simulate_parameters(candidates, rows, spec, model, feedback, block, keep_parameters)
     labels <- attr(native, "responses")
     lapply(native, function(x) {
       out <- if (is.null(outcomes)) template else list()
@@ -260,14 +278,13 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
       .simulator_factory(m$emc, history, adaptive, joint = TRUE)(refit)))
     data <- spec$data
     model <- spec$design$model()
-    if (!is.null(spec$restore_order) && .trend_ordered(model$trend))
-      stop("Simulation with crossed learning is not supported.")
+    shared <- nlevels(spec$units) > nlevels(data$subjects) && .trend_ordered(model$trend)
     feedback <- if (history == "simulated") spec$feedback
     # Excluded responses are given history in the likelihood used for refitting.
     use <- if (refit && !all(spec$likelihood_trials)) spec$likelihood_trials
     prepared <- .prepare_simulation(spec$design, model, data, levels(data$subjects),
                                     history = history, adaptive = adaptive, feedback = feedback,
-                                    likelihood_trials = use, units = spec$units)
+                                    likelihood_trials = use, units = if (!shared) spec$units)
     outcomes <- if (!is.null(model$custom)) model$custom$outcomes else if (grepl("MRI", model$type)) {
       setdiff(names(data), c("subjects", "run", "time", "trials"))
     } else if (length(model$angles)) c("rt", names(model$angles))
@@ -275,7 +292,14 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     rules <- attr(prepared[[1L]], "rules")
     outcomes <- unique(c(outcomes, feedback$outputs, .rule_outputs(rules)))
     model$custom <- .custom_provider(model)
-    generators <- lapply(prepared, .subject_simulator, model, feedback, outcomes = outcomes)
+    sequence <- integer()
+    if (shared) {
+      # Units are numbered in order of first appearance within each participant.
+      sequence <- as.integer(data$subjects[!duplicated(spec$units)]) - 1L
+      units <- split(as.integer(spec$units), data$subjects)
+      generators <- Map(function(rows, unit)
+        .subject_simulator(rows, model, feedback, outcomes = outcomes, trial_unit = unit), prepared, units)
+    } else generators <- lapply(prepared, .subject_simulator, model, feedback, outcomes = outcomes)
     generate <- function(f, candidates) {
       colnames(candidates) <- spec$coefficients
       generators[[f]](candidates)
@@ -286,6 +310,6 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
       generators <- generators[index]
       counts <- tabulate(spec$index[data$subjects], length(index))
     }
-    emc_simulator(generate, outcomes, counts)
+    emc_simulator(generate, outcomes, counts, sequence, if (shared) lapply(units, order) else list())
   }
 }

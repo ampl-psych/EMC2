@@ -1,6 +1,8 @@
 #' Prepare a cognitive model for BYOM estimation
 #'
 #' Use [prior_template()] and [prior()] on the returned model, then [fit()].
+#' AccumulatR models with standard designs and links supply likelihood
+#' gradients to BYOM. Trends and custom mappings use the value-only sampler.
 #' Combine prepared components with [joint_model()] to estimate correlations
 #' between participant coefficients across components.
 #' Specify random effects in [design()] using [BYOM::mixed()] or bar terms.
@@ -8,9 +10,13 @@
 #' In a crossed fit, each learner uses the participant's full trial history.
 #' Its coefficients must be shared across the participant's items. For example,
 #' the learning rate can vary by participant while drift and the weight on the
-#' learned value vary by item. Crossed learning supports fitting and replay.
-#' Simulation with learning, adaptive rules, lags, feedback callbacks and
-#' ordered likelihoods require one likelihood group per participant.
+#' learned value vary by item. Prediction, recovery and SBC follow the same
+#' trial order across items. Adaptive rules, lags, native feedback callbacks
+#' and ordered likelihoods require one likelihood group per participant.
+#'
+#' For sequential models, [BYOM::assess()] keeps each participant's history
+#' together across items. Use `holdout = ~ subjects` for new participants.
+#' Add `method = "lfo"` to predict later trials of the same participants.
 #' @param data Trial data containing `subjects`.
 #' @param design An EMC2 design.
 #' @param prior Optional list with a Gaussian `mean` and `covariance` matrix
@@ -205,7 +211,7 @@ make_emc <- function(data, design, prior = list(),
   force(spec)
   function(simulated = NULL, mapped = FALSE) {
     data <- spec$data
-    if (!is.null(simulated)) data <- .replace_outcomes(data, simulated, spec)
+    if (!is.null(simulated)) data <- .replace_outcomes(data, simulated, spec$restore_order)
     model <- spec$design$model()
     rows <- .reporting_rows(data, spec$design, model)
     plan <- .prepare_trials(data, rows, model, spec$likelihood_trials,
@@ -263,8 +269,9 @@ make_emc <- function(data, design, prior = list(),
   }
   if (grepl("MRI", model$type))
     observations$.response <- observations[[setdiff(names(spec$data), c("subjects", "run", "time", "trials"))]]
-  attr(observations, "ordered") <- .trend_ordered(model$trend) ||
-    isTRUE(spec$design$rules$ordered) || isTRUE(model$custom$ordered) || identical(model$c_name, "MRI_AR1")
+  if (.trend_ordered(model$trend) || isTRUE(spec$design$rules$ordered) ||
+      isTRUE(model$custom$ordered) || identical(model$c_name, "MRI_AR1"))
+    attr(observations, "sequence") <- observations$subjects
   pointer <- emc_likelihood(rows$prepared, specifications, spec$coefficients, spec$min_ll)
   BYOM::native_likelihood(pointer, observations, .rebuild_likelihood(spec))
 }

@@ -77,7 +77,7 @@
 - Set priors on averages and differences in model units, or use `coefficient()` for fitted weights. Use `lkj()` to separate correlation and standard deviation priors.
 - Test condition contrasts, population means, positive variances, nonzero covariances, correlations and SD ratios with `hypothesis()`.
 - Regenerate selected effects in `draws()` or `predict()`, for example new participants with fitted items.
-- Fit crossed learning models when item effects leave the shared learning state unchanged. Prediction with learning requires one sequence per participant.
+- Fit and simulate crossed learning models with a single learning history per participant. Item effects can change the weight on learning while the learning rate stays shared across items.
 - Define feedback with `reward = ~ R == target` and staircases with `adaptive()`. Sequential kernels use `reset()`, `predict()` and `update()`.
 - Evaluate new participants with `holdout = ~ subjects`. Use `"kfold"` for K-fold or `"lfo"` for leave-future-out validation.
 - Fit `multinomial_probit()` or use a finalized race model via `AccumulatR_model()`.

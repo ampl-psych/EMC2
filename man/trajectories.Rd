@@ -35,7 +35,8 @@ number from \code{\link[=make_base]{make_base()}}.}
 \item{parameters}{A named vector of coefficients or matrix with participant
 row names for evaluating a prepared model at known values.}
 
-\item{component}{Name of the component to replay in a \code{\link[=joint_model]{joint_model()}}.}
+\item{component}{Name of the component to replay in a \code{\link[=joint_model]{joint_model()}}.
+Participants are matched by label and reported in that component's order.}
 
 \item{...}{Additional arguments for the plot.}
 }

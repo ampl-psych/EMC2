@@ -59,6 +59,8 @@ A BYOM model with its cognitive design and trial data.
 }
 \description{
 Use \code{\link[=prior_template]{prior_template()}} and \code{\link[=prior]{prior()}} on the returned model, then \code{\link[=fit]{fit()}}.
+AccumulatR models with standard designs and links supply likelihood
+gradients to BYOM. Trends and custom mappings use the value-only sampler.
 Combine prepared components with \code{\link[=joint_model]{joint_model()}} to estimate correlations
 between participant coefficients across components.
 Specify random effects in \code{\link[=design]{design()}} using \code{\link[BYOM:mixed]{BYOM::mixed()}} or bar terms.
@@ -66,7 +68,12 @@ Crossed models group trials by the combinations actually observed.
 In a crossed fit, each learner uses the participant's full trial history.
 Its coefficients must be shared across the participant's items. For example,
 the learning rate can vary by participant while drift and the weight on the
-learned value vary by item. Crossed learning supports fitting and replay.
-Simulation with learning, adaptive rules, lags, feedback callbacks and
-ordered likelihoods require one likelihood group per participant.
+learned value vary by item. Prediction, recovery and SBC follow the same
+trial order across items. Adaptive rules, lags, native feedback callbacks
+and ordered likelihoods require one likelihood group per participant.
+}
+\details{
+For sequential models, \code{\link[BYOM:assess]{BYOM::assess()}} keeps each participant's history
+together across items. Use \code{holdout = ~ subjects} for new participants.
+Add \code{method = "lfo"} to predict later trials of the same participants.
 }

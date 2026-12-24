@@ -188,9 +188,11 @@
 #' Use an AccumulatR model in EMC2
 #'
 #' @param model A finalized AccumulatR model.
+#' @param gradient_rtol Relative integration tolerance for proposal gradients.
+#'   Use 1e-8 for stricter refinement. Likelihood values are unaffected.
 #' @return An EMC2 model function suitable for `design()`.
 #' @export
-AccumulatR_model <- function(model) {
+AccumulatR_model <- function(model, gradient_rtol = 3e-4) {
   if (!inherits(model, "model_structure")) {
     stop("AccumulatR_model() requires a finalized AccumulatR model")
   }
@@ -198,7 +200,7 @@ AccumulatR_model <- function(model) {
   context <- new.env(parent = emptyenv())
   native_context <- function() {
     if (!accumulatr_context_valid(context$native)) {
-      context$native <- AccumulatR::make_context(model)$cpp
+      context$native <- AccumulatR::make_context(model, gradient_rtol = gradient_rtol)$cpp
     }
     context$native
   }

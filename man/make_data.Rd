@@ -20,7 +20,9 @@ make_data(
 }
 \arguments{
 \item{parameters}{Named coefficient vector, matrix with participant row names,
-or a fitted EMC2 object whose posterior medians are used.}
+or a fitted EMC2 object whose posterior medians are used. For a crossed
+fit, omit \code{data} and \code{design} to use the fitted participant and item
+combinations. Use \code{predict()} to simulate from individual posterior draws.}
 
 \item{design}{An emc.design object.}
 

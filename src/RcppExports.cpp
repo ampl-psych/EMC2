@@ -55,15 +55,17 @@ BEGIN_RCPP
 END_RCPP
 }
 // emc_simulator
-SEXP emc_simulator(Function generate, CharacterVector outcomes, IntegerVector observations);
-RcppExport SEXP _EMC2_emc_simulator(SEXP generateSEXP, SEXP outcomesSEXP, SEXP observationsSEXP) {
+SEXP emc_simulator(Function generate, CharacterVector outcomes, IntegerVector observations, IntegerVector sequence, List order);
+RcppExport SEXP _EMC2_emc_simulator(SEXP generateSEXP, SEXP outcomesSEXP, SEXP observationsSEXP, SEXP sequenceSEXP, SEXP orderSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Function >::type generate(generateSEXP);
     Rcpp::traits::input_parameter< CharacterVector >::type outcomes(outcomesSEXP);
     Rcpp::traits::input_parameter< IntegerVector >::type observations(observationsSEXP);
-    rcpp_result_gen = Rcpp::wrap(emc_simulator(generate, outcomes, observations));
+    Rcpp::traits::input_parameter< IntegerVector >::type sequence(sequenceSEXP);
+    Rcpp::traits::input_parameter< List >::type order(orderSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_simulator(generate, outcomes, observations, sequence, order));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -348,7 +350,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
     {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 9},
     {"_EMC2_kernel_trajectories", (DL_FUNC) &_EMC2_kernel_trajectories, 4},
-    {"_EMC2_emc_simulator", (DL_FUNC) &_EMC2_emc_simulator, 3},
+    {"_EMC2_emc_simulator", (DL_FUNC) &_EMC2_emc_simulator, 5},
     {"_EMC2_emc_shared_kernels", (DL_FUNC) &_EMC2_emc_shared_kernels, 4},
     {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
     {"_EMC2_emc_likelihood_valid", (DL_FUNC) &_EMC2_emc_likelihood_valid, 1},
