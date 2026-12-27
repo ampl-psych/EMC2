@@ -15,6 +15,7 @@
   history = c("simulated", "observed"),
   adaptive = history == "simulated",
   component = NULL,
+  measurements = c("simulated", "observed"),
   ...
 )
 
@@ -26,6 +27,7 @@
   history = c("simulated", "observed"),
   adaptive = history == "simulated",
   component = NULL,
+  measurements = c("simulated", "observed"),
   ...
 )
 
@@ -55,6 +57,8 @@ outcomes. Set to \code{FALSE} to simulate learning with the recorded schedule.}
 
 \item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. When specified, simulate
 only this component.}
+
+\item{measurements}{Generate recordings and responses jointly, or condition on the observed recordings.}
 
 \item{...}{Reserved for the generic.}
 

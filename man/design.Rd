@@ -19,7 +19,8 @@ design(
   transform = NULL,
   bound = NULL,
   pre_transform = NULL,
-  trend = NULL
+  trend = NULL,
+  measurements = NULL
 )
 }
 \arguments{
@@ -101,6 +102,9 @@ links support fitting, simulation and combined draws. Mapped population
 moments are unavailable for these links.}
 
 \item{trend}{A trend specification from make_trend().}
+
+\item{measurements}{A named list defining a latent predictor from a noisy recording.
+See \code{\link[=GaussianNoise]{GaussianNoise()}}.}
 }
 \value{
 A design list.

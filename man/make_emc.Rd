@@ -52,7 +52,8 @@ Model comparison scores only the selected trials. The selection is fixed
 when the model is built. Use a design variable such as a practice flag.
 \code{predict()} simulates every trial. \code{\link[=recovery]{recovery()}} and \code{\link[=sbc]{sbc()}} keep the
 recorded responses on excluded trials as given history and simulate
-the selected responses before refitting the same trials.}
+the selected responses before refitting the same trials. With \code{\link[=GaussianNoise]{GaussianNoise()}},
+trial selection applies to the joint likelihood of recording and response.}
 }
 \value{
 A BYOM model with its cognitive design and trial data.

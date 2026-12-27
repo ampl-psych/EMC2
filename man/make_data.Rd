@@ -15,7 +15,8 @@ make_data(
   return_trialwise_parameters = FALSE,
   feedback = NULL,
   history = c("simulated", "observed"),
-  adaptive = history == "simulated"
+  adaptive = history == "simulated",
+  measurements = c("simulated", "observed")
 )
 }
 \arguments{
@@ -37,7 +38,9 @@ for this simulation. Declare reusable rules in \code{\link[=design]{design()}}.}
 
 \item{covariates}{Covariate values for a balanced simulation grid.}
 
-\item{return_trialwise_parameters}{Attach mapped observation parameters.}
+\item{return_trialwise_parameters}{Attach mapped observation parameters.
+With \code{\link[=GaussianNoise]{GaussianNoise()}}, the last column of the \code{trialwise_parameters}
+attribute contains the simulated latent signal.}
 
 \item{feedback}{Native post-trial feedback from register_feedback().}
 
@@ -46,6 +49,9 @@ responses and feedback. Observed history requires recorded trials.}
 
 \item{adaptive}{Regenerate adaptive trial variables. Use \code{FALSE} with
 simulated history to replay the recorded experimental schedule.}
+
+\item{measurements}{Generate a new recording and response together, or
+condition the response on the observed recording.}
 }
 \value{
 A data frame of simulated observations.

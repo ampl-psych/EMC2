@@ -55,7 +55,9 @@ mapped_parameters <- function(p, data, model) {
 }
 
 verbal_dm <- function(design) {
-  maps <- attr(sampled_pars(design, add_da = TRUE, doMap = TRUE), "map")
+  pars <- sampled_pars(design, add_da = TRUE, doMap = TRUE)
+  maps <- attr(pars, "map")
+  multipliers <- attr(pars, "multipliers")
   model <- design$model()
   for (name in names(maps)) {
     if (name %in% names(design$formulas$derived)) {
@@ -72,6 +74,8 @@ verbal_dm <- function(design) {
         link <- model$pre_transform$func[terms[j]]
         if (length(link) && !is.na(link) && link != "identity")
           terms[j] <- paste0(link, "(", terms[j], ")")
+        if (length(multipliers[[coefficients[j]]]))
+          terms[j] <- paste(c(terms[j], multipliers[[coefficients[j]]]), collapse = " * ")
       }
       equation <- paste(paste0(format(weights[weights != 0], digits = 3), " * ",
                                 terms[weights != 0]), collapse = " + ")

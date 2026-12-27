@@ -15,7 +15,11 @@
 #'   for this simulation. Declare reusable rules in [design()].
 #' @param covariates Covariate values for a balanced simulation grid.
 #' @param return_trialwise_parameters Attach mapped observation parameters.
+#'   With [GaussianNoise()], the last column of the `trialwise_parameters`
+#'   attribute contains the simulated latent signal.
 #' @param feedback Native post-trial feedback from register_feedback().
+#' @param measurements Generate a new recording and response together, or
+#'   condition the response on the observed recording.
 #' @param history Use simulated outcomes or advance learning using observed
 #'   responses and feedback. Observed history requires recorded trials.
 #' @param adaptive Regenerate adaptive trial variables. Use `FALSE` with
@@ -25,7 +29,9 @@
 make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
                       expand = 1L, functions = NULL, covariates = NULL,
                       return_trialwise_parameters = FALSE, feedback = NULL,
-                      history = c("simulated", "observed"), adaptive = history == "simulated") {
+                      history = c("simulated", "observed"), adaptive = history == "simulated",
+                      measurements = c("simulated", "observed")) {
+  measurements <- match.arg(measurements)
   history <- match.arg(history)
   units <- NULL
   if (inherits(parameters, "emc")) {
@@ -74,7 +80,7 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     rows <- if (is.null(unit)) subject else unique(unit)
     if (!is.null(unit) && expand > 1L) unit <- rep(unit, expand)
     generate <- .subject_simulator(subjects[[subject]], model, feedback, return_trialwise_parameters,
-                                   trial_unit = unit)
+                                   trial_unit = unit, measurements = measurements)
     generate(parameters[rows, , drop = FALSE])[[1L]]
   })
   out <- do.call(rbind, simulated)
@@ -88,18 +94,21 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
 }
 
 .subject_simulator <- function(rows, model, feedback, keep_parameters = FALSE, outcomes = NULL,
-                               trial_unit = NULL) {
+                               trial_unit = NULL, measurements = "simulated") {
   rules <- attr(rows, "rules")
   if (!is.null(trial_unit)) trial_unit <- trial_unit - trial_unit[1L]
   dynamic <- !isTRUE(attr(rows, "observed")) && (length(rules) || .feedback_mode(model, feedback))
-  batch <- is.null(trial_unit) && !dynamic
+  measured <- measurements == "observed"
+  if (!is.null(model$measurement)) .check_measurements(model$measurement, rows, measured)
+  batch <- is.null(trial_unit) && !dynamic && is.null(model$measurement)
   if (!is.null(model$rfun) && batch) return(function(candidates) {
     mapped <- mapped_parameters(candidates, rows, model)
     lapply(mapped, function(p) .simulate_subject(rows, p, model, keep_parameters, outcomes))
   })
   block <- .rows_per_trial(rows)
   spec <- list(designs = get_designs_expanded(rows), batch = batch, rules = rules %||% list(),
-    trial_unit = trial_unit, dynamic = dynamic,
+    trial_unit = trial_unit, dynamic = dynamic, block = block,
+    measurement = model$measurement, condition_measurement = measured,
     observed = isTRUE(attr(rows, "observed")),
     likelihood_trials = attr(rows, "likelihood_trials"),
     p_types = names(model$p_types), constants = attr(rows, "constants"), bound = model$bound,
@@ -136,6 +145,7 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
       for (name in colnames(x$continuous)) out[[name]] <- x$continuous[, name]
       for (name in colnames(x$feedback)) out[[name]] <- x$feedback[first, name]
       for (name in colnames(x$variables)) out[[name]] <- x$variables[, name]
+      if (!is.null(x$measurement)) out[[model$measurement$column]] <- x$measurement
       if (!is.null(outcomes)) return(out[outcomes])
       if (is.null(model$ss_info) && identical(model$type, "AccumulatR") && length(attr(native, "components")) > 1L)
         out$component <- factor(x$component, seq_along(attr(native, "components")), attr(native, "components"))
@@ -165,6 +175,11 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     if (is.null(n_trials)) stop("Supply data or n_trials")
     design$Ffactors$subjects <- subjects
     grid_design <- design
+    if (is.character(model$measurement$error)) {
+      sd <- model$measurement$error
+      if (is.null(covariates[[sd]])) stop("Supply the known measurement SD column ", sd, ".")
+      grid_design$Fcovariates <- union(grid_design$Fcovariates, sd)
+    }
     if (!is.null(model$ss_info) && is.null(covariates$SSD))
       grid_design$Fcovariates <- setdiff(grid_design$Fcovariates, "SSD")
     grid_design$Fcovariates <- setdiff(grid_design$Fcovariates, c(names(functions), names(design$Ffunctions),
@@ -269,13 +284,14 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
 # BYOM selects complete joint draws. Compile the trial layout once per prediction
 # or calibration study, including when the model has been read from disk.
 .simulator_factory <- function(spec, history = "simulated", adaptive = history == "simulated",
-                               joint = FALSE) {
+                               measurements = "simulated", joint = FALSE) {
   force(spec)
   force(history)
   force(adaptive)
+  force(measurements)
   function(refit = FALSE) {
     if (length(spec$components)) return(lapply(spec$components, function(m)
-      .simulator_factory(m$emc, history, adaptive, joint = TRUE)(refit)))
+      .simulator_factory(m$emc, history, adaptive, measurements, joint = TRUE)(refit)))
     data <- spec$data
     model <- spec$design$model()
     shared <- nlevels(spec$units) > nlevels(data$subjects) && .trend_ordered(model$trend)
@@ -290,7 +306,7 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     } else if (length(model$angles)) c("rt", names(model$angles))
     else if (is_choice_only_model_type(model)) "R" else names(data)[.response_column(names(data))]
     rules <- attr(prepared[[1L]], "rules")
-    outcomes <- unique(c(outcomes, feedback$outputs, .rule_outputs(rules)))
+    outcomes <- unique(c(outcomes, model$measurement$column, feedback$outputs, .rule_outputs(rules)))
     model$custom <- .custom_provider(model)
     sequence <- integer()
     if (shared) {
@@ -298,8 +314,8 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
       sequence <- as.integer(data$subjects[!duplicated(spec$units)]) - 1L
       units <- split(as.integer(spec$units), data$subjects)
       generators <- Map(function(rows, unit)
-        .subject_simulator(rows, model, feedback, outcomes = outcomes, trial_unit = unit), prepared, units)
-    } else generators <- lapply(prepared, .subject_simulator, model, feedback, outcomes = outcomes)
+        .subject_simulator(rows, model, feedback, outcomes = outcomes, trial_unit = unit, measurements = measurements), prepared, units)
+    } else generators <- lapply(prepared, .subject_simulator, model, feedback, outcomes = outcomes, measurements = measurements)
     generate <- function(f, candidates) {
       colnames(candidates) <- spec$coefficients
       generators[[f]](candidates)

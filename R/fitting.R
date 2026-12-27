@@ -36,7 +36,8 @@
 #'   when the model is built. Use a design variable such as a practice flag.
 #'   `predict()` simulates every trial. [recovery()] and [sbc()] keep the
 #'   recorded responses on excluded trials as given history and simulate
-#'   the selected responses before refitting the same trials.
+#'   the selected responses before refitting the same trials. With [GaussianNoise()],
+#'   trial selection applies to the joint likelihood of recording and response.
 #' @param compress Compress duplicate likelihood rows.
 #' @param rt_resolution RT bin width in seconds. The default `1/60` rounds
 #'   `rt` down before building the design, even with `compress = FALSE`.
@@ -58,6 +59,7 @@ make_emc <- function(data, design, prior = list(),
     stop("Supply a nonnegative SSD in seconds on signal trials and Inf on go trials.")
   data$subjects <- droplevels(factor(data$subjects))
   data <- .align_responses(data, design, model)
+  if (!is.null(model$measurement)) .check_measurements(model$measurement, data)
   data <- add_trials(data)
   index <- order(data$subjects)
   if (is.logical(likelihood_trials) && is.null(dim(likelihood_trials)) && length(likelihood_trials) == nrow(data))
@@ -87,6 +89,7 @@ make_emc <- function(data, design, prior = list(),
                   !is.null(feedback) || isTRUE(model$custom$ordered) || model$c_name == "MRI_AR1"))
     stop("An ordered likelihood cannot be split across grouping levels within a participant.")
   attr(designs, "mixed") <- layout
+  attr(designs, "multipliers") <- attr(reporting, "multipliers")
   rows <- .prepare_trials(data, reporting, model, likelihood_trials, compress, units)
   scored <- rows$observations
   if (model$c_name == "DDM" &&
@@ -119,7 +122,7 @@ make_emc <- function(data, design, prior = list(),
   if (!all(rows$trials)) attr(identity_data, "likelihood_trials") <- rows$trials
   target_id <- digest::digest(list(identity_data, designs, design$constants,
     model[c("c_name", "spec", "bound", "transform", "pre_transform", "trend",
-            if (!is.null(model$custom)) "custom")], min_ll), algo = "sha256")
+            if (!is.null(model$custom)) "custom", if (!is.null(model$measurement)) "measurement")], min_ll), algo = "sha256")
   formulas <- design$formulas
   metadata <- reporting
   if (grepl("MRI", model$type)) {
@@ -166,11 +169,11 @@ make_emc <- function(data, design, prior = list(),
   plan$block <- block
   plan$prepared <- dm_list(reporting, selection = plan)
   if (nlevels(units) > nlevels(data$subjects) && .trend_ordered(model$trend))
-    plan$history <- .participant_history(reporting, data, model$trend)
+    plan$history <- .participant_history(reporting, data, model)
   plan
 }
 
-.participant_history <- function(reporting, data, trend) {
+.participant_history <- function(reporting, data, model) {
   # Only coefficients shared across a participant's units can enter a learner.
   varying <- lapply(attr(reporting, "mixed")$blocks, function(b) {
     keys <- union("subjects", strsplit(b$group, ":", fixed = TRUE)[[1L]])
@@ -179,7 +182,7 @@ make_emc <- function(data, design, prior = list(),
   group <- attr(reporting, "units")
   attr(reporting, "units") <- NULL
   full <- dm_list(reporting)
-  columns <- .trend_columns(trend, reporting)
+  columns <- union(.trend_columns(model$trend, reporting), model$measurement$columns)
   list(data = lapply(full, function(d) d[columns]),
        designs = lapply(full, get_designs_expanded),
        varying = unlist(varying, use.names = FALSE),
@@ -189,7 +192,7 @@ make_emc <- function(data, design, prior = list(),
 
 .compress_trials <- function(data, model, block) {
   columns <- unique(c(names(data)[.response_column(names(data), model)],
-                      .trend_columns(model$trend, data), model$compression_columns))
+                      .trend_columns(model$trend, data), model$compression_columns, model$measurement$columns))
   designs <- attr(data, "designs")
   keys <- c(list(attr(data, "units")), as.list(data[intersect(columns, names(data))]), lapply(designs, attr, "expand"))
   names(keys) <- seq_along(keys)
@@ -258,12 +261,14 @@ make_emc <- function(data, design, prior = list(),
          history = attr(d, "history"), output_rows = attr(d, "output_rows"),
          c_name = model$c_name, bound = model$bound, transform = model$transform,
          pre_transform = model$pre_transform, trend = trend, p_types = names(model$p_types),
+         measurement = model$measurement, block = rows$block, multipliers = attr(d, "multipliers"),
          custom = custom, accumulatr_context = context)
   })
   if (!is.null(rows$history))
     specifications <- .share_kernels(specifications, rows$history, spec$coefficients)
   observations <- rows$observations
-  for (name in names(observations)[.response_column(names(observations), model)]) {
+  responses <- names(observations)[.response_column(names(observations), model)]
+  for (name in c(responses, model$measurement$column)) {
     response <- observations[[name]]
     observations[[paste0(".response_", name)]] <- if (is.factor(response)) as.character(response) else response
   }
@@ -305,19 +310,20 @@ fit <- function(x, iterations = 2000L, ...) {
 .emc_mapping_factory <- function(reporting, model, constants, coefficients, units, history, dynamic = FALSE) {
   force(history)
   pretransformed <- any(model$pre_transform$func[coefficients] != "identity", na.rm = TRUE)
-  if (!dynamic && !pretransformed && is.null(model$trend)) return(NULL)
-  attr(reporting, "units") <- rep(units, each = .rows_per_trial(reporting))
+  measurement <- model$measurement
+  if (!dynamic && !pretransformed && is.null(model$trend) && is.null(measurement)) return(NULL)
+  block <- .rows_per_trial(reporting)
+  attr(reporting, "units") <- rep(units, each = block)
   data <- dm_list(reporting)
   rows <- split(seq_len(nrow(reporting)), attr(reporting, "units"))[names(data)]
   specifications <- lapply(data, function(d) list(
-    designs = get_designs_expanded(d),
-    constants = constants, p_types = names(attr(d, "designs")), bound = model$bound,
+    designs = get_designs_expanded(d), multipliers = attr(d, "multipliers"),
+    measurement = measurement, block = block, constants = constants,
+    p_types = names(attr(d, "designs")), bound = model$bound,
     transform = model$transform, pre_transform = model$pre_transform))
   force(coefficients)
   trend <- model$trend
-  # The mapping already contains the designs. Only trend inputs need trial data.
-  data <- lapply(data, `[`, .trend_columns(trend, reporting))
-  block <- .rows_per_trial(reporting)
+  data <- lapply(data, `[`, union(.trend_columns(trend, reporting), measurement$columns))
   rm(reporting, model, constants)
   function(population = FALSE) {
     if (population) {

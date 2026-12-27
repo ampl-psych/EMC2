@@ -97,7 +97,8 @@ trajectories <- function(x, subjects = NULL, kernel = NULL, output = NULL, level
     p <- candidates(if (is.null(parameters)) unit else id)
     plan <- list(designs = get_designs_expanded(rows), p_types = names(model$p_types),
       constants = design$constants, transform = model$transform,
-      pre_transform = model$pre_transform, trend = trend)
+      pre_transform = model$pre_transform, trend = trend, block = block,
+      measurement = model$measurement, multipliers = attr(rows, "multipliers"))
     replay <- kernel_trajectories(p, rows, plan, level %||% 0)
     for (key in kernel) {
       k <- trend$kernels[[key]]

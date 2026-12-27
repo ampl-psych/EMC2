@@ -284,8 +284,17 @@ register_feedback <- function(inputs, outputs, file) {
     stop("Use adaptive() or make_ssd() for a changing stop-signal delay.")
   kernels <- model$trend$kernels
   boundaries <- unlist(lapply(kernels, function(k) c(k$at, k$reset)), use.names = FALSE)
+  m <- model$measurement
+  if (!is.null(m)) {
+    inputs <- c(design$rules$inputs, boundaries, feedback$inputs, model$custom$inputs,
+                unlist(lapply(kernels, `[[`, "cov_names"), use.names = FALSE))
+    if (any(c(m$column, m$name) %in% inputs))
+      stop("Use the latent predictor in parameter formulas. Trial rules and kernels need separate inputs.")
+    if (any(vapply(model$trend$bases, function(b) b$target_parameter %in% m$parameters, TRUE)))
+      stop("Use trial-level formulas to vary measurement parameters.")
+  }
   if (any(model$custom$outcomes %in% boundaries)) stop("Use fixed kernel boundaries.")
-  fixed <- c("subjects", "trials", "lR", "lM", "RACE", "onset", "component", boundaries)
+  fixed <- c("subjects", "trials", "lR", "lM", "RACE", "onset", "component", boundaries, m$columns)
   clash <- intersect(c(.rule_outputs(design$rules), names(design$rules$static), feedback$outputs), fixed)
   if (length(clash)) stop("Trial rules cannot replace fixed trial metadata: ", paste(clash, collapse = ", "))
   for (b in model$trend$bases) {

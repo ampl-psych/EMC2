@@ -10,6 +10,7 @@
 #include "trend_mapping.hpp"
 #include "simulation.hpp"
 #include "custom.hpp"
+#include "measurement.hpp"
 #include "trial_rules.hpp"
 #include <EMC2/trend.hpp>
 
@@ -52,6 +53,8 @@ class PreparedMapping {
   byom::MappingScratch scratch_;
   byom::Vec coefficients_;
 public:
+  std::shared_ptr<const emc2::Measurement> measurement;
+  int signal_index = -1;
   ParamTable parameters;
   std::shared_ptr<const std::vector<BoundSpec>> bounds;
 
@@ -112,12 +115,20 @@ public:
         as<std::vector<std::string>>(colnames(weights)),
         Eigen::Map<const byom::Mat>(weights.begin(), weights.nrow(), weights.ncol())));
     }
-    if (specification.containsElementNamed("multipliers")) {
+    if (specification.containsElementNamed("output_rows") && !Rf_isNull(specification["output_rows"]))
+      mapping_->output_rows = as<std::vector<int>>(specification["output_rows"]);
+    std::string latent;
+    if (specification.containsElementNamed("measurement") && !Rf_isNull(specification["measurement"])) {
+      measurement = emc2::add_measurement(*mapping_, specification, data);
+      latent = mapping_->operations.back().outputs[0];
+    }
+    if (specification.containsElementNamed("multipliers") && !Rf_isNull(specification["multipliers"])) {
       List terms = specification["multipliers"];
-      for (const auto& name : as<std::vector<std::string>>(terms.names())) {
+      if (terms.size()) for (const auto& name : as<std::vector<std::string>>(terms.names())) {
         auto predictors = as<std::vector<std::string>>(terms[name]);
         for (const auto& variable : predictors) {
           const std::string channel = "data:" + variable;
+          if (channel == latent) continue;
           auto& labels = mapping_->data_names;
           if (std::find(labels.begin(), labels.end(), channel) == labels.end()) {
             labels.push_back(channel);
@@ -128,9 +139,8 @@ public:
         byom::multiply_design_column(*mapping_, name, predictors);
       }
     }
-    if (specification.containsElementNamed("output_rows") && !Rf_isNull(specification["output_rows"]))
-      mapping_->output_rows = as<std::vector<int>>(specification["output_rows"]);
     mapping_api_.compile(mapping_.get());
+    if (measurement) signal_index = mapping_->operation_index("measurement");
     mapping_api_.prepare(mapping_.get(), scratch_);
     if (record) {
       parameters.base = ParameterMatrix(rows, mapping_->output_names.size());
@@ -145,8 +155,16 @@ public:
 
   PreparedMapping(const PreparedMapping& other)
     : sampled_(other.sampled_), mapping_api_(other.mapping_api_), mapping_(other.mapping_),
-      coefficients_(other.coefficients_), parameters(other.parameters), bounds(other.bounds) {
+      coefficients_(other.coefficients_), measurement(other.measurement),
+      signal_index(other.signal_index), parameters(other.parameters), bounds(other.bounds) {
     mapping_api_.prepare(mapping_.get(), scratch_);
+  }
+  emc2::SignalWorkspace& signal() {
+    return *static_cast<emc2::SignalWorkspace*>(scratch_.workspace[signal_index].get());
+  }
+  void refresh(double node) {
+    signal().node = node;
+    mapping_api_.refresh(mapping_.get(), coefficients_, scratch_, parameters.base.begin());
   }
   byom::MappingPlan reporting() const {
     auto plan = *mapping_;
@@ -177,13 +195,17 @@ public:
 struct RaceScratch {
   std::unique_ptr<accumulatr::LikelihoodWorkspace, void (*)(accumulatr::LikelihoodWorkspace*)> workspace;
   byom::Mat runtime_gradient, parameter_gradient;
-  byom::Vec gradient;
+  byom::Vec gradient, partial;
 
   RaceScratch(const accumulatr::LikelihoodAPI& api, const accumulatr::PreparedLikelihood* plan)
     : workspace(api.workspace(plan), api.destroy_workspace) {}
 };
 using RaceWorkers = std::vector<RaceScratch>;
-using RaceContexts = std::map<SEXP, std::shared_ptr<RaceWorkers>>;
+using QuadratureWorkers = std::vector<emc2::QuadratureScratch>;
+struct WorkerPools {
+  std::map<SEXP, std::shared_ptr<RaceWorkers>> races;
+  std::shared_ptr<QuadratureWorkers> quadrature;
+};
 
 class PreparedLikelihood {
   struct Worker {
@@ -209,6 +231,7 @@ class PreparedLikelihood {
   std::unique_ptr<accumulatr::PreparedLikelihood,
     void (*)(accumulatr::PreparedLikelihood*)> race_;
   std::shared_ptr<RaceWorkers> race_workers_;
+  std::shared_ptr<QuadratureWorkers> quadrature_;
   std::vector<std::unique_ptr<Worker>> workers_;
   void prepare_race(int slots) {
     while (int(race_workers_->size()) < slots)
@@ -217,11 +240,15 @@ class PreparedLikelihood {
 
 public:
   PreparedLikelihood(const DataFrame& data, const List& specification,
-                     const CharacterVector& coefficient_names, double min_ll, RaceContexts& contexts)
+                     const CharacterVector& coefficient_names, double min_ll, WorkerPools& pools)
     : rows_(data.nrows()), min_ll_(min_ll), race_(nullptr, nullptr) {
     trial_counts_ = as<std::vector<int>>(data.attr("trial_counts"));
     workers_.emplace_back(new Worker(data, specification, coefficient_names));
     auto& worker = *workers_[0];
+    if (worker.mapping.measurement) {
+      if (!pools.quadrature) pools.quadrature = std::make_shared<QuadratureWorkers>(1);
+      quadrature_ = pools.quadrature;
+    }
     const std::string type = as<std::string>(specification["c_name"]);
     if (type == "AccumulatR") {
       List context = specification["accumulatr_context"];
@@ -250,7 +277,7 @@ public:
         ? accumulatr::prepare_independent_race : accumulatr_->prepare;
       race_ = decltype(race_)(prepare(native_context, data,
         worker.runtime.nrow(), worker.runtime.ncol(), min_ll), accumulatr_->destroy);
-      auto& pool = contexts[native_context];
+      auto& pool = pools.races[native_context];
       if (!pool) pool = std::make_shared<RaceWorkers>();
       race_workers_ = pool;
       prepare_race(1);
@@ -265,6 +292,7 @@ public:
     batch_threads_ = std::min<std::size_t>(slots, tbb::global_control::active_value(
       tbb::global_control::max_allowed_parallelism));
     if (accumulatr_) prepare_race(slots);
+    if (quadrature_) quadrature_->resize(slots);
     workers_.resize(1);
     for (int worker = 1; worker < slots; ++worker)
       workers_.emplace_back(new Worker(*workers_[0]));
@@ -272,11 +300,9 @@ public:
 
   bool differentiable() const { return accumulatr_ && workers_[0]->mapping.differentiable(); }
 
-  template<bool Gradient = false, class Derived>
-  double evaluate(const Eigen::MatrixBase<Derived>& candidate, int index) {
-    auto& worker = *workers_[index];
+  template<bool Gradient>
+  void conditional(Worker& worker, int index, const int* finished = nullptr) {
     auto& mapping = worker.mapping;
-    mapping.evaluate(candidate);
     if (accumulatr_) {
       bool all_valid = check_bounds(mapping.parameters, bridge_.active_bounds, worker.row_ok);
       fill_accumulatr_runtime_parameters(mapping.parameters, bridge_, worker.runtime);
@@ -291,6 +317,11 @@ public:
         if (!valid || sum > 1) { worker.row_ok[row] = 0; all_valid = false; }
       }
       if (!all_valid) prepare_accumulatr_trial_ok(worker.row_ok, rows_per_trial_, worker.trial_ok);
+      if (finished) {
+        for (int i = 0; i < int(worker.trial_ok.size()); ++i)
+          worker.trial_ok[i] = !finished[i] && (all_valid || worker.trial_ok[i]);
+        all_valid = false;
+      }
       auto& scratch = (*race_workers_)[index];
       const int* ok = all_valid ? nullptr : worker.trial_ok.data();
       if constexpr (Gradient) {
@@ -306,19 +337,118 @@ public:
           if (!(worker.trial_loglik[i] > min_ll_)) rows.setZero();
           else if (trial_counts_[i] != 1) rows *= trial_counts_[i];
         }
-        auto& seed = scratch.parameter_gradient;
-        seed.setZero(mapping.parameters.base.nrow(), mapping.parameters.base.ncol());
-        for (const auto& b : bridge_.bindings)
-          for (int j = 0; j < b.length; ++j)
-            seed.data()[b.source + j] += g.data()[b.destination + j];
-        mapping.pullback(seed.data(), scratch.gradient);
       } else {
         accumulatr_->evaluate(race_.get(), scratch.workspace.get(), worker.runtime.begin(),
           ok, worker.trial_loglik.data());
       }
     } else {
-      const bool valid = check_bounds(mapping.parameters, *mapping.bounds, worker.row_ok);
+      bool valid = check_bounds(mapping.parameters, *mapping.bounds, worker.row_ok);
+      if (finished) {
+        const int block = mapping.measurement->block;
+        for (int i = 0; i < int(trial_counts_.size()); ++i)
+          if (finished[i]) std::fill_n(worker.row_ok.data() + i * block, block, 0);
+        valid = false;
+      }
       worker.native(mapping.parameters, worker.row_ok, valid, worker.trial_loglik);
+    }
+  }
+
+  void gather(PreparedMapping& mapping, const double* g, RaceScratch& scratch, byom::Vec& output) {
+    auto& seed = scratch.parameter_gradient;
+    seed.setZero(mapping.parameters.base.nrow(), mapping.parameters.base.ncol());
+    for (const auto& b : bridge_.bindings)
+      for (int j = 0; j < b.length; ++j)
+        seed.data()[b.source + j] += g[b.destination + j];
+    mapping.pullback(seed.data(), output);
+  }
+
+  template<bool Gradient, class Derived>
+  double integrate(const Eigen::MatrixBase<Derived>& candidate, Worker& worker, int index) {
+    auto& mapping = worker.mapping;
+    const auto& m = *mapping.measurement;
+    auto& signal = mapping.signal();
+    auto& quad = (*quadrature_)[index];
+    auto& terms = quad.terms;
+    const int n = trial_counts_.size();
+    signal.condition = true;
+    signal.node = m.nodes[0];
+    mapping.evaluate(candidate);
+    signal.condition = false;
+    // Grids share their earlier nodes. Decide accuracy per trial so the
+    // result is independent of compression and likelihood partitioning.
+    quad.used.setZero(n);
+    quad.previous.resize(n);
+    int k = 0;
+    for (int j = 0; j < int(m.ends.size()); ++j) {
+      const int end = m.ends[j];
+      quad.reserve(terms, n, end);
+      if constexpr (Gradient) quad.reserve(quad.gradients, worker.runtime.nrow() * worker.runtime.ncol(), end);
+      for (; k < end; ++k) {
+        if (k) mapping.refresh(m.nodes[k]);
+        conditional<Gradient>(worker, index, j >= 2 ? quad.used.data() : nullptr);
+        for (int t = 0; t < n; ++t) {
+          const double ll = worker.trial_loglik[t];
+          terms(t,k) = m.log_weights[k] + (std::isfinite(ll) && ll > min_ll_ ? ll : min_ll_);
+        }
+        if constexpr (Gradient) {
+          const auto& g = (*race_workers_)[index].runtime_gradient;
+          quad.gradients.col(k).head(g.size()) = Eigen::Map<const byom::Vec>(g.data(), g.size());
+        }
+      }
+      bool done = true;
+      for (int t = 0; t < n; ++t) {
+        if (quad.used[t]) continue;
+        auto row = terms.row(t).head(end).array();
+        const double peak = row.maxCoeff();
+        const double total = peak + std::log((row - peak).exp().sum());
+        const double integral = total - m.normalizer[j];
+        // Two coarse grids can both miss a narrow peak between nodes.
+        const bool resolved = j > 0 && std::abs(integral - quad.previous[t]) < 1e-5 &&
+                              (j > 1 || integral > min_ll_ + 1e-5);
+        if (resolved || j + 1 == int(m.ends.size())) {
+          quad.used[t] = end;
+          if constexpr (Gradient) row = (row - total).exp();
+        } else done = false;
+        quad.previous[t] = integral;
+      }
+      if (done) break;
+    }
+    double result = 0;
+    for (int t = 0; t < n; ++t) {
+      worker.trial_loglik[t] = signal.trials[m.trial(t)].log_density + quad.previous[t];
+      result += trial_counts_[t] * worker.trial_loglik[t];
+    }
+    if constexpr (Gradient) {
+      // Reverse the recording density once. Each response score is weighted
+      // by its trial's normalized node mass, including the observation count.
+      auto& scratch = (*race_workers_)[index];
+      scratch.gradient.setZero(mapping.coefficients().size());
+      for (int i = k - 1; i >= 0; --i) {
+        if (i != k - 1) mapping.refresh(m.nodes[i]);
+        signal.counts = i == 0 ? trial_counts_.data() : nullptr;
+        Eigen::Map<byom::Mat> g(quad.gradients.col(i).data(), worker.runtime.nrow(), worker.runtime.ncol());
+        for (int t = 0; t < n; ++t) {
+          auto rows = g.middleRows(t * rows_per_trial_, rows_per_trial_);
+          if (i < quad.used[t]) rows *= terms(t,i);
+          else rows.setZero();
+        }
+        gather(mapping, g.data(), scratch, scratch.partial);
+        scratch.gradient += scratch.partial;
+      }
+    }
+    return result;
+  }
+
+  template<bool Gradient = false, class Derived>
+  double evaluate(const Eigen::MatrixBase<Derived>& candidate, int index) {
+    auto& worker = *workers_[index];
+    auto& mapping = worker.mapping;
+    if (mapping.measurement) return integrate<Gradient>(candidate, worker, index);
+    mapping.evaluate(candidate);
+    conditional<Gradient>(worker, index);
+    if constexpr (Gradient) {
+      auto& scratch = (*race_workers_)[index];
+      gather(mapping, scratch.runtime_gradient.data(), scratch, scratch.gradient);
     }
     double result = 0;
     for (int i = 0; i < static_cast<int>(trial_counts_.size()); ++i) {
@@ -522,11 +652,11 @@ SEXP emc_likelihood(List dadm_list, List specifications,
   if (dadm_list.size() != specifications.size() || !dadm_list.size() ||
       !coefficient_names.size() || !std::isfinite(min_ll))
     stop("Invalid native likelihood preparation dimensions or likelihood floor");
-  RaceContexts contexts;
+  WorkerPools pools;
   auto factors = std::make_shared<std::vector<std::unique_ptr<PreparedLikelihood>>>();
   for (int factor = 0; factor < dadm_list.size(); ++factor)
     factors->emplace_back(Rf_isNull(specifications[factor]) ? nullptr :
-      new PreparedLikelihood(DataFrame(dadm_list[factor]), List(specifications[factor]), coefficient_names, min_ll, contexts));
+      new PreparedLikelihood(DataFrame(dadm_list[factor]), List(specifications[factor]), coefficient_names, min_ll, pools));
   auto callback = new byom::Likelihood{
     [factors](int factor, const byom::Mat& candidates) {
       const auto& plan = (*factors)[factor];
@@ -593,6 +723,8 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
   IntegerVector unit;
   if (!Rf_isNull(specification["trial_unit"])) unit = specification["trial_unit"];
   if (!batch) api.prepare_cursor(&plan,cursor);
+  auto* signal = mapping.measurement ?
+    static_cast<emc2::SignalWorkspace*>(cursor.workspace[mapping.signal_index].get()) : nullptr;
   TrialRules rules(as<List>(specification["rules"]));
   const int N = data.nrows(), T = N/rows_per_trial, P = plan.output_names.size();
   auto generator = model.containsElementNamed("custom") ? emc2::custom_simulator(model["custom"], data)
@@ -677,9 +809,10 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
       if (b.mapping >= 0) cursor.data.col(b.mapping).setConstant(NA_REAL);
       if (b.history >= 0) history.col(b.history).setConstant(NA_REAL);
     }
+    NumericVector recording(signal ? T : 0);
     IntegerMatrix choices(T,generator.ranks);
     NumericMatrix numeric(T,continuous.size()), feedback_values(N,outputs.size());
-    NumericMatrix trajectory(keep_parameters ? N : 0,P);
+    NumericMatrix trajectory(keep_parameters ? N : 0,P + (signal != nullptr));
     IntegerVector components(T);
     for (int trial = 0; trial < T; ++trial) {
       const int first = trial*rows_per_trial;
@@ -703,6 +836,7 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
         api.evaluate_row(&plan,coefficients,cursor,first+r,parameters.middleRows(r,1));
         if (sequential && !dynamic) api.advance_row(&plan,coefficients,cursor,first+r);
       }
+      if (signal) recording[trial] = use.size() && !use[trial] ? mapping.measurement->observed[trial] : signal->y;
       if (!use.size() || use[trial]) {
         for (const auto& b : *mapping.bounds) for (int r = 0; r < rows_per_trial; ++r) {
           const double value = parameters(r,b.col_idx);
@@ -747,16 +881,21 @@ List simulate_parameters(NumericMatrix candidates, DataFrame data, List specific
       if (sequential && dynamic) for (int r = 0; r < rows_per_trial; ++r)
         api.advance_row(&plan,coefficients,cursor,first+r);
       if (keep_parameters) {
+        if (signal) std::fill_n(trajectory.begin() + P*N + first, rows_per_trial, signal->z);
         Eigen::Map<byom::Mat> values(trajectory.begin(),N,P);
         if (sequential) for (int r = 0; r < rows_per_trial; ++r)
           plan.read_row(coefficients,cursor,first+r,values.middleRows(first+r,1));
         else values.middleRows(first,rows_per_trial) = parameters;
       }
     }
-    colnames(trajectory) = wrap(plan.output_names); colnames(feedback_values) = wrap(output_names);
+    CharacterVector channels = wrap(plan.output_names);
+    if (signal) channels.push_back(as<std::string>(as<List>(specification["measurement"])["name"]));
+    colnames(trajectory) = channels;
+    colnames(feedback_values) = wrap(output_names);
     colnames(numeric) = wrap(generator.continuous);
     List sample = List::create(_["response"] = choices, _["continuous"] = numeric, _["component"] = components,
       _["feedback"] = feedback_values, _["parameters"] = trajectory);
+    if (signal) sample["measurement"] = recording;
     if (!variables.empty()) sample["variables"] = rules.results();
     result[draw] = sample;
   }
