@@ -83,16 +83,8 @@
 # After building it, keep just one row per trial and one design per threshold.
 .ordered_rows <- function(data, designs, cuts) {
   first <- seq.int(1L, nrow(data), by = length(cuts) + 1L)
-  take <- function(x, offset = 0L) {
-    id <- attr(x, "expand")[first + offset]
-    keep <- unique(id)
-    out <- x[keep, , drop = FALSE]
-    attr(out, "assign") <- attr(x, "assign")
-    attr(out, "expand") <- match(id, keep)
-    out
-  }
-  thresholds <- lapply(seq_along(cuts), function(i) take(designs$cut, i - 1L))
-  others <- lapply(designs[names(designs) != "cut"], take)
+  thresholds <- lapply(seq_along(cuts), function(i) .slice_design(designs$cut, first + (i - 1L)))
+  others <- lapply(designs[names(designs) != "cut"], .slice_design, rows = first)
   data <- data[first, setdiff(names(data), c("lR", "lM", "winner")), drop = FALSE]
   attr(data, "rows_per_trial") <- 1L
   attr(data, "designs") <- append(others, setNames(thresholds, cuts), match("cut", names(designs)) - 1L)

@@ -424,6 +424,18 @@ compress_design <- function(dm, labels = NULL) {
   out
 }
 
+# Keep only the distinct design rows used here, in order of first appearance.
+.slice_design <- function(x, rows) {
+  expansion <- attr(x, "expand")
+  if (is.null(expansion)) return(x[rows, , drop = FALSE])
+  id <- expansion[rows]
+  keep <- unique(id)
+  out <- x[keep, , drop = FALSE]
+  attr(out, "assign") <- attr(x, "assign")
+  attr(out, "expand") <- match(id, keep)
+  out
+}
+
 # data generation
 
 # Used in make_data and make_emc
@@ -462,12 +474,7 @@ dm_list <- function(dadm, simulation = FALSE, selection = NULL) {
     for (name in c("p_names", "sampled_p_names", "constants", "multipliers"))
       attr(data, name) <- attr(dadm, name)
     attr(data, "trial_counts") <- selection$counts[[subject]]
-    attr(data, "designs") <- lapply(designs, function(x) {
-      expansion <- attr(x, "expand")
-      if (is.null(expansion)) x <- x[rows, , drop = FALSE]
-      else attr(x, "expand") <- expansion[rows]
-      x
-    })
+    attr(data, "designs") <- lapply(designs, .slice_design, rows = rows)
     attr(data, "model") <- attr(data, "expand") <- attr(data, "units") <- attr(data, "mixed") <- NULL
     out[[subject]] <- data
   }
