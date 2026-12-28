@@ -208,7 +208,7 @@ double integrate(F f, int dimensions, const double* upper, double absolute,
 struct Diffusion {
   double v, a, sv, t0, st, z, sz;
 
-  Diffusion(const ParameterMatrix& p, int i)
+  Diffusion(const byom::Mat& p, int i)
     : v(p(i,0) / p(i,5)), a(p(i,1) / p(i,5)), sv(p(i,2) / p(i,5)),
       t0(p(i,3)), st(p(i,4)), z(p(i,6)), sz(2 * p(i,7) * std::min(z, 1-z)) {}
 
@@ -319,7 +319,7 @@ struct Trials {
   std::vector<Censored> censored;
   std::vector<Truncation> truncated;
 
-  void evaluate(const ParameterMatrix& p, const std::vector<int>& valid, std::vector<double>& ll) const {
+  void evaluate(const byom::Mat& p, const std::vector<int>& valid, std::vector<double>& ll) const {
     for (const auto& trial : exact) {
       const int i = trial.row;
       if (!valid[i]) { ll[i] = -INFINITY; continue; }
@@ -338,9 +338,10 @@ struct Trials {
       ll[i] = mass;
     }
     for (const auto& window : truncated) {
-      const int i = window.rows.front();
-      if (!valid[i]) continue;
-      const double mass = Diffusion(p, i).interval(window.lower, window.upper, 0);
+      // Integration may have finished for only part of this group.
+      auto first = std::find_if(window.rows.begin(), window.rows.end(), [&](int i) { return valid[i]; });
+      if (first == window.rows.end()) continue;
+      const double mass = Diffusion(p, *first).interval(window.lower, window.upper, 0);
       for (int row : window.rows) ll[row] -= mass;
     }
   }
@@ -402,7 +403,7 @@ NativeEvaluator prepare_ddm(const Rcpp::DataFrame& data, const std::vector<Bound
     if (entry.second) trials->truncated.push_back({lt, ut, {}});
     trials->truncated[entry.first->second].rows.push_back(i);
   }
-  return [trials](ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
-    trials->evaluate(table.base, valid, ll);
+  return [trials](const byom::Mat& parameters, std::vector<int>& valid, bool, std::vector<double>& ll) {
+    trials->evaluate(parameters, valid, ll);
   };
 }

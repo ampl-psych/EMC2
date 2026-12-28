@@ -1,9 +1,6 @@
 #include <Rcpp.h>
 #include <algorithm>
-#include <unordered_map>
-#include <memory>
 
-#include "ParamTable.h"
 #include "likelihood_bridge.h"
 
 #include "model_CDM.h"
@@ -17,33 +14,27 @@ bool accumulatr_context_valid(SEXP context) {
 }
 
 AccumulatRBridgePlan prepare_accumulatr_bridge(
-    const Rcpp::List& bridge, const ParamTable& parameter_table,
-    const std::vector<BoundSpec>& bounds, bool bound_all_racers) {
+    const Rcpp::List& bridge, const byom::MappingPlan& plan,
+    std::vector<BoundSpec>& bounds, bool bound_all_racers) {
   Rcpp::NumericMatrix runtime = bridge["defaults"];
   Rcpp::CharacterMatrix sources = bridge["source_names"];
   if (sources.nrow() != runtime.nrow() ||
       sources.ncol() != runtime.ncol() ||
-      runtime.nrow() != parameter_table.base.nrow()) {
+      runtime.nrow() != plan.output_count()) {
     Rcpp::stop("AccumulatR bridge dimensions do not match the parameter table");
   }
 
   std::vector<AccumulatRBridgePlan::Binding> bindings;
-  std::vector<unsigned char> used(parameter_table.base.size(), 0);
-  bindings.reserve(runtime.length());
+  std::vector<unsigned char> used;
+  if (!bound_all_racers) used.resize(plan.output_count() * plan.output_names.size());
   for (int col = 0; col < runtime.ncol(); ++col) {
     for (int row = 0; row < runtime.nrow(); ++row) {
       Rcpp::String source = sources(row, col);
       if (source == NA_STRING) continue;
-      auto found = parameter_table.name_to_base_idx.find(
-        std::string(source.get_cstring()));
-      if (found == parameter_table.name_to_base_idx.end()) {
-        Rcpp::stop("Unknown AccumulatR bridge parameter: " +
-                   std::string(source.get_cstring()));
-      }
-
+      const int column = parameter_index(plan.output_names, source.get_cstring());
       const int destination = row + runtime.nrow() * col;
-      const int source_index = row + runtime.nrow() * found->second;
-      used[source_index] = 1;
+      const int source_index = row + runtime.nrow() * column;
+      if (!bound_all_racers) used[source_index] = 1;
       if (!bindings.empty() &&
           bindings.back().destination + bindings.back().length == destination &&
           bindings.back().source + bindings.back().length == source_index) {
@@ -54,54 +45,34 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
     }
   }
   // EMC2's named races bound every option, including inactive ones.
-  if (bound_all_racers) return {std::move(bindings), bounds};
-  std::vector<BoundSpec> active_bounds;
-  for (const auto& bound : bounds) {
+  if (bound_all_racers) return {std::move(bindings), {}};
+  for (auto& bound : bounds) {
     const int offset = runtime.nrow() * bound.col_idx;
-    BoundSpec active = bound;
-    for (auto& group : active.groups)
+    for (auto& group : bound.groups)
       group.erase(std::remove_if(group.begin(), group.end(), [&](int row) {
         return !used[offset + row];
       }), group.end());
-    active.groups.erase(std::remove_if(active.groups.begin(), active.groups.end(),
-      [](const auto& group) { return group.empty(); }), active.groups.end());
-    if (!active.groups.empty())
-      active_bounds.push_back(std::move(active));
+    bound.groups.erase(std::remove_if(bound.groups.begin(), bound.groups.end(),
+      [](const auto& group) { return group.empty(); }), bound.groups.end());
   }
-  return {std::move(bindings), std::move(active_bounds), as<std::vector<int>>(bridge["shifted"])};
+  bounds.erase(std::remove_if(bounds.begin(), bounds.end(),
+    [](const auto& bound) { return bound.groups.empty(); }), bounds.end());
+  return {std::move(bindings), as<std::vector<int>>(bridge["shifted"])};
 }
 
 void fill_accumulatr_runtime_parameters(
-    const ParamTable& parameter_table,
+    const byom::Mat& parameters,
     const AccumulatRBridgePlan& plan,
-    ParameterMatrix& runtime) {
+    byom::Mat& runtime) {
   for (const auto& binding : plan.bindings) {
     std::copy_n(
-      parameter_table.base.begin() + binding.source,
+      parameters.data() + binding.source,
       binding.length,
-      runtime.begin() + binding.destination);
+      runtime.data() + binding.destination);
   }
   // X | X > b equals b + (X - b | X - b > 0) for a location family.
   for (int row : plan.shifted) runtime(row, 2) -= runtime(row, 1);
 }
-
-void prepare_accumulatr_trial_ok(
-    const std::vector<int>& row_ok,
-    const int rows_per_trial,
-    std::vector<int>& trial_ok) {
-  std::fill(trial_ok.begin(), trial_ok.end(), true);
-  for (int trial = 0; trial < trial_ok.size(); ++trial) {
-    const int begin = trial * rows_per_trial;
-    const int end = begin + rows_per_trial;
-    for (int row = begin; row < end; ++row) {
-      if (!row_ok[row]) {
-        trial_ok[trial] = false;
-        break;
-      }
-    }
-  }
-}
-
 
 namespace {
 
@@ -145,9 +116,9 @@ static double ordered_cdf(double x, double location, double scale, bool probit) 
 }
 
 NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
-                                         const ParamTable& parameters, const std::vector<BoundSpec>& bounds) {
+                                         const std::vector<std::string>& parameters, const std::vector<BoundSpec>& bounds) {
   if (type == "DDM") return prepare_ddm(data, bounds);
-  const int rows = data.nrows(), columns = parameters.base.ncol();
+  const int rows = data.nrows(), columns = parameters.size();
   if (type == "MRI" || type == "MRI_AR1") {
     const bool ar1 = type == "MRI_AR1";
     const int betas = columns - 1 - ar1;
@@ -165,18 +136,17 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     if (data.hasAttribute("scored")) scored = as<std::vector<int>>(data.attr("scored"));
     const int end = scored.empty() ? rows : scored.back();
     return [y, continuation, scored, betas, end, columns]
-      (ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
-      const auto& p = table.base;
+      (const byom::Mat& pars, std::vector<int>& valid, bool, std::vector<double>& ll) {
       double previous = 0;
       int output = 0;
       for (int i = 0; i < end; ++i) {
         double residual = y[i];
-        for (int j = 0; j < betas; ++j) residual -= p(i, j);
+        for (int j = 0; j < betas; ++j) residual -= pars(i, j);
         const double lag = previous;
         previous = residual;
         if (!scored.empty() && i + 1 != scored[output]) continue;
-        const double rho = continuation[i] ? p(i, betas) : 0;
-        const double sd = p(i, columns - 1) * std::sqrt(1 - rho * rho);
+        const double rho = continuation[i] ? pars(i, betas) : 0;
+        const double sd = pars(i, columns - 1) * std::sqrt(1 - rho * rho);
         const double z = (residual - rho * lag) / sd;
         ll[output++] = valid[i] ? -0.9189385332046727 - std::log(sd) - 0.5 * z * z : -INFINITY;
       }
@@ -195,49 +165,48 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
   const int trials = rows / responses;
   if (type == "CDM" || type == "PSDM" || type == "PHSDM") {
     std::vector<double> rt = as<std::vector<double>>(data["rt"]), response = as<std::vector<double>>(data["R"]);
-    using Density = std::function<void(const ParameterMatrix&, const std::vector<int>&, std::vector<double>&)>;
+    using Density = std::function<void(const byom::Mat&, const std::vector<int>&, std::vector<double>&)>;
     Density density;
     if (type == "PHSDM") {
       std::vector<double> response2 = as<std::vector<double>>(data["R2"]);
-      density = [rt, response, response2](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
+      density = [rt, response, response2](const byom::Mat& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dPHSDM(rt, response, response2, pars, valid, out);
       };
     } else if (type == "PSDM") {
-      density = [rt, response](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
+      density = [rt, response](const byom::Mat& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dPSDM(rt, response, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && data.containsElementNamed("R3") && columns >= 8) {
       std::vector<double> response2 = as<std::vector<double>>(data["R2"]), response3 = as<std::vector<double>>(data["R3"]);
-      density = [rt, response, response2, response3](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
+      density = [rt, response, response2, response3](const byom::Mat& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dHSDM(rt, response, response2, response3, pars, valid, out);
       };
     } else if (data.containsElementNamed("R2") && columns >= 7) {
       std::vector<double> response2 = as<std::vector<double>>(data["R2"]);
-      density = [rt, response, response2](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
+      density = [rt, response, response2](const byom::Mat& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dSDM(rt, response, response2, pars, valid, out);
       };
     } else {
-      density = [rt, response](const ParameterMatrix& pars, const std::vector<int>& valid, std::vector<double>& out) {
+      density = [rt, response](const byom::Mat& pars, const std::vector<int>& valid, std::vector<double>& out) {
         c_dCDM(rt, response, pars, valid, out);
       };
     }
-    return [density](ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
-      density(table.base, valid, ll);
+    return [density](const byom::Mat& pars, std::vector<int>& valid, bool, std::vector<double>& ll) {
+      density(pars, valid, ll);
     };
   }
 
   if (ordered) {
-    const int location_column = parameters.base_index_for("location");
-    const int scale_column = parameters.base_index_for("scale");
+    const int location_column = parameter_index(parameters, "location");
+    const int scale_column = parameter_index(parameters, "scale");
     const bool probit = type == "ORDERED_PROBIT";
     IntegerVector response = data["R"];
     const int categories = Rf_length(response.attr("levels"));
-    const int first = parameters.base_index_for(categories == 2 ? "cut" : "cut1");
+    const int first = parameter_index(parameters, categories == 2 ? "cut" : "cut1");
     std::vector<int> levels(response.begin(), response.end());
     for (int level : levels)
       if (level < 1 || level > categories) stop("Each choice trial needs a response");
-    return [=](ParamTable& table, std::vector<int>& valid, bool, std::vector<double>& ll) {
-      const auto& pars = table.base;
+    return [=](const byom::Mat& pars, std::vector<int>& valid, bool, std::vector<double>& ll) {
       for (int row = 0; row < rows; ++row) {
         if (!valid[row]) { ll[row] = -INFINITY; continue; }
         const int level = levels[row];
@@ -252,7 +221,7 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
   }
 
   if (multinomial) {
-    const int utility_column = parameters.base_index_for("utility");
+    const int utility_column = parameter_index(parameters, "utility");
     LogicalVector winner = data["winner"];
     std::vector<int> selected(trials, -1);
     for (int trial = 0; trial < trials; ++trial)
@@ -261,9 +230,8 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     if (std::find(selected.begin(), selected.end(), -1) != selected.end())
       stop("Each choice trial needs a response");
     return [probit = type == "MULTINOMIAL_PROBIT", utility_column, selected, responses, trials]
-      (ParamTable& table, std::vector<int>& valid, bool all_valid, std::vector<double>& ll) mutable {
+      (const byom::Mat& pars, std::vector<int>& valid, bool all_valid, std::vector<double>& ll) mutable {
       if (!all_valid) trial_bounds(valid, responses);
-      ParameterMatrix& pars = table.base;
       for (int trial = 0; trial < trials; ++trial) {
         const int base = trial * responses;
         if (!valid[base]) { ll[trial] = -INFINITY; continue; }

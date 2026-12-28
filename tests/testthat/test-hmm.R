@@ -40,7 +40,13 @@ test_that("a state advances once per trial and resets at a block boundary", {
   pars <- attr(sim, "trialwise_parameters")
   expect_equal(pars[,"state"], rep(c(1,2,1,1), each = 2))
   expect_equal(pars[,"m"], rep(c(-.4,-.7,-.4,-.4), each = 2))
-  expect_true(is.finite(model_likelihood(make_emc(d,spec), p)))
+  model <- make_emc(d, spec)
+  expect_true(is.finite(model_likelihood(model, p)))
+  x <- sample_prior(model, 1)
+  x$draws$fixed[] <- p
+  x$likelihoods <- model$likelihoods
+  class(x) <- "byom_fit"
+  expect_identical(unname(state_probabilities(x)[[1]][,"slow"]), c(1,0,1,1))
 })
 
 test_that("three-state switching supports shared slopes", {

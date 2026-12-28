@@ -2,7 +2,6 @@
 "_PACKAGE"
 
 ## usethis namespace: start
-#' @importFrom RcppParallel RcppParallelLibs
 #' @importFrom graphics abline
 #' @importFrom graphics arrows
 #' @importFrom graphics axis

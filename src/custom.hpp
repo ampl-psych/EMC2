@@ -36,21 +36,21 @@ inline NativeEvaluator custom_likelihood(Rcpp::List spec, const Rcpp::DataFrame&
         std::vector<int> scored;
         if (data.hasAttribute("scored")) scored = Rcpp::as<std::vector<int>>(data.attr("scored"));
         std::vector<double> scores(scored.empty() ? 0 : n);
-        return [=](ParamTable& p, std::vector<int>& valid, bool all, std::vector<double>& result) mutable {
+        return [=](const byom::Mat& p, std::vector<int>& valid, bool all, std::vector<double>& result) mutable {
             auto& logp = scored.empty() ? result : scores;
             int rows = n;
             if (!all) {
                 rows = std::find(valid.begin(), valid.end(), 0) - valid.begin();
                 std::fill(logp.begin() + rows, logp.end(), -INFINITY);
             }
-            if (rows) model.sequence({p.base.begin(),rows,n}, {x->data(),rows,n},
+            if (rows) model.sequence({p.data(),rows,n}, {x->data(),rows,n},
                                      {y->data(),rows,n}, logp.data());
             for (int i = 0; i < int(scored.size()); ++i) result[i] = logp[scored[i]-1];
         };
     }
-    return [=](ParamTable& p, std::vector<int>& valid, bool all, std::vector<double>& result) {
+    return [=](const byom::Mat& p, std::vector<int>& valid, bool all, std::vector<double>& result) {
         for (int i = 0; i < n; ++i)
-            result[i] = all || valid[i] ? model.trial({p.base.begin()+i,n,i},
+            result[i] = all || valid[i] ? model.trial({p.data()+i,n,i},
                 {x->data()+i,n,i}, {y->data()+i,n,i}) : -INFINITY;
     };
 }
