@@ -24,7 +24,14 @@
 #'   each learning rate its own baseline and condition effect. Use [derive()]
 #'   to calculate one parameter from others. See [make_trend()] for an example.
 #' @param measurements A named list defining a latent predictor from a noisy recording.
-#'   See [GaussianNoise()].
+#'   See [BYOM::GaussianNoise()]. For example, with
+#'   `measurements = list(signal = GaussianNoise("EEG", .25))`, write
+#'   `v ~ signal` to predict drift from the underlying signal.
+#' @param hmm A [BYOM::hmm()] specification. Use `state` as a factor in
+#'   parameter formulas. Each participant starts a new sequence. Use
+#'   `sequence = ~ block` to restart within a participant. All accumulators
+#'   on one trial share the same state and signal. Use [BYOM::state_probabilities()]
+#'   after fitting for the probability of each state on each trial.
 #' @param factors A named list containing all the factor variables that span
 #' the design cells and that should be taken into account by the model.
 #' The name `subjects` must be used to indicate the participant factor variable,
@@ -73,6 +80,13 @@
 #' @return A design list.
 #' @examples
 #'
+#' # The two drifts share a threshold. Fatigue predicts the switch into distraction.
+#' attention <- design(model = DDM, factors = list(subjects = 1:4),
+#'   Rlevels = c("L", "R"), covariates = "fatigue", report_p_vector = FALSE,
+#'   hmm = hmm(c("engaged", "distracted")),
+#'   formula = list(v ~ state, a ~ 1, t0 ~ 1,
+#'                  transition(engaged, distracted) ~ fatigue))
+#'
 #' # load example dataset
 #' dat <- forstmann
 #'
@@ -99,7 +113,7 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
                    contrasts=NULL,matchfun=NULL,constants=NULL,covariates=NULL,
                    functions=NULL,report_p_vector=TRUE,
                    transform = NULL, bound = NULL,
-                   pre_transform=NULL, trend=NULL, measurements=NULL){
+                   pre_transform=NULL, trend=NULL, measurements=NULL, hmm=NULL){
   model_list <- .model_list(model)
   if (!is.function(model)) model <- .model_function(model_list)
 
@@ -147,6 +161,15 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     model_list <- .bind_stop(model_list, Rlevels)
     model <- .model_function(model_list)
   }
+  if ((!is.null(hmm) || !is.null(measurements)) &&
+      (grepl("MRI", model_list$type) || isTRUE(model_list$custom$ordered)))
+    stop("Latent predictors require a conditional likelihood per trial.")
+  if (!is.null(hmm)) {
+    formula <- BYOM::hmm_formulas(formula, hmm)
+    model_list$hmm <- hmm
+    model_list$p_types[hmm$parameters] <- 0
+    model_list$sampled_by_default <- c(model_list$sampled_by_default, hmm$parameters)
+  }
   if (!is.null(measurements)) {
     model_list <- .attach_measurement(model_list, measurements, c(names(data), names(factors), covariates))
     covariates <- setdiff(covariates, model_list$measurement$column)
@@ -174,14 +197,8 @@ design <- function(formula = NULL,factors = NULL,Rlevels = NULL,model,data=NULL,
     plan$outputs <- c(plan$outputs, omitted)
     if (length(plan$mixed)) plan$mixed$fixed <- c(plan$mixed$fixed, unname(formula[omitted]))
   }
-  if (!is.null(measurements)) {
-    m <- model_list$measurement
-    vars <- unlist(plan$predictors, use.names = FALSE)
-    if (m$column %in% vars || !m$name %in% vars)
-      stop("Use the latent predictor in the formula in place of its recording.")
-    if (m$name %in% unlist(plan$predictors[m$parameters], use.names = FALSE))
-      stop("The measurement distribution cannot depend on its own signal.")
-  }
+  if (!is.null(hmm) || !is.null(measurements))
+    BYOM::check_latent(plan, model_list$measurement, hmm)
   calculated <- c(names(plan$linear), names(plan$derived), unlist(plan$groups, use.names = FALSE))
   if (any(names(constants) %in% calculated)) stop("Set constants on the coefficients of a joint or calculated parameter.")
   if (is_ordered_response_type(model_list) &&
@@ -337,7 +354,7 @@ uses_accumulator <- function(f) {
 }
 
 
-design_model <- function(data, design, add_acc = TRUE, add_da = FALSE, dynamic = character(), reference = FALSE)
+design_model <- function(data, design, add_acc = TRUE, add_da = FALSE, dynamic = character(), reference = FALSE, state_grid = FALSE)
 {
   model <- design$model
   model_info <- model()
@@ -390,11 +407,13 @@ design_model <- function(data, design, add_acc = TRUE, add_da = FALSE, dynamic =
     if (latent %in% names(da)) stop("The latent predictor must have a distinct name.")
     dynamic <- c(dynamic, latent)
   }
-  matrices <- BYOM::design_matrices(plan, da, design$contrasts, dynamic)
+  states <- if (!reference && !state_grid) model_info$hmm$states
+  matrices <- BYOM::design_matrices(plan, da, design$contrasts, dynamic, states)
   layout <- attr(matrices, "mixed")
   multipliers <- attr(matrices, "multipliers")
   if (is_ordered_response_type(model_info)) {
-    cut_design <- BYOM::design_matrices(cut, cuts, design$contrasts, dynamic)
+    cut_design <- BYOM::design_matrices(cut, cuts, design$contrasts, dynamic,
+      if ("state" %in% all.vars(cut)) states)
     if (length(layout)) {
       old <- colnames(matrices$cut)
       replace_cut <- function(cols) {
@@ -407,7 +426,10 @@ design_model <- function(data, design, add_acc = TRUE, add_da = FALSE, dynamic =
         layout$blocks[[i]]$columns <- replace_cut(layout$blocks[[i]]$columns)
     }
     matrices$cut <- cut_design$cut
-    multipliers <- c(multipliers, attr(cut_design, "multipliers"))
+    cut_products <- attr(cut_design, "multipliers")
+    codes <- cbind(attr(multipliers, "states"), attr(cut_products, "states"))
+    multipliers <- c(multipliers, cut_products)
+    if (length(codes)) attr(multipliers, "states") <- codes
     matrices <- matrices[design$formulas$outputs]
   }
   p_names <- unique(unlist(lapply(matrices, colnames), use.names = FALSE))
@@ -418,8 +440,11 @@ design_model <- function(data, design, add_acc = TRUE, add_da = FALSE, dynamic =
     compress_design(matrices[[name]], labels)
   })
   names(out) <- names(matrices)
-  if (!is.null(latent) && .rows_per_trial(da) > 1L)
-    .check_trial_designs(out, model_info$measurement$parameters, plan$derived, .rows_per_trial(da))
+  if (length(states) && !length(attr(multipliers, "states")))
+    stop("No observation parameters vary with state.")
+  if ((!is.null(latent) || !is.null(model_info$hmm)) && .rows_per_trial(da) > 1L)
+    .check_trial_designs(out, c(model_info$measurement$parameters, model_info$hmm$parameters),
+                         plan$derived, .rows_per_trial(da))
   dadm <- da
   attr(dadm, "designs") <- out
   if (length(model_info$cuts)) dadm <- .ordered_rows(da, out, model_info$cuts)
@@ -470,7 +495,7 @@ dm_list <- function(dadm, simulation = FALSE, selection = NULL) {
   model <- attr(dadm, "model")()
   designs <- attr(dadm, "designs")
   subject_rows <- split(seq_len(nrow(dadm)), attr(dadm, "units") %||% dadm$subjects, drop = TRUE)
-  sequential <- .trend_ordered(model$trend)
+  sequential <- .trend_ordered(model$trend) || !is.null(model$hmm)
   out <- setNames(vector("list", length(subject_rows)), names(subject_rows))
   for (subject in names(subject_rows)) {
     rows <- subject_rows[[subject]]
@@ -490,6 +515,11 @@ dm_list <- function(dadm, simulation = FALSE, selection = NULL) {
     data$subjects <- droplevels(data$subjects)
     if ((simulation || !is.null(selection)) && identical(model$c_name, "AccumulatR"))
       data <- .accumulatr_prepare_subject(data, model$spec, model$accumulatr_bridge, simulation)
+    if (!is.null(model$hmm) && (!is.null(selection) || simulation)) {
+      d <- history %||% data
+      first <- seq.int(1L, nrow(d), by = .rows_per_trial(dadm))
+      attr(data, "sequence") <- BYOM::hmm_sequence(model$hmm, d[first, model$hmm$sequence, drop = FALSE])
+    }
     attr(data, "history") <- history
     attr(data, "output_rows") <- output
     attr(data, "scored") <- scored
@@ -529,6 +559,7 @@ mapped_pars.emc.design <- function(x, p_vector = NULL, digits = 3L,
   if (is.null(p_vector)) return(verbal_dm(x))
   if (remove_subjects) x$Ffactors$subjects <- x$Ffactors$subjects[1L]
   grid_design <- x
+  if (!is.null(x$model()$hmm)) grid_design$Ffactors$state <- x$model()$hmm$states
   latent <- x$model()$measurement$name
   if (!is.null(latent)) {
     grid_design$Fcovariates <- c(grid_design$Fcovariates, latent)

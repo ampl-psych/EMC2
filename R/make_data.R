@@ -15,8 +15,9 @@
 #'   for this simulation. Declare reusable rules in [design()].
 #' @param covariates Covariate values for a balanced simulation grid.
 #' @param return_trialwise_parameters Attach mapped observation parameters.
-#'   With [GaussianNoise()], the last column of the `trialwise_parameters`
-#'   attribute contains the simulated latent signal.
+#'   The `trialwise_parameters` attribute includes the named latent signal
+#'   with [BYOM::GaussianNoise()] and a `state` column with [BYOM::hmm()].
+#'   States are numbered from one in their declared order.
 #' @param feedback Native post-trial feedback from register_feedback().
 #' @param measurements Generate a new recording and response together, or
 #'   condition the response on the observed recording.
@@ -99,8 +100,8 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   if (!is.null(trial_unit)) trial_unit <- trial_unit - trial_unit[1L]
   dynamic <- !isTRUE(attr(rows, "observed")) && (length(rules) || .feedback_mode(model, feedback))
   measured <- measurements == "observed"
-  if (!is.null(model$measurement)) .check_measurements(model$measurement, rows, measured)
-  batch <- is.null(trial_unit) && !dynamic && is.null(model$measurement)
+  if (!is.null(model$measurement)) BYOM::check_measurement(model$measurement, rows, measured)
+  batch <- is.null(trial_unit) && !dynamic && is.null(model$measurement) && is.null(model$hmm)
   if (!is.null(model$rfun) && batch) return(function(candidates) {
     mapped <- mapped_parameters(candidates, rows, model)
     lapply(mapped, function(p) .simulate_subject(rows, p, model, keep_parameters, outcomes))
@@ -108,6 +109,7 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   block <- .rows_per_trial(rows)
   spec <- list(designs = get_designs_expanded(rows), batch = batch, rules = rules %||% list(),
     trial_unit = trial_unit, dynamic = dynamic, block = block,
+    hmm = model$hmm, sequence = attr(rows, "sequence"),
     measurement = model$measurement, condition_measurement = measured,
     observed = isTRUE(attr(rows, "observed")),
     likelihood_trials = attr(rows, "likelihood_trials"),

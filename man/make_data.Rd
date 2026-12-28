@@ -39,8 +39,9 @@ for this simulation. Declare reusable rules in \code{\link[=design]{design()}}.}
 \item{covariates}{Covariate values for a balanced simulation grid.}
 
 \item{return_trialwise_parameters}{Attach mapped observation parameters.
-With \code{\link[=GaussianNoise]{GaussianNoise()}}, the last column of the \code{trialwise_parameters}
-attribute contains the simulated latent signal.}
+The \code{trialwise_parameters} attribute includes the named latent signal
+with \code{\link[BYOM:GaussianNoise]{BYOM::GaussianNoise()}} and a \code{state} column with \code{\link[BYOM:hmm]{BYOM::hmm()}}.
+States are numbered from one in their declared order.}
 
 \item{feedback}{Native post-trial feedback from register_feedback().}
 

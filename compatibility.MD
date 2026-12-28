@@ -84,6 +84,13 @@ Use `get_trend_pnames(trend)` for the kernel names and `sampled_pars(des)` for t
 - **SBC and recovery keep excluded responses fixed and refit selected trials at their exact RTs, without compression.** Ordinary fits default to `compress = TRUE` and `rt_resolution = 1/60` seconds. EMC2 rounds `rt` down before building the design, even with `compress = FALSE`. `get_data()` returns those same times. Use `rt_resolution = NULL` for exact times. The likelihood floor defaults to `log(1e-10)`.
 - Supply `LT`, `UT`, `LC` and `UC` as trial columns for DDM and AccumulatR races. For censored RTs, use `rt = NA` and `missingness` codes 1 (lower), 2 (upper) or 3 (either tail). Use `NA` for recorded times. Simulation, recovery and SBC require an uncensored, untruncated design. Choose priors within the simulator bounds. Out-of-bounds draws stop simulation.
 
+## Latent predictors
+
+- `GaussianNoise()` comes from BYOM. Use `measurements = list(signal = GaussianNoise("EEG", .25))` and `v ~ signal`. The joint likelihood includes the recording once per trial.
+- `design(hmm = hmm(c("engaged", "distracted")))` adds the factor `state`. Write `transition(engaged, distracted) ~ fatigue` to model one switch or `transition() ~ fatigue` for separate regressions on every switch. Staying is the reference. Omitted switches get intercepts.
+- `draws()` reports parameters by state. `state_probabilities(fit)` gives smoothed probabilities by trial. `predict()` simulates new state paths. `likelihood_trials` skips the observation score while keeping the transition.
+- Each HMM sequence stays in one likelihood group. A hidden value can affect the current response. A learner carrying that hidden value into later trials would need a different state model.
+
 ## Cognitive models
 
 - Ordered probit and logit keep `cut ~ 1` and the sampled coefficient names. Mapped draws now have one row per trial and one column per finite threshold (`cut1`, `cut2`, …, or `cut` for binary responses). The linear scale gives the first threshold and log gaps. The natural scale gives cumulative thresholds. Use `coefficient()` for log-gap priors. Bounds on `cut` apply to the thresholds.

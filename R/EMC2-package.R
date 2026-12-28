@@ -42,6 +42,7 @@
 #' @importFrom stats sd
 #' @importFrom stats setNames
 #' @importFrom stats terms
+#' @importFrom BYOM GaussianNoise hmm state_probabilities
 #' @importFrom BYOM prior prior_template derive mixed coefficient huang_wand lkj
 #' @importFrom BYOM covariance_model covariance_parameters half_t half_normal normal
 #' @importFrom BYOM sample_prior draws coefficient_draws diagnostics hypothesis
@@ -101,3 +102,10 @@ BYOM::model_average
 BYOM::recovery
 #' @export
 BYOM::sbc
+
+#' @export
+BYOM::GaussianNoise
+#' @export
+BYOM::hmm
+#' @export
+BYOM::state_probabilities

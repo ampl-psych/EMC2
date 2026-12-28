@@ -28,6 +28,9 @@
 \alias{model_average}
 \alias{recovery}
 \alias{sbc}
+\alias{GaussianNoise}
+\alias{hmm}
+\alias{state_probabilities}
 \title{Objects exported from other packages}
 \keyword{internal}
 \description{
@@ -35,6 +38,6 @@ These objects are imported from other packages. Follow the links
 below to see their documentation.
 
 \describe{
-  \item{BYOM}{\code{\link[BYOM]{assess}}, \code{\link[BYOM]{bridge_sampling}}, \code{\link[BYOM:prior]{coefficient}}, \code{\link[BYOM]{coefficient_draws}}, \code{\link[BYOM:assess]{compare}}, \code{\link[BYOM:covariance]{covariance_model}}, \code{\link[BYOM:covariance]{covariance_parameters}}, \code{\link[BYOM:design_matrices]{derive}}, \code{\link[BYOM:sample_mcmc]{diagnostics}}, \code{\link[BYOM]{draws}}, \code{\link[BYOM:covariance]{half_normal}}, \code{\link[BYOM:covariance]{half_t}}, \code{\link[BYOM:covariance]{huang_wand}}, \code{\link[BYOM]{hypothesis}}, \code{\link[BYOM:covariance]{lkj}}, \code{\link[BYOM]{mixed}}, \code{\link[BYOM:assess]{model_average}}, \code{\link[BYOM:covariance]{normal}}, \code{\link[BYOM]{plot_chains}}, \code{\link[BYOM]{plot_posterior}}, \code{\link[BYOM]{prior}}, \code{\link[BYOM:prior]{prior_template}}, \code{\link[BYOM]{recovery}}, \code{\link[BYOM:draws]{sample_prior}}, \code{\link[BYOM:recovery]{sbc}}}
+  \item{BYOM}{\code{\link[BYOM]{assess}}, \code{\link[BYOM]{bridge_sampling}}, \code{\link[BYOM:prior]{coefficient}}, \code{\link[BYOM]{coefficient_draws}}, \code{\link[BYOM:assess]{compare}}, \code{\link[BYOM:covariance]{covariance_model}}, \code{\link[BYOM:covariance]{covariance_parameters}}, \code{\link[BYOM:design_matrices]{derive}}, \code{\link[BYOM:sample_mcmc]{diagnostics}}, \code{\link[BYOM]{draws}}, \code{\link[BYOM]{GaussianNoise}}, \code{\link[BYOM:covariance]{half_normal}}, \code{\link[BYOM:covariance]{half_t}}, \code{\link[BYOM]{hmm}}, \code{\link[BYOM:covariance]{huang_wand}}, \code{\link[BYOM]{hypothesis}}, \code{\link[BYOM:covariance]{lkj}}, \code{\link[BYOM]{mixed}}, \code{\link[BYOM:assess]{model_average}}, \code{\link[BYOM:covariance]{normal}}, \code{\link[BYOM]{plot_chains}}, \code{\link[BYOM]{plot_posterior}}, \code{\link[BYOM]{prior}}, \code{\link[BYOM:prior]{prior_template}}, \code{\link[BYOM]{recovery}}, \code{\link[BYOM:draws]{sample_prior}}, \code{\link[BYOM:recovery]{sbc}}, \code{\link[BYOM:hmm]{state_probabilities}}}
 }}
 

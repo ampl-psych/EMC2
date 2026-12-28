@@ -285,13 +285,13 @@ register_feedback <- function(inputs, outputs, file) {
   kernels <- model$trend$kernels
   boundaries <- unlist(lapply(kernels, function(k) c(k$at, k$reset)), use.names = FALSE)
   m <- model$measurement
-  if (!is.null(m)) {
+  if (!is.null(m) || !is.null(model$hmm)) {
     inputs <- c(design$rules$inputs, boundaries, feedback$inputs, model$custom$inputs,
                 unlist(lapply(kernels, `[[`, "cov_names"), use.names = FALSE))
-    if (any(c(m$column, m$name) %in% inputs))
+    if (any(c(m$column, m$name, if (!is.null(model$hmm)) "state") %in% inputs))
       stop("Use the latent predictor in parameter formulas. Trial rules and kernels need separate inputs.")
-    if (any(vapply(model$trend$bases, function(b) b$target_parameter %in% m$parameters, TRUE)))
-      stop("Use trial-level formulas to vary measurement parameters.")
+    if (any(vapply(model$trend$bases, function(b) b$target_parameter %in% c(m$parameters, model$hmm$parameters), TRUE)))
+      stop("Use trial-level formulas to vary measurement and transition parameters.")
   }
   if (any(model$custom$outcomes %in% boundaries)) stop("Use fixed kernel boundaries.")
   fixed <- c("subjects", "trials", "lR", "lM", "RACE", "onset", "component", boundaries, m$columns)
