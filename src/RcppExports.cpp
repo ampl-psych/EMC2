@@ -54,21 +54,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// emc_simulator
-SEXP emc_simulator(Function generate, CharacterVector outcomes, IntegerVector observations, IntegerVector sequence, List order);
-RcppExport SEXP _EMC2_emc_simulator(SEXP generateSEXP, SEXP outcomesSEXP, SEXP observationsSEXP, SEXP sequenceSEXP, SEXP orderSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< Function >::type generate(generateSEXP);
-    Rcpp::traits::input_parameter< CharacterVector >::type outcomes(outcomesSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type observations(observationsSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type sequence(sequenceSEXP);
-    Rcpp::traits::input_parameter< List >::type order(orderSEXP);
-    rcpp_result_gen = Rcpp::wrap(emc_simulator(generate, outcomes, observations, sequence, order));
-    return rcpp_result_gen;
-END_RCPP
-}
 // emc_shared_kernels
 SEXP emc_shared_kernels(DataFrame data, List specification, CharacterVector coefficients, std::vector<int> varying);
 RcppExport SEXP _EMC2_emc_shared_kernels(SEXP dataSEXP, SEXP specificationSEXP, SEXP coefficientsSEXP, SEXP varyingSEXP) {
@@ -122,20 +107,23 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// simulate_parameters
-List simulate_parameters(NumericMatrix candidates, DataFrame data, List specification, List model, Nullable<List> feedback, int rows_per_trial, bool keep_parameters);
-RcppExport SEXP _EMC2_simulate_parameters(SEXP candidatesSEXP, SEXP dataSEXP, SEXP specificationSEXP, SEXP modelSEXP, SEXP feedbackSEXP, SEXP rows_per_trialSEXP, SEXP keep_parametersSEXP) {
+// emc_simulator
+SEXP emc_simulator(List subjects, List specifications, List model, CharacterVector coefficients, IntegerVector counts, IntegerVector sequence, Nullable<List> inputs, bool keep, int cores, double seed);
+RcppExport SEXP _EMC2_emc_simulator(SEXP subjectsSEXP, SEXP specificationsSEXP, SEXP modelSEXP, SEXP coefficientsSEXP, SEXP countsSEXP, SEXP sequenceSEXP, SEXP inputsSEXP, SEXP keepSEXP, SEXP coresSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type candidates(candidatesSEXP);
-    Rcpp::traits::input_parameter< DataFrame >::type data(dataSEXP);
-    Rcpp::traits::input_parameter< List >::type specification(specificationSEXP);
+    Rcpp::traits::input_parameter< List >::type subjects(subjectsSEXP);
+    Rcpp::traits::input_parameter< List >::type specifications(specificationsSEXP);
     Rcpp::traits::input_parameter< List >::type model(modelSEXP);
-    Rcpp::traits::input_parameter< Nullable<List> >::type feedback(feedbackSEXP);
-    Rcpp::traits::input_parameter< int >::type rows_per_trial(rows_per_trialSEXP);
-    Rcpp::traits::input_parameter< bool >::type keep_parameters(keep_parametersSEXP);
-    rcpp_result_gen = Rcpp::wrap(simulate_parameters(candidates, data, specification, model, feedback, rows_per_trial, keep_parameters));
+    Rcpp::traits::input_parameter< CharacterVector >::type coefficients(coefficientsSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type counts(countsSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type sequence(sequenceSEXP);
+    Rcpp::traits::input_parameter< Nullable<List> >::type inputs(inputsSEXP);
+    Rcpp::traits::input_parameter< bool >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    Rcpp::traits::input_parameter< double >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(emc_simulator(subjects, specifications, model, coefficients, counts, sequence, inputs, keep, cores, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -264,76 +252,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// rCDM
-DataFrame rCDM(NumericMatrix pars, Nullable<LogicalVector> ok, double dt, int max_steps);
-RcppExport SEXP _EMC2_rCDM(SEXP parsSEXP, SEXP okSEXP, SEXP dtSEXP, SEXP max_stepsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type pars(parsSEXP);
-    Rcpp::traits::input_parameter< Nullable<LogicalVector> >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< int >::type max_steps(max_stepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(rCDM(pars, ok, dt, max_steps));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rSDM
-DataFrame rSDM(NumericMatrix pars, Nullable<LogicalVector> ok, double dt, int max_steps);
-RcppExport SEXP _EMC2_rSDM(SEXP parsSEXP, SEXP okSEXP, SEXP dtSEXP, SEXP max_stepsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type pars(parsSEXP);
-    Rcpp::traits::input_parameter< Nullable<LogicalVector> >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< int >::type max_steps(max_stepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(rSDM(pars, ok, dt, max_steps));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rPSDM
-DataFrame rPSDM(NumericMatrix pars, Nullable<LogicalVector> ok, double dt, int max_steps);
-RcppExport SEXP _EMC2_rPSDM(SEXP parsSEXP, SEXP okSEXP, SEXP dtSEXP, SEXP max_stepsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type pars(parsSEXP);
-    Rcpp::traits::input_parameter< Nullable<LogicalVector> >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< int >::type max_steps(max_stepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(rPSDM(pars, ok, dt, max_steps));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rPHSDM
-DataFrame rPHSDM(NumericMatrix pars, Nullable<LogicalVector> ok, double dt, int max_steps);
-RcppExport SEXP _EMC2_rPHSDM(SEXP parsSEXP, SEXP okSEXP, SEXP dtSEXP, SEXP max_stepsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type pars(parsSEXP);
-    Rcpp::traits::input_parameter< Nullable<LogicalVector> >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< int >::type max_steps(max_stepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(rPHSDM(pars, ok, dt, max_steps));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rHSDM
-DataFrame rHSDM(NumericMatrix pars, Nullable<LogicalVector> ok, double dt, int max_steps);
-RcppExport SEXP _EMC2_rHSDM(SEXP parsSEXP, SEXP okSEXP, SEXP dtSEXP, SEXP max_stepsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type pars(parsSEXP);
-    Rcpp::traits::input_parameter< Nullable<LogicalVector> >::type ok(okSEXP);
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< int >::type max_steps(max_stepsSEXP);
-    rcpp_result_gen = Rcpp::wrap(rHSDM(pars, ok, dt, max_steps));
-    return rcpp_result_gen;
-END_RCPP
-}
 // replay_trials
 NumericMatrix replay_trials(List plan);
 RcppExport SEXP _EMC2_replay_trials(SEXP planSEXP) {
@@ -350,12 +268,11 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_emc2_build_info", (DL_FUNC) &_EMC2_emc2_build_info, 0},
     {"_EMC2_map_parameters", (DL_FUNC) &_EMC2_map_parameters, 9},
     {"_EMC2_kernel_trajectories", (DL_FUNC) &_EMC2_kernel_trajectories, 4},
-    {"_EMC2_emc_simulator", (DL_FUNC) &_EMC2_emc_simulator, 5},
     {"_EMC2_emc_shared_kernels", (DL_FUNC) &_EMC2_emc_shared_kernels, 4},
     {"_EMC2_emc_likelihood", (DL_FUNC) &_EMC2_emc_likelihood, 4},
     {"_EMC2_emc_likelihood_valid", (DL_FUNC) &_EMC2_emc_likelihood_valid, 1},
     {"_EMC2_emc_mapping", (DL_FUNC) &_EMC2_emc_mapping, 4},
-    {"_EMC2_simulate_parameters", (DL_FUNC) &_EMC2_simulate_parameters, 7},
+    {"_EMC2_emc_simulator", (DL_FUNC) &_EMC2_emc_simulator, 10},
     {"_EMC2_accumulatr_context_valid", (DL_FUNC) &_EMC2_accumulatr_context_valid, 1},
     {"_EMC2_fft_convolve_equiv_cpp", (DL_FUNC) &_EMC2_fft_convolve_equiv_cpp, 3},
     {"_EMC2_compute_gamma_diff_hrf", (DL_FUNC) &_EMC2_compute_gamma_diff_hrf, 9},
@@ -363,11 +280,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_EMC2_compute_time_derivative", (DL_FUNC) &_EMC2_compute_time_derivative, 10},
     {"_EMC2_build_hrf_kernel", (DL_FUNC) &_EMC2_build_hrf_kernel, 10},
     {"_EMC2_construct_design_matrix", (DL_FUNC) &_EMC2_construct_design_matrix, 13},
-    {"_EMC2_rCDM", (DL_FUNC) &_EMC2_rCDM, 4},
-    {"_EMC2_rSDM", (DL_FUNC) &_EMC2_rSDM, 4},
-    {"_EMC2_rPSDM", (DL_FUNC) &_EMC2_rPSDM, 4},
-    {"_EMC2_rPHSDM", (DL_FUNC) &_EMC2_rPHSDM, 4},
-    {"_EMC2_rHSDM", (DL_FUNC) &_EMC2_rHSDM, 4},
     {"_EMC2_replay_trials", (DL_FUNC) &_EMC2_replay_trials, 1},
     {NULL, NULL, 0}
 };

@@ -62,8 +62,8 @@ sampled_pars.emc_joint_prior <- sampled_pars.emc
 #' @param seed Random seed.
 #' @param regenerate Grouping factors to regenerate, e.g. `"subjects"`
 #'   for new participants with the same items or `"item"` for new items.
-#' @param cores Number of workers requested from BYOM. EMC2 simulations use R's
-#'   random number generator on the calling thread.
+#' @param cores Number of workers for independent sequences and draws. A fixed
+#'   seed gives the same results across worker counts.
 #' @param measurements Generate recordings and responses jointly, or condition on the observed recordings.
 #' @param history With `"simulated"`, generated responses and feedback drive
 #'   subsequent learning. With `"observed"`, each response is generated from
@@ -126,8 +126,8 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
 
 .trial_frame <- function(spec, simulated, restore = TRUE) {
   data <- spec$data
-  rows <- rep_len(seq_len(nrow(data)), nrow(simulated))
-  out <- .replace_outcomes(data[rows, , drop = FALSE], simulated, if (restore) spec$restore_order)
+  rows <- vctrs::vec_rep(data, nrow(simulated) %/% nrow(data))
+  out <- .replace_outcomes(rows, simulated, if (restore) spec$restore_order)
   out$postn <- simulated$postn
   rownames(out) <- NULL
   attr(out, "draw_indices") <- attr(simulated, "draw_indices")
@@ -139,11 +139,12 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
   if (!is.null(restore)) {
     n <- length(restore)
     rows <- rep(seq(0L, nrow(simulated)-1L, by = n), each = n) + restore
-    simulated <- simulated[rows, , drop = FALSE]
   }
   for (name in setdiff(names(simulated), c("postn", ".data_index", ".factor", ".observation"))) {
     value <- simulated[[name]]
-    if (is.factor(data[[name]])) value <- factor(value, seq_along(levels(data[[name]])), levels(data[[name]]))
+    if (!is.null(restore)) value <- value[rows]
+    if (is.factor(data[[name]]))
+      value <- structure(as.integer(value), levels = levels(data[[name]]), class = class(data[[name]]))
     data[[name]] <- value
   }
   data

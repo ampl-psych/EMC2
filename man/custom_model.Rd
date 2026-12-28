@@ -37,8 +37,8 @@ A model for \code{\link[=design]{design()}}. Set bounds and constants in \code{\
 Write a log likelihood for one trial. EMC2 supplies the mapped parameters,
 inputs and outcomes in the orders declared here. Each row uses zero-based
 column indices. Factors use one-based level codes. The likelihood must be
-deterministic and safe to call from worker threads. A simulator runs on
-the main thread and can use R's random number generator.
+deterministic and safe to call from worker threads. Simulators run on
+worker threads. Use the supplied random stream for every draw.
 Trial models can compress identical rows. Put any trial index used by
 the likelihood in \code{inputs}. As for built-in models, \code{\link[=make_emc]{make_emc()}} sets
 the log-likelihood floor and the resolution of an outcome named \code{rt}.
@@ -49,15 +49,15 @@ For example, save this code as \code{choice.cpp}.
 \if{html}{\out{<div class="sourceCode cpp">}}\preformatted{double log_likelihood(Row p, Row x, Row y) \{
   return y[0] == 2 ? std::log(p[0]) : std::log1p(-p[0]);
 \}
-void simulate(Row p, Row x, double* y) \{
-  y[0] = R::runif(0, 1) < p[0] ? 2 : 1;
+void simulate(Row p, Row x, double* y, byom::RNG& rng) \{
+  y[0] = byom::uniform(rng) < p[0] ? 2 : 1;
 \}
 }\if{html}{\out{</div>}}
 
 For a model that depends on earlier outcomes, use these signatures.
 
 \if{html}{\out{<div class="sourceCode cpp">}}\preformatted{void log_likelihood(Table p, Table x, Table y, double* logp);
-void simulate(Row p, Row x, Table history, double* y);
+void simulate(Row p, Row x, Table history, double* y, byom::RNG& rng);
 }\if{html}{\out{</div>}}
 
 Write one conditional log likelihood to \code{logp[i]} for each of the \code{y.rows}

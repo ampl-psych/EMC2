@@ -6,6 +6,9 @@
 
 struct AccumulatRBridgePlan {
   struct Binding { int destination, source, length; };
+  struct Constant { int destination, length; double value; };
+  int columns = 0;
+  std::vector<Constant> constants;
   std::vector<Binding> bindings;
   std::vector<int> shifted;
 };

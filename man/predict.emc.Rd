@@ -45,8 +45,8 @@ for new participants with the same items or \code{"item"} for new items.}
 
 \item{seed}{Random seed.}
 
-\item{cores}{Number of workers requested from BYOM. EMC2 simulations use R's
-random number generator on the calling thread.}
+\item{cores}{Number of workers for independent sequences and draws. A fixed
+seed gives the same results across worker counts.}
 
 \item{history}{With \code{"simulated"}, generated responses and feedback drive
 subsequent learning. With \code{"observed"}, each response is generated from

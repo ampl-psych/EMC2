@@ -16,7 +16,8 @@ make_data(
   feedback = NULL,
   history = c("simulated", "observed"),
   adaptive = history == "simulated",
-  measurements = c("simulated", "observed")
+  measurements = c("simulated", "observed"),
+  cores = 1L
 )
 }
 \arguments{
@@ -53,6 +54,8 @@ simulated history to replay the recorded experimental schedule.}
 
 \item{measurements}{Generate a new recording and response together, or
 condition the response on the observed recording.}
+
+\item{cores}{Number of workers for independent participant sequences.}
 }
 \value{
 A data frame of simulated observations.

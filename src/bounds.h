@@ -10,6 +10,10 @@ struct BoundSpec {
   bool has_exception;
   double exception_val;
   std::vector<std::vector<int>> groups;
+
+  bool allows(double x) const {
+    return (x > min_val && x < max_val) || (has_exception && x == exception_val);
+  }
 };
 
 std::vector<BoundSpec> prepare_bounds(const std::vector<std::string>&, const Rcpp::List&);

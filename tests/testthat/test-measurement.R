@@ -42,7 +42,7 @@ test_that("simulation draws a shared signal before generating responses", {
               factors = list(subjects = 1), Rlevels = c("A", "B"), model = LNR,
               measurements = list(z = GaussianNoise("EEG")), report_p_vector = FALSE)
   p <- c(m = -.1, m_z = .4, z.mean = .2, z.sd = log(sqrt(.7)))
-  out <- make_data(p, d, n_trials = 4000, return_trialwise_parameters = TRUE)
+  out <- make_data(p, d, n_trials = 16000, return_trialwise_parameters = TRUE)
   a <- attr(out, "trialwise_parameters")
   z <- a[seq(1, nrow(a), 2), "z"]
   expect_equal(a[, "m"], rep(-.1 + .4 * z, each = 2))
@@ -64,6 +64,8 @@ test_that("recovery rebuilds the mapping using simulated recordings", {
   recovery(m, truth = c(.1, .8, .25, log(.5)), iterations = 18, chains = 2,
            warmup = 12, adapt = 12, rhat = NULL, samples_folder = folder, seed = 44)
   r <- BYOM::read_replication(m, folder, 1)
+  saved <- unserialize(serialize(r$fit, NULL))
+  expect_identical(saved$likelihoods[[1]]$rebuild()$observations, r$fit$likelihoods[[1]]$observations)
   expect_equal(r$data$EEG[1], .5)
   expect_true(all(r$data$EEG[-1] != .5))
   mapped <- draws(r$truth, "fixed", "natural")[,,,"m"]

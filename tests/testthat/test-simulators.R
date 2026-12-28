@@ -107,13 +107,9 @@ for (name in names(circular_parameters)) {
   test_that(paste(name, "simulator agrees with direction and RT probabilities"), {
     withr::local_seed(123, .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion")
     centre <- circular_parameters[[name]]
-    # Shorter diffusion times and a doubled time step keep these checks inexpensive.
+    # Shorter diffusion times keep these checks inexpensive.
     centre[c("v", "a", "sv")] <- log(c(2, .4, .4))
     des <- circular_design(name)
-    model <- des$model()
-    simulate <- get(paste0("r", name), asNamespace("EMC2"))
-    model$rfun <- function(data = NULL, pars) simulate(pars, attr(pars, "ok"), dt = 2e-5)
-    des$model <- function() model
     dat <- make_data(centre, des, n_trials = n)
     dimension <- c(CDM = 2, SDM = 3, HSDM = 4, PSDM = 3, PHSDM = 4)[[name]]
     projected <- name %in% c("PSDM", "PHSDM")

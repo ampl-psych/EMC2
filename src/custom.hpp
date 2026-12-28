@@ -35,17 +35,18 @@ inline NativeEvaluator custom_likelihood(Rcpp::List spec, const Rcpp::DataFrame&
     if (model.sequence) {
         std::vector<int> scored;
         if (data.hasAttribute("scored")) scored = Rcpp::as<std::vector<int>>(data.attr("scored"));
-        std::vector<double> scores(scored.empty() ? 0 : n);
-        return [=](const byom::Mat& p, std::vector<int>& valid, bool all, std::vector<double>& result) mutable {
-            auto& logp = scored.empty() ? result : scores;
+        return [=](const byom::Mat& p, std::vector<int>& valid, bool all, std::vector<double>& result) {
+            if (!scored.empty()) result.resize(n);
             int rows = n;
             if (!all) {
                 rows = std::find(valid.begin(), valid.end(), 0) - valid.begin();
-                std::fill(logp.begin() + rows, logp.end(), -INFINITY);
+                std::fill(result.begin() + rows, result.end(), -INFINITY);
             }
             if (rows) model.sequence({p.data(),rows,n}, {x->data(),rows,n},
-                                     {y->data(),rows,n}, logp.data());
-            for (int i = 0; i < int(scored.size()); ++i) result[i] = logp[scored[i]-1];
+                                     {y->data(),rows,n}, result.data());
+            // Selected trials are in order, so the scores compact in place.
+            for (int i = 0; i < int(scored.size()); ++i) result[i] = result[scored[i]-1];
+            if (!scored.empty()) result.resize(scored.size());
         };
     }
     return [=](const byom::Mat& p, std::vector<int>& valid, bool all, std::vector<double>& result) {
@@ -69,16 +70,15 @@ inline TrialGenerator custom_simulator(Rcpp::List spec, const Rcpp::DataFrame& d
     }
     int levels = generator.responses.size();
     std::vector<double> y(generator.ranks + generator.continuous.size());
-    if (model.conditional) generator.history = std::make_shared<byom::Mat>(n, y.size());
-    auto history = generator.history;
-    generator.draw = [=](const byom::Mat& p, int i, std::vector<int>& choice,
-                         std::vector<double>& values) mutable {
+    if (model.conditional) generator.history.resize(n, y.size());
+    generator.draw = [=](TrialGenerator& g, const byom::Mat& p, int i, std::vector<int>& choice,
+                         std::vector<double>& values, byom::RNG& rng) mutable {
         const Row parameters{p.data(),1,i}, inputs{x->data()+i,n,i};
-        if (history) model.conditional(parameters, inputs, {history->data(), i, n}, y.data());
-        else model.simulate(parameters, inputs, y.data());
+        if (model.conditional) model.conditional(parameters, inputs, {g.history.data(), i, n}, y.data(), rng);
+        else model.simulate(parameters, inputs, y.data(), rng);
         if (!choice.empty()) {
             if (!(y[0] >= 1 && y[0] <= levels && y[0] == std::floor(y[0])))
-                Rcpp::stop("Custom simulator returned an invalid response at trial %d", i+1);
+                throw std::domain_error("Custom simulator returned an invalid response at trial " + std::to_string(i+1));
             choice[0] = int(y[0]);
         }
         std::copy(y.begin()+choice.size(), y.end(), values.begin());

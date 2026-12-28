@@ -24,15 +24,25 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
     Rcpp::stop("AccumulatR bridge dimensions do not match the parameter table");
   }
 
-  std::vector<AccumulatRBridgePlan::Binding> bindings;
+  AccumulatRBridgePlan result;
+  result.columns = runtime.ncol();
+  auto& bindings = result.bindings;
+  auto& constants = result.constants;
   std::vector<unsigned char> used;
   if (!bound_all_racers) used.resize(plan.output_count() * plan.output_names.size());
   for (int col = 0; col < runtime.ncol(); ++col) {
     for (int row = 0; row < runtime.nrow(); ++row) {
       Rcpp::String source = sources(row, col);
-      if (source == NA_STRING) continue;
-      const int column = parameter_index(plan.output_names, source.get_cstring());
       const int destination = row + runtime.nrow() * col;
+      if (source == NA_STRING) {
+        const double value = runtime(row, col);
+        if (!constants.empty() && constants.back().destination + constants.back().length == destination &&
+            constants.back().value == value)
+          ++constants.back().length;
+        else constants.push_back({destination, 1, value});
+        continue;
+      }
+      const int column = parameter_index(plan.output_names, source.get_cstring());
       const int source_index = row + runtime.nrow() * column;
       if (!bound_all_racers) used[source_index] = 1;
       if (!bindings.empty() &&
@@ -45,7 +55,7 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
     }
   }
   // EMC2's named races bound every option, including inactive ones.
-  if (bound_all_racers) return {std::move(bindings), {}};
+  if (bound_all_racers) return result;
   for (auto& bound : bounds) {
     const int offset = runtime.nrow() * bound.col_idx;
     for (auto& group : bound.groups)
@@ -57,7 +67,8 @@ AccumulatRBridgePlan prepare_accumulatr_bridge(
   }
   bounds.erase(std::remove_if(bounds.begin(), bounds.end(),
     [](const auto& bound) { return bound.groups.empty(); }), bounds.end());
-  return {std::move(bindings), as<std::vector<int>>(bridge["shifted"])};
+  result.shifted = as<std::vector<int>>(bridge["shifted"]);
+  return result;
 }
 
 void fill_accumulatr_runtime_parameters(
@@ -230,7 +241,7 @@ NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFra
     if (std::find(selected.begin(), selected.end(), -1) != selected.end())
       stop("Each choice trial needs a response");
     return [probit = type == "MULTINOMIAL_PROBIT", utility_column, selected, responses, trials]
-      (const byom::Mat& pars, std::vector<int>& valid, bool all_valid, std::vector<double>& ll) mutable {
+      (const byom::Mat& pars, std::vector<int>& valid, bool all_valid, std::vector<double>& ll) {
       if (!all_valid) trial_bounds(valid, responses);
       for (int trial = 0; trial < trials; ++trial) {
         const int base = trial * responses;

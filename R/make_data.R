@@ -25,13 +25,14 @@
 #'   responses and feedback. Observed history requires recorded trials.
 #' @param adaptive Regenerate adaptive trial variables. Use `FALSE` with
 #'   simulated history to replay the recorded experimental schedule.
+#' @param cores Number of workers for independent participant sequences.
 #' @return A data frame of simulated observations.
 #' @export
 make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
                       expand = 1L, functions = NULL, covariates = NULL,
                       return_trialwise_parameters = FALSE, feedback = NULL,
                       history = c("simulated", "observed"), adaptive = history == "simulated",
-                      measurements = c("simulated", "observed")) {
+                      measurements = c("simulated", "observed"), cores = 1L) {
   measurements <- match.arg(measurements)
   history <- match.arg(history)
   units <- NULL
@@ -75,40 +76,48 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   ids <- if (is.null(units)) rownames(parameters) else names(units)
   subjects <- .prepare_simulation(design, model, data, ids,
                                   n_trials, expand, functions, covariates, history, adaptive, feedback)
-  model$custom <- .custom_provider(model)
-  simulated <- lapply(names(subjects), function(subject) {
-    unit <- units[[subject]]
-    rows <- if (is.null(unit)) subject else unique(unit)
-    if (!is.null(unit) && expand > 1L) unit <- rep(unit, expand)
-    generate <- .subject_simulator(subjects[[subject]], model, feedback, return_trialwise_parameters,
-                                   trial_unit = unit, measurements = measurements)
-    generate(parameters[rows, , drop = FALSE])[[1L]]
+  coefficients <- attr(subjects[[1L]], "sampled_p_names")
+  inputs <- lapply(names(subjects), function(subject) {
+    rows <- if (is.null(units)) subject else unique(units[[subject]])
+    parameters[rows, coefficients, drop = FALSE]
   })
-  out <- do.call(rbind, simulated)
-  rownames(out) <- NULL
+  if (!is.null(units) && expand > 1L) units <- lapply(units, rep, times = expand)
+  native <- .simulation_plan(subjects, model, feedback, measurements, coefficients, units,
+                             inputs = inputs, keep = return_trialwise_parameters, cores = cores)
+  internal <- c("lR", "lM", "winner", "racer", if (!is.null(model$ss_info)) c("component", "onset"))
+  template <- lapply(subjects, function(rows) {
+    first <- seq.int(1L, nrow(rows), by = .rows_per_trial(rows))
+    list2DF(lapply(rows[setdiff(names(rows), internal)], `[`, first))
+  })
+  out <- do.call(vctrs::vec_rbind, unname(template))
+  y <- do.call(rbind, native)
+  for (name in colnames(y)) out[[name]] <- y[, name]
+  labels <- attr(native[[1L]], "responses")
+  if (length(labels)) for (name in grep("^R[0-9]*$", colnames(y), value = TRUE))
+    out[[name]] <- structure(as.integer(out[[name]]), levels = labels, class = "factor")
+  components <- attr(native[[1L]], "components")
+  if (length(components) && "component" %in% colnames(y))
+    out$component <- structure(as.integer(out$component), levels = components, class = "factor")
+  if (is_choice_only_model_type(model)) out$rt <- NULL
   attr(out, "p_vector") <- parameters
-  if (return_trialwise_parameters)
-    attr(out, "trialwise_parameters") <- do.call(rbind, lapply(simulated, attr, "trialwise_parameters"))
-  if (return_trialwise_parameters && .feedback_mode(model, feedback))
-    attr(out, "trialwise_feedback") <- do.call(rbind, lapply(simulated, attr, "trialwise_feedback"))
+  if (return_trialwise_parameters) {
+    attr(out, "trialwise_parameters") <- do.call(rbind, lapply(native, attr, "parameters"))
+    if (!is.null(feedback))
+      attr(out, "trialwise_feedback") <- do.call(rbind, lapply(native, attr, "feedback"))
+  }
   out
 }
 
-.subject_simulator <- function(rows, model, feedback, keep_parameters = FALSE, outcomes = NULL,
-                               trial_unit = NULL, measurements = "simulated") {
+.simulation_spec <- function(rows, model, feedback, measurements, unit, grouped) {
   rules <- attr(rows, "rules")
-  if (!is.null(trial_unit)) trial_unit <- trial_unit - trial_unit[1L]
   dynamic <- !isTRUE(attr(rows, "observed")) && (length(rules) || .feedback_mode(model, feedback))
   measured <- measurements == "observed"
   if (!is.null(model$measurement)) BYOM::check_measurement(model$measurement, rows, measured)
-  batch <- is.null(trial_unit) && !dynamic && is.null(model$measurement) && is.null(model$hmm)
-  if (!is.null(model$rfun) && batch) return(function(candidates) {
-    mapped <- mapped_parameters(candidates, rows, model)
-    lapply(mapped, function(p) .simulate_subject(rows, p, model, keep_parameters, outcomes))
-  })
   block <- .rows_per_trial(rows)
-  spec <- list(designs = get_designs_expanded(rows), batch = batch, rules = rules %||% list(),
-    trial_unit = trial_unit, dynamic = dynamic, block = block,
+  spec <- list(designs = get_designs_expanded(rows), rules = rules %||% list(),
+    trial_unit = if (length(unit)) match(unit, unique(unit)) - 1L,
+    position = if (grouped && length(unit)) order(order(unit)) - 1L,
+    dynamic = dynamic, block = block,
     hmm = model$hmm, sequence = attr(rows, "sequence"),
     measurement = model$measurement, condition_measurement = measured,
     observed = isTRUE(attr(rows, "observed")),
@@ -125,40 +134,24 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     })
     feedback$data <- matrix(unlist(values, use.names = FALSE), nrow(rows), length(values))
     feedback$pointer <- .native_pointer(feedback$source, "feedback_pointer")
+    spec$feedback <- feedback
   }
-  coefficients <- attr(rows, "sampled_p_names")
-  first <- seq.int(1L, nrow(rows), by = block)
-  if (is.null(outcomes)) {
-    internal <- c("lR", "lM", "winner", "racer", if (!is.null(model$ss_info)) c("component", "onset"))
-    template <- as.data.frame(as.list(rows[first, setdiff(names(rows), internal), drop = FALSE]))
+  spec
+}
+
+.simulation_plan <- function(subjects, model, feedback, measurements, coefficients, units = NULL,
+                             counts = integer(), sequence = integer(), index = NULL, inputs = NULL,
+                             keep = FALSE, cores = 1L) {
+  direct <- !is.null(inputs)
+  specs <- lapply(names(subjects), function(id)
+    .simulation_spec(subjects[[id]], model, feedback, measurements, units[[id]], !direct))
+  model$custom <- .custom_provider(model)
+  if (!is.null(index)) {
+    subjects <- subjects[index]
+    specs <- specs[index]
   }
-  function(candidates) {
-    if (!identical(colnames(candidates), coefficients))
-      candidates <- candidates[, coefficients, drop = FALSE]
-    native <- simulate_parameters(candidates, rows, spec, model, feedback, block, keep_parameters)
-    labels <- attr(native, "responses")
-    lapply(native, function(x) {
-      out <- if (is.null(outcomes)) template else list()
-      for (rank in seq_len(ncol(x$response))) {
-        suffix <- if (rank == 1L) "" else as.character(rank)
-        code <- x$response[, rank]
-        out[[paste0("R", suffix)]] <- if (is.null(outcomes)) factor(code, seq_along(labels), labels) else code
-      }
-      for (name in colnames(x$continuous)) out[[name]] <- x$continuous[, name]
-      for (name in colnames(x$feedback)) out[[name]] <- x$feedback[first, name]
-      for (name in colnames(x$variables)) out[[name]] <- x$variables[, name]
-      if (!is.null(x$measurement)) out[[model$measurement$column]] <- x$measurement
-      if (!is.null(outcomes)) return(out[outcomes])
-      if (is.null(model$ss_info) && identical(model$type, "AccumulatR") && length(attr(native, "components")) > 1L)
-        out$component <- factor(x$component, seq_along(attr(native, "components")), attr(native, "components"))
-      if (is_choice_only_model_type(model)) out$rt <- NULL
-      if (keep_parameters) {
-        attr(out, "trialwise_parameters") <- x$parameters
-        attr(out, "trialwise_feedback") <- x$feedback
-      }
-      out
-    })
-  }
+  emc_simulator(subjects, specs, model, coefficients, counts, sequence,
+                inputs, keep, cores, if (direct) sample.int(.Machine$integer.max, 1L) else 0)
 }
 
 .prepare_simulation <- function(design, model, data, subjects, n_trials = NULL,
@@ -262,27 +255,6 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
   subjects
 }
 
-.simulate_subject <- function(rows, pars, model, return_trialwise_parameters, outcomes) {
-  if (any(!attr(pars, "ok")))
-    stop("Mapped parameters fall outside model bounds for participant ", as.character(rows$subjects[1L]))
-  if (return_trialwise_parameters) trialwise <- pars
-  use <- attr(rows, "likelihood_trials")
-  if (grepl("MRI", model$type)) {
-    response <- setdiff(names(rows), c("subjects", "run", "time", "trials"))
-    fixed <- if (!is.null(use) && model$c_name == "MRI_AR1") ifelse(use, NA_real_, rows[[response]])
-    y <- if (is.null(fixed)) model$rfun(pars, rows$run) else model$rfun(pars, rows$run, fixed)
-    outcome <- setNames(data.frame(y), response)
-  } else {
-    outcome <- model$rfun(rows, pars)
-  }
-  if (!is.null(use)) for (name in names(outcome)) outcome[[name]][!use] <- rows[[name]][!use]
-  if (!is.null(outcomes)) return(outcome[outcomes])
-  rows <- as.data.frame(as.list(rows))
-  for (name in names(outcome)) rows[[name]] <- outcome[[name]]
-  if (return_trialwise_parameters) attr(rows, "trialwise_parameters") <- trialwise
-  rows
-}
-
 # BYOM selects complete joint draws. Compile the trial layout once per prediction
 # or calibration study, including when the model has been read from disk.
 .simulator_factory <- function(spec, history = "simulated", adaptive = history == "simulated",
@@ -303,31 +275,10 @@ make_data <- function(parameters, design = NULL, n_trials = NULL, data = NULL,
     prepared <- .prepare_simulation(spec$design, model, data, levels(data$subjects),
                                     history = history, adaptive = adaptive, feedback = feedback,
                                     likelihood_trials = use, units = if (!shared) spec$units)
-    outcomes <- if (!is.null(model$custom)) model$custom$outcomes else if (grepl("MRI", model$type)) {
-      setdiff(names(data), c("subjects", "run", "time", "trials"))
-    } else if (length(model$angles)) c("rt", names(model$angles))
-    else if (is_choice_only_model_type(model)) "R" else names(data)[.response_column(names(data))]
-    rules <- attr(prepared[[1L]], "rules")
-    outcomes <- unique(c(outcomes, model$measurement$column, feedback$outputs, .rule_outputs(rules)))
-    model$custom <- .custom_provider(model)
-    sequence <- integer()
-    if (shared) {
-      # Units are numbered in order of first appearance within each participant.
-      sequence <- as.integer(data$subjects[!duplicated(spec$units)]) - 1L
-      units <- split(as.integer(spec$units), data$subjects)
-      generators <- Map(function(rows, unit)
-        .subject_simulator(rows, model, feedback, outcomes = outcomes, trial_unit = unit, measurements = measurements), prepared, units)
-    } else generators <- lapply(prepared, .subject_simulator, model, feedback, outcomes = outcomes, measurements = measurements)
-    generate <- function(f, candidates) {
-      colnames(candidates) <- spec$coefficients
-      generators[[f]](candidates)
-    }
-    counts <- tabulate(spec$units)
-    if (joint) {
-      index <- spec$local
-      generators <- generators[index]
-      counts <- tabulate(spec$index[data$subjects], length(index))
-    }
-    emc_simulator(generate, outcomes, counts, sequence, if (shared) lapply(units, order) else list())
+    units <- if (shared) split(as.integer(spec$units), data$subjects)
+    sequence <- if (shared) as.integer(data$subjects[!duplicated(spec$units)]) - 1L else integer()
+    counts <- if (joint) tabulate(spec$index[data$subjects], length(spec$local)) else tabulate(spec$units)
+    .simulation_plan(prepared, model, feedback, measurements, spec$coefficients, units,
+                     counts, sequence, if (joint) spec$local)
   }
 }

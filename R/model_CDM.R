@@ -44,9 +44,7 @@ CDM <- function(){
         sv   = c(0, 2)
       ),
       exception = c(sv = 0, t0 = 0)
-    ),
-    # Random function: directly call rCDM with per-trial parameters
-    rfun = function(data = NULL, pars) rCDM(pars, attr(pars, "ok"))
+    )
   )
 }
 
@@ -108,8 +106,7 @@ SDM <- function() {
         sv = c(0, 2)
       ),
       exception = c(sv = 0, t0 = 0)
-    ),
-    rfun = function(data = NULL, pars) rSDM(pars, attr(pars, "ok"))
+    )
   )
 }
 
@@ -175,8 +172,7 @@ HSDM <- function() {
         sv = c(0, 2)
       ),
       exception = c(sv = 0, t0 = 0)
-    ),
-    rfun = function(data = NULL, pars) rHSDM(pars, attr(pars, "ok"))
+    )
   )
 }
 
@@ -234,8 +230,7 @@ PSDM <- function() {
         sv = c(0, 2)
       ),
       exception = c(sv = 0, t0 = 0)
-    ),
-    rfun = function(data = NULL, pars) rPSDM(pars, attr(pars, "ok"))
+    )
   )
 }
 
@@ -297,7 +292,6 @@ PHSDM <- function() {
         sv = c(0, 2)
       ),
       exception = c(sv = 0, t0 = 0)
-    ),
-    rfun = function(data = NULL, pars) rPHSDM(pars, attr(pars, "ok"))
+    )
   )
 }

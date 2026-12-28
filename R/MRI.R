@@ -637,11 +637,7 @@ MRI <- function(){
       c_name = "MRI",
       p_types=c("beta" = 0, "sd" = log(1)),
       transform=list(func=c(beta = "identity", sd = "exp")),
-      bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf))),
-      rfun = function(pars, run) {
-        m <- ncol(pars)
-        rowSums(pars[, -m, drop = FALSE]) + rnorm(nrow(pars), sd = pars[, m])
-      }
+      bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf)))
     )
   )
 }
@@ -673,23 +669,7 @@ MRI_AR1 <- function(){
       p_types=c("beta" = 0, "rho" = pnorm(0.001), "sd" = log(1)),
       transform=list(func=c(beta = "identity",  rho = "pnorm", sd = "exp")),
       bound=list(minmax=cbind(beta=c(-Inf,Inf),sd=c(0.001,Inf), rho = c(0.0001, 1)),
-                 exception=c(rho=0)),
-      rfun = function(pars, run, fixed = NULL) {
-        m <- ncol(pars)
-        rho <- pars[, m - 1L]
-        # Each run starts with a draw from the stationary distribution.
-        rho[1L] <- 0
-        if (!is.null(run)) rho[which(run[-1L] != run[-length(run)]) + 1L] <- 0
-        noise <- rnorm(nrow(pars), sd = pars[, m] * sqrt(1 - rho^2))
-        mu <- rowSums(pars[, seq_len(m - 2L), drop = FALSE])
-        if (!is.null(fixed)) {
-          given <- !is.na(fixed)
-          noise[given] <- fixed[given] - mu[given]
-          rho[given] <- 0
-        }
-        for (i in which(rho != 0)) noise[i] <- noise[i] + rho[i] * noise[i - 1L]
-        mu + noise
-      }
+                 exception=c(rho=0))
     )
   )
 }

@@ -37,18 +37,14 @@ bool check_bounds(const byom::Mat& parameters, const std::vector<BoundSpec>& bou
   int all_valid = 1;
   for (const auto& bound : bounds) {
     const double* column = parameters.col(bound.col_idx).data();
-    auto allowed = [&](double x) {
-      return (x > bound.min_val && x < bound.max_val) ||
-             (bound.has_exception && x == bound.exception_val);
-    };
     if (bound.groups.size() == valid.size()) {
       for (int row = 0; row < int(valid.size()); ++row) {
-        const int ok = allowed(column[row]);
+        const int ok = bound.allows(column[row]);
         valid[row] &= ok;
         all_valid &= ok;
       }
     } else for (const auto& group : bound.groups) {
-      if (!allowed(column[group.front()])) {
+      if (!bound.allows(column[group.front()])) {
         for (int row : group) valid[row] = 0;
         all_valid = 0;
       }

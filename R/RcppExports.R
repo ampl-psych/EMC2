@@ -13,10 +13,6 @@ kernel_trajectories <- function(candidates, data, specification, level) {
     .Call(`_EMC2_kernel_trajectories`, candidates, data, specification, level)
 }
 
-emc_simulator <- function(generate, outcomes, observations, sequence, order) {
-    .Call(`_EMC2_emc_simulator`, generate, outcomes, observations, sequence, order)
-}
-
 emc_shared_kernels <- function(data, specification, coefficients, varying) {
     .Call(`_EMC2_emc_shared_kernels`, data, specification, coefficients, varying)
 }
@@ -33,8 +29,8 @@ emc_mapping <- function(data, specifications, coefficients, rows) {
     .Call(`_EMC2_emc_mapping`, data, specifications, coefficients, rows)
 }
 
-simulate_parameters <- function(candidates, data, specification, model, feedback, rows_per_trial, keep_parameters) {
-    .Call(`_EMC2_simulate_parameters`, candidates, data, specification, model, feedback, rows_per_trial, keep_parameters)
+emc_simulator <- function(subjects, specifications, model, coefficients, counts, sequence, inputs = NULL, keep = FALSE, cores = 1L, seed = 0) {
+    .Call(`_EMC2_emc_simulator`, subjects, specifications, model, coefficients, counts, sequence, inputs, keep, cores, seed)
 }
 
 accumulatr_context_valid <- function(context) {
@@ -63,26 +59,6 @@ build_hrf_kernel <- function(has_derivative, tr, oversampling, time_length, onse
 
 construct_design_matrix <- function(frame_times, events, has_derivative, min_onset, oversampling, time_length, onset, delay, undershoot, dispersion, u_dispersion, ratio, add_intercept) {
     .Call(`_EMC2_construct_design_matrix`, frame_times, events, has_derivative, min_onset, oversampling, time_length, onset, delay, undershoot, dispersion, u_dispersion, ratio, add_intercept)
-}
-
-rCDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
-    .Call(`_EMC2_rCDM`, pars, ok, dt, max_steps)
-}
-
-rSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
-    .Call(`_EMC2_rSDM`, pars, ok, dt, max_steps)
-}
-
-rPSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
-    .Call(`_EMC2_rPSDM`, pars, ok, dt, max_steps)
-}
-
-rPHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
-    .Call(`_EMC2_rPHSDM`, pars, ok, dt, max_steps)
-}
-
-rHSDM <- function(pars, ok = NULL, dt = 1e-5, max_steps = 100000000L) {
-    .Call(`_EMC2_rHSDM`, pars, ok, dt, max_steps)
 }
 
 replay_trials <- function(plan) {
