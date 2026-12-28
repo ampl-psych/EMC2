@@ -12,6 +12,7 @@ struct TrialGenerator {
     std::shared_ptr<byom::Mat> history;
     std::function<int(const byom::Mat&, int, std::vector<int>&, std::vector<double>&)> draw;
 };
+void prepare_ddm_simulator(TrialGenerator&);
 TrialGenerator circular_simulator(const Rcpp::CharacterVector& angles, bool projected,
                                    const std::function<int(const std::string&)>& column);
 TrialGenerator prepare_simulator(const Rcpp::List&, const Rcpp::DataFrame&,

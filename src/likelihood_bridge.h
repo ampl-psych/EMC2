@@ -19,6 +19,8 @@ void prepare_accumulatr_trial_ok(const std::vector<int>& row_ok,
     int rows_per_trial, std::vector<int>& trial_ok);
 
 using NativeEvaluator = std::function<void(ParamTable&, std::vector<int>&, bool, std::vector<double>&)>;
-NativeEvaluator prepare_ddm(const Rcpp::DataFrame&, const std::vector<BoundSpec>&);
+using DDMEvaluator = std::function<void(const ParameterMatrix&, const std::vector<int>&,
+                                        std::vector<double>&, double*)>;
+DDMEvaluator prepare_ddm(const Rcpp::DataFrame&, const std::vector<BoundSpec>&);
 NativeEvaluator prepare_native_likelihood(const std::string&, const Rcpp::DataFrame&,
-                                          const ParamTable&, const std::vector<BoundSpec>&);
+                                          const ParamTable&);

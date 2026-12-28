@@ -176,14 +176,18 @@ public:
 // Each worker processes one factor at a time.
 struct RaceScratch {
   std::unique_ptr<accumulatr::LikelihoodWorkspace, void (*)(accumulatr::LikelihoodWorkspace*)> workspace;
-  byom::Mat runtime_gradient, parameter_gradient;
-  byom::Vec gradient;
+  byom::Mat runtime_gradient;
 
   RaceScratch(const accumulatr::LikelihoodAPI& api, const accumulatr::PreparedLikelihood* plan)
     : workspace(api.workspace(plan), api.destroy_workspace) {}
 };
 using RaceWorkers = std::vector<RaceScratch>;
 using RaceContexts = std::map<SEXP, std::shared_ptr<RaceWorkers>>;
+
+struct GradientScratch {
+  byom::Mat seed;
+  byom::Vec coefficients;
+};
 
 class PreparedLikelihood {
   struct Worker {
@@ -201,8 +205,9 @@ class PreparedLikelihood {
       : mapping(other.mapping), row_ok(other.row_ok), native(other.native),
         runtime(other.runtime), trial_ok(other.trial_ok), trial_loglik(other.trial_loglik) {}
   };
-  int rows_, rows_per_trial_ = 0, batch_threads_ = 1;
+  int rows_, rows_per_trial_ = 1, batch_threads_ = 1;
   double min_ll_;
+  DDMEvaluator ddm_;
   AccumulatRBridgePlan bridge_;
   std::vector<int> trial_counts_, weight_columns_;
   const accumulatr::LikelihoodAPI* accumulatr_ = nullptr;
@@ -254,9 +259,11 @@ public:
       if (!pool) pool = std::make_shared<RaceWorkers>();
       race_workers_ = pool;
       prepare_race(1);
+    } else if (type == "DDM") {
+      ddm_ = prepare_ddm(data, *worker.mapping.bounds);
     } else {
       worker.native = type == "CUSTOM" ? emc2::custom_likelihood(specification["custom"], data)
-        : prepare_native_likelihood(type, data, worker.mapping.parameters, *worker.mapping.bounds);
+        : prepare_native_likelihood(type, data, worker.mapping.parameters);
     }
     worker.trial_loglik.resize(trial_counts_.size());
   }
@@ -270,13 +277,15 @@ public:
       workers_.emplace_back(new Worker(*workers_[0]));
   }
 
-  bool differentiable() const { return accumulatr_ && workers_[0]->mapping.differentiable(); }
+  bool differentiable() const { return (accumulatr_ || ddm_) && workers_[0]->mapping.differentiable(); }
 
   template<bool Gradient = false, class Derived>
-  double evaluate(const Eigen::MatrixBase<Derived>& candidate, int index) {
+  double evaluate(const Eigen::MatrixBase<Derived>& candidate, int index, GradientScratch* grad = nullptr) {
     auto& worker = *workers_[index];
     auto& mapping = worker.mapping;
     mapping.evaluate(candidate);
+    if constexpr (Gradient)
+      grad->seed.setZero(mapping.parameters.base.nrow(), mapping.parameters.base.ncol());
     if (accumulatr_) {
       bool all_valid = check_bounds(mapping.parameters, bridge_.active_bounds, worker.row_ok);
       fill_accumulatr_runtime_parameters(mapping.parameters, bridge_, worker.runtime);
@@ -299,41 +308,42 @@ public:
         accumulatr_->evaluate_gradient(race_.get(), scratch.workspace.get(), worker.runtime.begin(),
           ok, worker.trial_loglik.data(), g.data());
         // Undo the location shift and gather repeated racer bindings before
-        // reversing the design. Apply the same trial floor as the value pass.
+        // reversing the design.
         for (int row : bridge_.shifted) g(row, 1) -= g(row, 2);
-        for (int i = 0; i < int(trial_counts_.size()); ++i) {
-          auto rows = g.middleRows(i * rows_per_trial_, rows_per_trial_);
-          if (!(worker.trial_loglik[i] > min_ll_)) rows.setZero();
-          else if (trial_counts_[i] != 1) rows *= trial_counts_[i];
-        }
-        auto& seed = scratch.parameter_gradient;
-        seed.setZero(mapping.parameters.base.nrow(), mapping.parameters.base.ncol());
         for (const auto& b : bridge_.bindings)
           for (int j = 0; j < b.length; ++j)
-            seed.data()[b.source + j] += g.data()[b.destination + j];
-        mapping.pullback(seed.data(), scratch.gradient);
+            grad->seed.data()[b.source + j] += g.data()[b.destination + j];
       } else {
         accumulatr_->evaluate(race_.get(), scratch.workspace.get(), worker.runtime.begin(),
           ok, worker.trial_loglik.data());
       }
     } else {
       const bool valid = check_bounds(mapping.parameters, *mapping.bounds, worker.row_ok);
-      worker.native(mapping.parameters, worker.row_ok, valid, worker.trial_loglik);
+      if (ddm_)
+        ddm_(mapping.parameters.base, worker.row_ok, worker.trial_loglik, Gradient ? grad->seed.data() : nullptr);
+      else
+        worker.native(mapping.parameters, worker.row_ok, valid, worker.trial_loglik);
     }
     double result = 0;
     for (int i = 0; i < static_cast<int>(trial_counts_.size()); ++i) {
       double& value = worker.trial_loglik[i];
       if (!std::isfinite(value) || value < min_ll_) value = min_ll_;
+      if constexpr (Gradient) {
+        auto rows = grad->seed.middleRows(i * rows_per_trial_, rows_per_trial_);
+        if (value == min_ll_) rows.setZero();
+        else if (trial_counts_[i] != 1) rows *= trial_counts_[i];
+      }
       result += trial_counts_[i] * value;
     }
+    if constexpr (Gradient) mapping.pullback(grad->seed.data(), grad->coefficients);
     return result;
   }
 
-  byom::Vec gradient(const byom::Mat& candidates, int index, byom::Mat& gradient) {
+  byom::Vec gradient(const byom::Mat& candidates, int index, byom::Mat& gradient, GradientScratch& grad) {
     byom::Vec values(candidates.rows());
     for (int i = 0; i < candidates.rows(); ++i) {
-      values[i] = evaluate<true>(candidates.row(i).transpose(), index);
-      gradient.row(i) = (*race_workers_)[index].gradient.head(candidates.cols()).transpose();
+      values[i] = evaluate<true>(candidates.row(i).transpose(), index, &grad);
+      gradient.row(i) = grad.coefficients.head(candidates.cols()).transpose();
     }
     return values;
   }
@@ -527,12 +537,14 @@ SEXP emc_likelihood(List dadm_list, List specifications,
   for (int factor = 0; factor < dadm_list.size(); ++factor)
     factors->emplace_back(Rf_isNull(specifications[factor]) ? nullptr :
       new PreparedLikelihood(DataFrame(dadm_list[factor]), List(specifications[factor]), coefficient_names, min_ll, contexts));
+  auto gradients = std::make_shared<std::vector<GradientScratch>>(1);
   auto callback = new byom::Likelihood{
     [factors](int factor, const byom::Mat& candidates) {
       const auto& plan = (*factors)[factor];
       return plan ? plan->score(candidates) : byom::Vec::Zero(candidates.rows());
     },
-    [factors](int slots) {
+    [factors, gradients](int slots) {
+      gradients->resize(slots);
       for (auto& factor : *factors) if (factor) factor->prepare(slots);
     },
     [factors](int factor, const byom::Mat& candidates, int worker) {
@@ -546,8 +558,8 @@ SEXP emc_likelihood(List dadm_list, List specifications,
       return plan ? plan->score(rows, worker, batch) : byom::Vec::Zero(rows.rows());
     };
   if (std::all_of(factors->begin(), factors->end(), [](const auto& p) { return !p || p->differentiable(); }))
-    callback->gradient = [factors](int factor, const byom::Mat& rows, int worker, byom::Mat& g) -> byom::Vec {
-      if (const auto& plan = (*factors)[factor]) return plan->gradient(rows, worker, g);
+    callback->gradient = [factors, gradients](int factor, const byom::Mat& rows, int worker, byom::Mat& g) -> byom::Vec {
+      if (const auto& plan = (*factors)[factor]) return plan->gradient(rows, worker, g, (*gradients)[worker]);
       g.setZero();
       return byom::Vec::Zero(rows.rows());
     };

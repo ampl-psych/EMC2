@@ -59,7 +59,7 @@ A BYOM model with its cognitive design and trial data.
 }
 \description{
 Use \code{\link[=prior_template]{prior_template()}} and \code{\link[=prior]{prior()}} on the returned model, then \code{\link[=fit]{fit()}}.
-AccumulatR models with standard designs and links supply likelihood
+DDM and AccumulatR models with standard designs and links supply likelihood
 gradients to BYOM. Trends and custom mappings use the value-only sampler.
 Combine prepared components with \code{\link[=joint_model]{joint_model()}} to estimate correlations
 between participant coefficients across components.

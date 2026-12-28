@@ -10,10 +10,13 @@ DDM()
 A model list with all the necessary functions for EMC2 to sample
 }
 \description{
-Model file to estimate the Diffusion Decision Model (DDM) in EMC2.
+Use \code{DDM} in \code{\link[=design]{design()}} for two-choice response times.
 }
 \details{
-Model files are almost exclusively used in \code{design()}.
+EMC2 uses rogR for likelihoods, gradients and simulation. To use the same
+parameters directly in rogR, divide \code{a}, \code{v} and \code{sv} by \code{s}, set \code{z = Z}
+and use \code{sz = 2 * SZ * min(Z, 1 - Z)}. The nondecision time is uniform
+from \code{t0} to \code{t0 + st0}.
 
 The first response level is the lower boundary and the second is the upper
 boundary. With a recorded \code{rt} and \code{R = NA}, the likelihood sums both densities.
@@ -26,7 +29,7 @@ If the experiment excluded trials outside a time window, supply its limits
 as \code{LT} and \code{UT}. All four bounds are trial columns in seconds.
 
 Default values are used for all parameters that are not explicitly listed in the \code{formula}
-argument of \code{design()}.They can also be accessed with \code{DDM()$p_types}.\tabular{llllll}{
+argument of \code{design()}. They can also be accessed with \code{DDM()$p_types}.\tabular{llllll}{
    \strong{Parameter} \tab \strong{Transform} \tab \strong{Natural scale} \tab \strong{Default} \tab \strong{Mapping} \tab \strong{Interpretation} \cr
    \emph{v} \tab - \tab [-Inf, Inf] \tab 1 \tab  \tab Mean evidence-accumulation rate (drift rate) \cr
    \emph{a} \tab log \tab [0, Inf] \tab log(1) \tab  \tab Boundary separation \cr

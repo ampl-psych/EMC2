@@ -145,8 +145,7 @@ static double ordered_cdf(double x, double location, double scale, bool probit) 
 }
 
 NativeEvaluator prepare_native_likelihood(const std::string& type, const DataFrame& data,
-                                         const ParamTable& parameters, const std::vector<BoundSpec>& bounds) {
-  if (type == "DDM") return prepare_ddm(data, bounds);
+                                         const ParamTable& parameters) {
   const int rows = data.nrows(), columns = parameters.base.ncol();
   if (type == "MRI" || type == "MRI_AR1") {
     const bool ar1 = type == "MRI_AR1";

@@ -1,7 +1,7 @@
 #' Prepare a cognitive model for BYOM estimation
 #'
 #' Use [prior_template()] and [prior()] on the returned model, then [fit()].
-#' AccumulatR models with standard designs and links supply likelihood
+#' DDM and AccumulatR models with standard designs and links supply likelihood
 #' gradients to BYOM. Trends and custom mappings use the value-only sampler.
 #' Combine prepared components with [joint_model()] to estimate correlations
 #' between participant coefficients across components.

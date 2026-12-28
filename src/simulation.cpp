@@ -1,65 +1,6 @@
 #include "simulation.hpp"
-#include "tools.h"
 #include <AccumulatR/api.hpp>
 #include <memory>
-
-namespace {
-// Drugowitsch's alternating-series rejection sampler, as used in WienR.
-// https://github.com/RaphaelHartmann/WienR/blob/master/src/rwiener.cpp
-bool accept_exit(double log_proposal, double c) {
-    const double z = std::log(R::runif(0,1)) + log_proposal;
-    double bound = -c;
-    for (int k = 3; ; k += 4) {
-        if (z > bound) return false;
-        bound = logdiff(bound, std::log(double(k))-c*k*k);
-        if (z < bound) return true;
-        bound = logsum(bound, std::log(double(k+2))-c*(k+2)*(k+2));
-    }
-}
-double symmetric_exit(double drift, double distance) {
-    const double v = std::abs(drift*distance), v2 = v*v, split = 2.5;
-    if (v > 1) {
-        const double large = -std::log(M_PI)+2*std::log(2.)-.5*std::log(2*M_PI);
-        for (;;) {
-            const double z = R::rnorm(0,1), h = .5*z*z;
-            const double root = v+h+std::sqrt(h)*std::sqrt(2*v+h);
-            const double t = R::runif(0,1) <= 1/(1+v/root) ? 1/root : (root/v)/v;
-            if (t <= split ? accept_exit(-1/(2*t),1/(2*t)) :
-                accept_exit(large-1/(2*t)-1.5*std::log(t),M_PI*M_PI*t/8)) return distance*distance*t;
-        }
-    }
-    const double rate = (4*v2+M_PI*M_PI)/8, a = (3+std::sqrt(9+4*v2))/6;
-    const double shift = -std::sqrt((a-1)/a)*v, cosh2 = std::exp(v)+std::exp(-v);
-    const double large = 2*M_PI*cosh2/(4*v2+M_PI*M_PI)*std::exp(-rate*split);
-    const double small = std::sqrt(a)*cosh2*std::exp(shift)*std::erfc(1/std::sqrt(2*a*split));
-    for (;;) {
-        if (R::runif(0,small+large) < small) {
-            double tail;
-            do tail = std::abs(R::rnorm(0,1)); while (tail*tail*a*split < 1);
-            double t = 1/(a*tail*tail);
-            if (accept_exit(-1/(2*a*t)+shift+v2*t/2,1/(2*t))) return distance*distance*t;
-        } else {
-            double t = split-std::log(R::runif(0,1))/rate;
-            if (accept_exit(-M_PI*M_PI*t/8,M_PI*M_PI*t/8)) return distance*distance*t;
-        }
-    }
-}
-void diffusion(double a, double drift, double start, int& response, double& time) {
-    double x = start*a;
-    time = 0;
-    for (;;) {
-        const double low = x, high = a-x, distance = std::min(low,high);
-        time += symmetric_exit(drift,distance);
-        if (R::runif(0,1) < R::plogis(2*drift*distance,0,1,true,false)) {
-            if (high <= low) { response = 2; return; }
-            x += distance;
-        } else {
-            if (low <= high) { response = 1; return; }
-            x -= distance;
-        }
-    }
-}
-}
 
 TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame& data,
                                  const std::vector<std::string>& parameters, int rows_per_trial) {
@@ -75,16 +16,7 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
     TrialGenerator result;
     result.responses = as<std::vector<std::string>>(Rf_getAttrib(data["R"],R_LevelsSymbol));
     if (type == "DDM") {
-        std::vector<int> c;
-        for (const auto& name : {"v","a","sv","t0","st0","s","Z","SZ"}) c.push_back(column(name));
-        result.draw = [c](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
-            const double s = p(0,c[5]), z = p(0,c[6]);
-            const double drift = (p(0,c[0])+p(0,c[2])*R::rnorm(0,1))/s;
-            const double start = z+2*p(0,c[7])*std::min(z,1-z)*(R::runif(0,1)-.5);
-            diffusion(p(0,c[1])/s,drift,start,response[0],time[0]);
-            time[0] += p(0,c[3])+p(0,c[4])*R::runif(0,1);
-            return -1;
-        };
+        prepare_ddm_simulator(result);
     } else if (type == "MULTINOMIAL_PROBIT") {
         int utility = column("utility");
         result.draw = [utility](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {

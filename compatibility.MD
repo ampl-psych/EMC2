@@ -1,6 +1,6 @@
 # Moving to EMC2 on the BYOM branch
 
-Install BYOM (0.1.0.9000 or later) and AccumulatR (1.1.0.9000 or later) before EMC2. This guide covers changes from EMC2 `dev` and the earlier BYOM branch.
+Install BYOM (0.1.0.9000 or later), AccumulatR (1.1.0.9000 or later) and rogR (0.1.0 or later) before EMC2. This guide covers changes from EMC2 `dev` and the earlier BYOM branch.
 
 ## Fitting
 
@@ -88,6 +88,7 @@ Use `get_trend_pnames(trend)` for the kernel names and `sampled_pars(des)` for t
 
 - Ordered probit and logit keep `cut ~ 1` and the sampled coefficient names. Mapped draws now have one row per trial and one column per finite threshold (`cut1`, `cut2`, …, or `cut` for binary responses). The linear scale gives the first threshold and log gaps. The natural scale gives cumulative thresholds. Use `coefficient()` for log-gap priors. Bounds on `cut` apply to the thresholds.
 
+- `DDM()` uses rogR for likelihoods, gradients and simulation. Its parameterization is unchanged. Simulated data differ at the same seed.
 - `DDM()` requires exactly two response levels, lower boundary first. For a recorded RT with `R = NA`, the likelihood sums the two boundary densities. For censored trials, it integrates over the specified interval for the known choice or both choices if unknown.
 - DDM, LBA, LNR, RDM and SSRDEX fix omitted `t0` at 0.05 seconds. Include `t0 ~ 1` to estimate it.
 - `LBA()`, `LNR()`, `RDM()`, `REXG()` and stop races use AccumulatR. `REXG()` uses positive ex-Gaussian times. `multinomial_probit()` is available. The circular diffusion density is normalized and MRI autoregression restarts at each run.

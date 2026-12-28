@@ -21,9 +21,9 @@ Authors@R:
 Description: Specify, estimate and inspect hierarchical cognitive models of
     response times and choices. BYOM supplies native design construction,
     Huang--Wand mixed-model sampling and prior/posterior parameter summaries.
-    AccumulatR supplies race-model likelihoods and simulation. EMC2 supplies
-    cognitive model declarations, observation preparation, diffusion likelihoods,
-    predictive simulation and domain-specific graphics.
+    AccumulatR and rogR supply likelihoods and simulation for race models and
+    the diffusion decision model, respectively. EMC2 supplies cognitive model
+    declarations, observation preparation and domain-specific graphics.
 License: GPL (>= 3)
 URL: https://ampl-psych.github.io/EMC2/, https://github.com/ampl-psych/EMC2
 BugReports: https://github.com/ampl-psych/EMC2/issues 
@@ -53,7 +53,7 @@ Imports:
     utils,
     AccumulatR (>= 1.1.0.9000)
 LinkingTo: 
-    Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, BYOM, AccumulatR
+    Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, BYOM, AccumulatR, rogR (>= 0.1.0)
 Depends: 
     R (>= 3.5.0)
 LazyData: true

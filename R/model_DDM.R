@@ -1,8 +1,11 @@
 #' The Diffusion Decision Model
 #'
-#' Model file to estimate the Diffusion Decision Model (DDM) in EMC2.
+#' Use `DDM` in [design()] for two-choice response times.
 #'
-#' Model files are almost exclusively used in `design()`.
+#' EMC2 uses rogR for likelihoods, gradients and simulation. To use the same
+#' parameters directly in rogR, divide `a`, `v` and `sv` by `s`, set `z = Z`
+#' and use `sz = 2 * SZ * min(Z, 1 - Z)`. The nondecision time is uniform
+#' from `t0` to `t0 + st0`.
 #'
 #' The first response level is the lower boundary and the second is the upper
 #' boundary. With a recorded `rt` and `R = NA`, the likelihood sums both densities.
@@ -17,7 +20,7 @@
 #' @details
 #'
 #' Default values are used for all parameters that are not explicitly listed in the `formula`
-#' argument of `design()`.They can also be accessed with `DDM()$p_types`.
+#' argument of `design()`. They can also be accessed with `DDM()$p_types`.
 #'
 #' | **Parameter** | **Transform** | **Natural scale** | **Default**   | **Mapping**                    | **Interpretation**                                            |
 #' |-----------|-----------|---------------|-----------|----------------------------|-----------------------------------------------------------|
