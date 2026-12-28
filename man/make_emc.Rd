@@ -33,7 +33,8 @@ With \code{mixed()}, name the partition by grouping factor, for example
 
 \item{covariance}{BYOM random-effect covariance prior, e.g. \code{\link[=lkj]{lkj()}}.}
 
-\item{compress}{Compress duplicate likelihood rows.}
+\item{compress}{Compress duplicate likelihood rows. The full trial
+order is retained for HMMs and sequential trends.}
 
 \item{feedback}{Optional \code{\link[=register_feedback]{register_feedback()}} rule for predictive simulation.}
 
@@ -52,7 +53,10 @@ Model comparison scores only the selected trials. The selection is fixed
 when the model is built. Use a design variable such as a practice flag.
 \code{predict()} simulates every trial. \code{\link[=recovery]{recovery()}} and \code{\link[=sbc]{sbc()}} keep the
 recorded responses on excluded trials as given history and simulate
-the selected responses before refitting the same trials.}
+the selected responses before refitting the same trials. With \code{\link[BYOM:GaussianNoise]{BYOM::GaussianNoise()}},
+trial selection applies to the joint likelihood of recording and response.
+With \code{\link[BYOM:hmm]{BYOM::hmm()}}, a skipped trial advances the state without
+contributing a response or recording likelihood.}
 }
 \value{
 A BYOM model with its cognitive design and trial data.

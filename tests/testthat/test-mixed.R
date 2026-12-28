@@ -88,7 +88,7 @@ test_that("crossed predictions follow each participant across items and resets",
   file <- tempfile(fileext = ".cpp")
   on.exit(unlink(file))
   writeLines(c("double log_likelihood(Row p, Row x, Row y) { return -.5*(y[0]-p[0])*(y[0]-p[0]); }",
-               "void simulate(Row p, Row x, double* y) { y[0] = p[0]; }"), file)
+               "void simulate(Row p, Row x, double* y, byom::RNG& rng) { y[0] = p[0]; }"), file)
   d <- data.frame(subjects = factor(rep(c("B", "A"), c(6, 4)), levels = c("B", "A")),
                   item = c(2, 1, 3, 2, 3, 1, 1, 2, 1, 2), score = rep(c(-1, 1), 5),
                   restart = 1:10 == 4)
@@ -106,7 +106,8 @@ test_that("crossed predictions follow each participant across items and resets",
   expect_equal(cv$observations$trials[cv$results$folds[[1]]$train], c(2, 3, 2, 3))
   p <- coefficient_draws(x)[, , as.integer(m$emc$units), ]
   for (history in c("simulated", "observed")) {
-    y <- predict(x, n_post = NULL, history = history, seed = 5)
+    y <- predict(x, n_post = NULL, history = history, seed = 5, cores = 2)
+    expect_identical(y, predict(x, n_post = NULL, history = history, seed = 5))
     q <- p[, , , "v.q0"]
     v <- p[, , , "v"]
     for (i in seq_len(nrow(d))) {

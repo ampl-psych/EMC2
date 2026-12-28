@@ -1,9 +1,11 @@
 #include "simulation.hpp"
 #include <AccumulatR/api.hpp>
 #include <memory>
+#include <unordered_map>
 
 TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame& data,
-                                 const std::vector<std::string>& parameters, int rows_per_trial) {
+                                 const std::vector<std::string>& parameters, int rows_per_trial,
+                                 std::shared_ptr<void>& race) {
     using namespace Rcpp;
     const std::string type = as<std::string>(model["c_name"]);
     auto column = [&](const std::string& name) {
@@ -14,39 +16,71 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
     if (model.containsElementNamed("angles"))
         return circular_simulator(model["angles"], type != "CDM", column);
     TrialGenerator result;
+    if (type == "MRI" || type == "MRI_AR1") {
+        const bool ar = type == "MRI_AR1";
+        result.ranks = 0;
+        result.continuous.clear();
+        for (const auto& name : as<std::vector<std::string>>(data.names()))
+            if (name != "subjects" && name != "run" && name != "time" && name != "trials")
+                result.continuous.push_back(name);
+        std::vector<int> run(data.nrows());
+        if (ar && data.containsElementNamed("run")) {
+            CharacterVector ids = as<CharacterVector>(data["run"]);
+            run = as<std::vector<int>>(Rcpp::match(ids,ids));
+        }
+        const int sd = column("sd"), beta = ar ? column("rho") : sd;
+        if (ar) result.restore = [beta](TrialGenerator& g, const byom::Mat& p, double y) {
+            g.residual = y - p.leftCols(beta).sum();
+        };
+        result.draw = [=](TrialGenerator& g, const byom::Mat& p, int i, std::vector<int>&,
+                          std::vector<double>& y, byom::RNG& rng) {
+            const double rho = ar && i && run[i] == run[i-1] ? p(0,beta) : 0.;
+            const double innovation = p(0,sd)*std::sqrt(1-rho*rho)*byom::normal(rng);
+            g.residual = rho ? rho*g.residual + innovation : innovation;
+            y[0] = p.leftCols(beta).sum() + g.residual;
+            return -1;
+        };
+        return result;
+    }
     result.responses = as<std::vector<std::string>>(Rf_getAttrib(data["R"],R_LevelsSymbol));
+    if (type != "DDM" && type != "AccumulatR") result.continuous.clear();
     if (type == "DDM") {
         prepare_ddm_simulator(result);
     } else if (type == "MULTINOMIAL_PROBIT") {
         int utility = column("utility");
-        result.draw = [utility](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
-            time[0] = NA_REAL;
+        result.draw = [utility](TrialGenerator&, const byom::Mat& p, int, std::vector<int>& response,
+                                std::vector<double>&, byom::RNG& rng) {
             double best = -INFINITY;
             for (int r = 0; r < p.rows(); ++r) {
-                const double u = p(r, utility) + R::rnorm(0, 1);
+                const double u = p(r, utility) + byom::normal(rng);
                 if (u > best) { best = u; response[0] = r + 1; }
             }
             return -1;
         };
     } else if (type == "MULTINOMIAL_LOGIT") {
         int utility = column("utility");
-        result.draw = [utility](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
+        result.draw = [utility](TrialGenerator&, const byom::Mat& p, int, std::vector<int>& response,
+                                std::vector<double>&, byom::RNG& rng) {
             const double max = p.col(utility).maxCoeff();
             double total = 0;
             for (int r = 0; r < p.rows(); ++r) total += std::exp(p(r,utility)-max);
-            double u = R::runif(0,total); int choice = 0;
+            double u = byom::uniform(rng)*total; int choice = 0;
             while (choice+1 < p.rows() && (u -= std::exp(p(choice,utility)-max)) > 0) ++choice;
-            response[0] = choice+1; time[0] = NA_REAL; return -1;
+            response[0] = choice+1;
+            return -1;
         };
     } else if (type == "ORDERED_PROBIT" || type == "ORDERED_LOGIT") {
         const int location = column("location"), scale = column("scale");
         const int cuts = result.responses.size() - 1, first = column(cuts == 1 ? "cut" : "cut1");
         bool probit = type == "ORDERED_PROBIT";
-        result.draw = [=](const byom::Mat& p, int, std::vector<int>& response, std::vector<double>& time) {
-            double latent = p(0,location)+p(0,scale)*(probit ? R::rnorm(0,1) : R::rlogis(0,1));
+        result.draw = [=](TrialGenerator&, const byom::Mat& p, int, std::vector<int>& response,
+                          std::vector<double>&, byom::RNG& rng) {
+            const double noise = probit ? byom::normal(rng) : std::log(1/byom::uniform(rng)-1);
+            const double latent = p(0,location)+p(0,scale)*noise;
             int choice = 0;
             while (choice < cuts && latent > p(0, first + choice)) ++choice;
-            response[0] = choice+1; time[0] = NA_REAL; return -1;
+            response[0] = choice+1;
+            return -1;
         };
     } else if (type == "AccumulatR") {
         const auto* api = &accumulatr::simulation_api();
@@ -54,15 +88,25 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
         result.ranks = as<int>(observation["n_outcomes"]);
         for (int k = 2; k <= result.ranks; ++k) result.continuous.push_back("rt"+std::to_string(k));
         result.components = as<std::vector<std::string>>(components["ids"]);
-        auto program = std::shared_ptr<void>(api->prepare(prep),api->destroy);
-        auto workspace = std::shared_ptr<void>(api->workspace(program.get()),api->destroy_workspace);
+        if (!race) race.reset(api->prepare(prep),api->destroy);
+        result.workspace = [api,race] {
+            return std::shared_ptr<void>(api->workspace(race.get()),api->destroy_workspace);
+        };
         List bridge = data.attr("AccumulatR_bridge"), recipe = bridge["bridge"];
         NumericMatrix defaults = recipe["defaults"];
         CharacterMatrix sources = recipe["source_names"];
-        byom::Mat initial = Eigen::Map<const byom::Mat>(defaults.begin(),defaults.nrow(),defaults.ncol());
-        Eigen::MatrixXi source(defaults.nrow(),defaults.ncol());
-        for (int j = 0; j < sources.ncol(); ++j) for (int r = 0; r < sources.nrow(); ++r)
-            source(r,j) = CharacterVector::is_na(sources(r,j)) ? -1 : column(as<std::string>(sources(r,j)));
+        // These tables belong to the design. Only the small runtime block is mutable.
+        auto initial = std::make_shared<byom::Mat>(
+            Eigen::Map<const byom::Mat>(defaults.begin(),defaults.nrow(),defaults.ncol()));
+        auto source = std::make_shared<Eigen::MatrixXi>(defaults.nrow(),defaults.ncol());
+        // R interns column names. Resolve each distinct source once.
+        std::unordered_map<SEXP,int> columns{{NA_STRING,-1}};
+        for (int i = 0; i < sources.size(); ++i) {
+            SEXP name = STRING_ELT(sources,i);
+            auto [it, inserted] = columns.try_emplace(name,0);
+            if (inserted) it->second = column(CHAR(name));
+            source->data()[i] = it->second;
+        }
         std::vector<int> shifted;
         for (int row : as<std::vector<int>>(recipe["shifted"]))
             if (row < rows_per_trial) shifted.push_back(row);
@@ -76,10 +120,9 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
                 component[t] = found-result.components.begin()+1;
             }
         }
-        auto onsets = std::make_shared<std::vector<double>>(data.nrows(),NA_REAL);
-        if (data.containsElementNamed("onset")) *onsets = as<std::vector<double>>(data["onset"]);
+        result.onsets.resize(data.nrows(), NA_REAL);
+        if (data.containsElementNamed("onset")) result.onsets = as<std::vector<double>>(data["onset"]);
         if (model.containsElementNamed("ss_info") && !Rf_isNull(model["ss_info"])) {
-            result.onsets = onsets;
             List info = model["ss_info"];
             auto signal = as<std::vector<std::string>>(info["signal"]);
             for (int i = 0; i < int(result.responses.size()); ++i)
@@ -87,22 +130,23 @@ TrialGenerator prepare_simulator(const Rcpp::List& model, const Rcpp::DataFrame&
                     result.delayed.push_back(i);
             result.delayed.push_back(rows_per_trial-1);
         }
-        auto runtime = std::make_shared<byom::Mat>(rows_per_trial,defaults.ncol());
-        auto labels = std::make_shared<std::vector<const char*>>(result.ranks);
-        auto responses = result.responses;
-        result.draw = [=](const byom::Mat& p, int trial, std::vector<int>& response,
-                           std::vector<double>& time) mutable {
-            int first = trial*rows_per_trial;
-            for (int j = 0; j < runtime->cols(); ++j) for (int r = 0; r < rows_per_trial; ++r)
-                (*runtime)(r,j) = source(first+r,j) < 0 ? initial(first+r,j) : p(r,source(first+r,j));
-            for (int r : shifted) (*runtime)(r, 2) -= (*runtime)(r, 1);
-            int chosen = api->draw(program.get(),workspace.get(),runtime->data(),rows_per_trial,runtime->cols(),
-                component[trial],onsets->data()+first,labels->data(),time.data());
+        byom::Mat runtime(rows_per_trial,defaults.ncol());
+        std::vector<const char*> labels(result.ranks);
+        result.draw = [=](TrialGenerator& g, const byom::Mat& p, int trial, std::vector<int>& response,
+                           std::vector<double>& time, byom::RNG& rng) mutable {
+            const int first = trial*rows_per_trial;
+            for (int j = 0; j < runtime.cols(); ++j) for (int r = 0; r < rows_per_trial; ++r) {
+                const int col = (*source)(first+r,j);
+                runtime(r,j) = col < 0 ? (*initial)(first+r,j) : p(r,col);
+            }
+            for (int r : shifted) runtime(r, 2) -= runtime(r, 1);
+            int chosen = api->draw(race.get(),g.scratch.get(),runtime.data(),rows_per_trial,runtime.cols(),
+                component[trial],g.onsets.data()+first,labels.data(),time.data(),rng);
             for (int rank = 0; rank < int(response.size()); ++rank) {
                 response[rank] = 0;
-                if ((*labels)[rank]) {
-                    auto found = std::find(responses.begin(),responses.end(),(*labels)[rank]);
-                    if (found != responses.end()) response[rank] = found-responses.begin()+1;
+                if (labels[rank]) {
+                    auto found = std::find(g.responses.begin(),g.responses.end(),labels[rank]);
+                    if (found != g.responses.end()) response[rank] = found-g.responses.begin()+1;
                 }
             }
             return chosen;

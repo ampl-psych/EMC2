@@ -13,8 +13,8 @@ struct Table {
 struct Model {
   using Trial = double (*)(Row p, Row x, Row y);
   using Sequence = void (*)(Table p, Table x, Table y, double* logp);
-  using Simulator = void (*)(Row p, Row x, double* y);
-  using Conditional = void (*)(Row p, Row x, Table history, double* y);
+  using Simulator = void (*)(Row p, Row x, double* y, byom::RNG& rng);
+  using Conditional = void (*)(Row p, Row x, Table history, double* y, byom::RNG& rng);
   Trial trial = nullptr;
   Sequence sequence = nullptr;
   Simulator simulate = nullptr;

@@ -254,12 +254,12 @@ inline void c_dCDM(const Vector& rts, const Vector& Rs, const Matrix& pars, cons
   const int N = rts.size();
 
   // Extract columns by index according to R model: v, theta, a, t0, s, sv
-  const double* v = pars.begin();
-  const double* th = pars.begin() + N;
-  const double* a = pars.begin() + N * 2;
-  const double* t0 = pars.begin() + N * 3;
-  const double* sig = pars.begin() + N * 4;
-  const double* sv = pars.begin() + N * 5;
+  const double* v = pars.data();
+  const double* th = pars.data() + N;
+  const double* a = pars.data() + N * 2;
+  const double* t0 = pars.data() + N * 3;
+  const double* sig = pars.data() + N * 4;
+  const double* sv = pars.data() + N * 5;
 
   // map theta from (0,1) to [-pi, pi]
   const double PI = 3.14159265358979323846264338327950288;
@@ -335,13 +335,13 @@ inline void c_dSDM(const Vector& rts, const Vector& Rs, const Vector& R2s,
   using namespace cdm_internal;
   const int N = rts.size();
 
-  const double* v = pars.begin();
-  const double* th1 = pars.begin() + N;
-  const double* th2 = pars.begin() + N * 2;
-  const double* a = pars.begin() + N * 3;
-  const double* t0 = pars.begin() + N * 4;
-  const double* sig = pars.begin() + N * 5;
-  const double* sv = pars.begin() + N * 6;
+  const double* v = pars.data();
+  const double* th1 = pars.data() + N;
+  const double* th2 = pars.data() + N * 2;
+  const double* a = pars.data() + N * 3;
+  const double* t0 = pars.data() + N * 4;
+  const double* sig = pars.data() + N * 5;
+  const double* sv = pars.data() + N * 6;
 
   const double PI = 3.14159265358979323846264338327950288;
   const double two_pi = 2.0 * PI;
@@ -404,14 +404,14 @@ inline void c_dHSDM(const Vector& rts, const Vector& Rs, const Vector& R2s, cons
   using namespace cdm_internal;
   const int N = rts.size();
 
-  const double* v = pars.begin();
-  const double* th1 = pars.begin() + N;
-  const double* th2 = pars.begin() + N * 2;
-  const double* th3 = pars.begin() + N * 3;
-  const double* a = pars.begin() + N * 4;
-  const double* t0 = pars.begin() + N * 5;
-  const double* sig = pars.begin() + N * 6;
-  const double* sv = pars.begin() + N * 7;
+  const double* v = pars.data();
+  const double* th1 = pars.data() + N;
+  const double* th2 = pars.data() + N * 2;
+  const double* th3 = pars.data() + N * 3;
+  const double* a = pars.data() + N * 4;
+  const double* t0 = pars.data() + N * 5;
+  const double* sig = pars.data() + N * 6;
+  const double* sv = pars.data() + N * 7;
 
   const double PI = 3.14159265358979323846264338327950288;
   const double two_pi = 2.0 * PI;
@@ -480,12 +480,12 @@ inline void c_dPSDM(const Vector& rts, const Vector& Rs, const Matrix& pars, con
   using namespace cdm_internal;
   const int N = rts.size();
 
-  const double* v = pars.begin();
-  const double* th1 = pars.begin() + N;
-  const double* a = pars.begin() + N * 2;
-  const double* t0 = pars.begin() + N * 3;
-  const double* sig = pars.begin() + N * 4;
-  const double* sv = pars.begin() + N * 5;
+  const double* v = pars.data();
+  const double* th1 = pars.data() + N;
+  const double* a = pars.data() + N * 2;
+  const double* t0 = pars.data() + N * 3;
+  const double* sig = pars.data() + N * 4;
+  const double* sv = pars.data() + N * 5;
 
   const double PI = 3.14159265358979323846264338327950288;
 
@@ -552,13 +552,13 @@ inline void c_dPHSDM(const Vector& rts, const Vector& Rs, const Vector& R2s,
   using namespace cdm_internal;
   const int N = rts.size();
 
-  const double* v = pars.begin();
-  const double* th1 = pars.begin() + N;
-  const double* th2 = pars.begin() + N * 2;
-  const double* a = pars.begin() + N * 3;
-  const double* t0 = pars.begin() + N * 4;
-  const double* sig = pars.begin() + N * 5;
-  const double* sv = pars.begin() + N * 6;
+  const double* v = pars.data();
+  const double* th1 = pars.data() + N;
+  const double* th2 = pars.data() + N * 2;
+  const double* a = pars.data() + N * 3;
+  const double* t0 = pars.data() + N * 4;
+  const double* sig = pars.data() + N * 5;
+  const double* sv = pars.data() + N * 6;
 
   const double PI = 3.14159265358979323846264338327950288;
 

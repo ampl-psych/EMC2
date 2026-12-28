@@ -3,8 +3,8 @@
 #' Write a log likelihood for one trial. EMC2 supplies the mapped parameters,
 #' inputs and outcomes in the orders declared here. Each row uses zero-based
 #' column indices. Factors use one-based level codes. The likelihood must be
-#' deterministic and safe to call from worker threads. A simulator runs on
-#' the main thread and can use R's random number generator.
+#' deterministic and safe to call from worker threads. Simulators run on
+#' worker threads. Use the supplied random stream for every draw.
 #' Trial models can compress identical rows. Put any trial index used by
 #' the likelihood in `inputs`. As for built-in models, [make_emc()] sets
 #' the log-likelihood floor and the resolution of an outcome named `rt`.
@@ -14,14 +14,14 @@
 #' double log_likelihood(Row p, Row x, Row y) {
 #'   return y[0] == 2 ? std::log(p[0]) : std::log1p(-p[0]);
 #' }
-#' void simulate(Row p, Row x, double* y) {
-#'   y[0] = R::runif(0, 1) < p[0] ? 2 : 1;
+#' void simulate(Row p, Row x, double* y, byom::RNG& rng) {
+#'   y[0] = byom::uniform(rng) < p[0] ? 2 : 1;
 #' }
 #' ```
 #' For a model that depends on earlier outcomes, use these signatures.
 #' ```cpp
 #' void log_likelihood(Table p, Table x, Table y, double* logp);
-#' void simulate(Row p, Row x, Table history, double* y);
+#' void simulate(Row p, Row x, Table history, double* y, byom::RNG& rng);
 #' ```
 #' Write one conditional log likelihood to `logp[i]` for each of the `y.rows`
 #' trials, in order. Read column j of trial i as `y(i, j)`. When predicting,

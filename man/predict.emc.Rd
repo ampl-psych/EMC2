@@ -15,6 +15,7 @@
   history = c("simulated", "observed"),
   adaptive = history == "simulated",
   component = NULL,
+  measurements = c("simulated", "observed"),
   ...
 )
 
@@ -26,6 +27,7 @@
   history = c("simulated", "observed"),
   adaptive = history == "simulated",
   component = NULL,
+  measurements = c("simulated", "observed"),
   ...
 )
 
@@ -43,8 +45,8 @@ for new participants with the same items or \code{"item"} for new items.}
 
 \item{seed}{Random seed.}
 
-\item{cores}{Number of workers requested from BYOM. EMC2 simulations use R's
-random number generator on the calling thread.}
+\item{cores}{Number of workers for independent sequences and draws. A fixed
+seed gives the same results across worker counts.}
 
 \item{history}{With \code{"simulated"}, generated responses and feedback drive
 subsequent learning. With \code{"observed"}, each response is generated from
@@ -55,6 +57,8 @@ outcomes. Set to \code{FALSE} to simulate learning with the recorded schedule.}
 
 \item{component}{Name supplied to \code{\link[=joint_model]{joint_model()}}. When specified, simulate
 only this component.}
+
+\item{measurements}{Generate recordings and responses jointly, or condition on the observed recordings.}
 
 \item{...}{Reserved for the generic.}
 

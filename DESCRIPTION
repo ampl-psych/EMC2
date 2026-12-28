@@ -49,11 +49,10 @@ Imports:
     parallel,
     stats,
     Rcpp,
-    RcppParallel,
     utils,
     AccumulatR (>= 1.1.0.9000)
 LinkingTo: 
-    Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, BYOM, AccumulatR, rogR (>= 0.1.0)
+    Rcpp, RcppArmadillo, RcppEigen, BH, BYOM, AccumulatR, rogR (>= 0.1.0)
 Depends: 
     R (>= 3.5.0)
 LazyData: true

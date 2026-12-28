@@ -30,7 +30,9 @@ mapped_pars(
 
 \item{remove_subjects}{Use the first participant in the design grid.}
 
-\item{covariates}{Optional numerical covariate values for the grid.}
+\item{covariates}{Optional numerical covariate values for the grid.
+For a latent predictor, supply its value directly, e.g. \code{list(signal = .3)}.
+Its default reference value is zero.}
 }
 \description{
 Inspect a cognitive model's mapped parameter specification

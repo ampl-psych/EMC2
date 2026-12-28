@@ -47,8 +47,16 @@ test_that("GO and stop families agree with integrated trial probabilities", {
 test_that("each subject starts a separate staircase", {
   withr::local_seed(123, .rng_kind = "L'Ecuyer-CMRG")
   des <- ss_test_design(subjects = 1:3)
-  dat <- make_data(ss_test_pars(des), des, n_trials = 4, functions = list(SSD = make_ssd(p_stop = 1)))
+  run <- function(cores) {
+    set.seed(123)
+    make_data(ss_test_pars(des), des, n_trials = 4, functions = list(SSD = make_ssd(p_stop = 1)),
+              cores = cores, return_trialwise_parameters = TRUE)
+  }
+  dat <- run(1)
+  expect_identical(dat, run(3))
   expect_equal(dat$SSD[!duplicated(dat$subjects)], rep(.25, 3))
+  i <- which(duplicated(dat$subjects))
+  expect_equal(dat$SSD[i], pmax(0, dat$SSD[i - 1] + ifelse(is.na(dat$R[i - 1]), .05, -.05)))
 })
 
 test_that("stop-triggered responses require stop and go to remain unfinished", {

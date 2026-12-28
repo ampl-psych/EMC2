@@ -13,8 +13,7 @@ namespace {
 struct Diffusion {
   double s, v, a, sv, t0, st, z, width, range, sz;
 
-  template<class Matrix>
-  Diffusion(const Matrix& p, int i)
+  Diffusion(const byom::Mat& p, int i)
     : s(p(i,5)), v(p(i,0)/s), a(p(i,1)/s), sv(p(i,2)/s), t0(p(i,3)), st(p(i,4)),
       z(p(i,6)), width(2 * std::min(z, 1-z)), range(p(i,7)), sz(width * range) {}
 
@@ -42,11 +41,11 @@ struct Trials {
   std::vector<Window> censored, truncated;
 
   template<bool Gradient>
-  void evaluate(const ParameterMatrix& p, const std::vector<int>& valid,
+  void evaluate(const byom::Mat& p, const std::vector<int>& valid,
                 std::vector<double>& ll, double* seed) const {
     double g[7];
     double* score = Gradient ? g : nullptr;
-    const int n = p.nrow();
+    const int n = p.rows();
     for (const auto& trial : exact) {
       const int i = trial.row;
       if (!valid[i]) { ll[i] = -INFINITY; continue; }
@@ -85,11 +84,12 @@ struct Trials {
 } // namespace
 
 void prepare_ddm_simulator(TrialGenerator& generator) {
-  generator.draw = [sim = rogr::Simulator{}](const byom::Mat& p, int, std::vector<int>& response,
-                                            std::vector<double>& time) mutable {
+  generator.draw = [sim = rogr::Simulator{}](TrialGenerator&, const byom::Mat& p, int,
+      std::vector<int>& response, std::vector<double>& time, byom::RNG& rng) mutable {
+    auto uniform = [&rng] { return byom::uniform(rng); };
     const Diffusion d(p, 0);
-    sim.prepare(d.a, d.v, d.z, d.sv, d.sz);
-    time[0] = sim.draw(response[0], d.t0, d.st);
+    sim.prepare(uniform, d.a, d.v, d.z, d.sv, d.sz);
+    time[0] = sim.draw(uniform, response[0], d.t0, d.st);
     return -1;
   };
 }
@@ -153,9 +153,11 @@ DDMEvaluator prepare_ddm(const Rcpp::DataFrame& data, const std::vector<BoundSpe
     if (lt > 0 || std::isfinite(ut))
       add(truncation, trials->truncated, i, 0, lt, lt, ut, ut);
   }
-  return [trials](const ParameterMatrix& p, const std::vector<int>& valid,
-                  std::vector<double>& ll, double* seed) {
-    if (seed) trials->evaluate<true>(p, valid, ll, seed);
-    else trials->evaluate<false>(p, valid, ll, nullptr);
+  return [trials](const byom::Mat& p, const std::vector<int>& valid,
+                  std::vector<double>& ll, byom::Mat* derivative) {
+    if (derivative) {
+      derivative->setZero();
+      trials->evaluate<true>(p, valid, ll, derivative->data());
+    } else trials->evaluate<false>(p, valid, ll, nullptr);
   };
 }

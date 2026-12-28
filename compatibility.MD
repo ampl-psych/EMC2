@@ -1,6 +1,6 @@
 # Moving to EMC2 on the BYOM branch
 
-Install BYOM (0.1.0.9000 or later), AccumulatR (1.1.0.9000 or later) and rogR (0.1.0 or later) before EMC2. This guide covers changes from EMC2 `dev` and the earlier BYOM branch.
+Before building EMC2, install BYOM from `main`, AccumulatR from `gradient` and rogR from `driftR`’s `main` branch. This guide covers changes from EMC2 `dev` and the earlier BYOM branch.
 
 ## Fitting
 
@@ -71,7 +71,7 @@ Use `get_trend_pnames(trend)` for the kernel names and `sampled_pars(des)` for t
 - `design(data = ..., Rlevels = ...)` now honours explicit response order. Otherwise it uses the levels of `data$R`. A prebuilt AccumulatR model defines its own order. Labels are preserved when the trial data use a different factor order.
 - `predict(model)` replaces `predict(fit1, prior = TRUE)`. `predict(fit1)` simulates posterior data. Use `n_post` for the number of data sets, `regenerate = "subjects"` for new participants and `cores` in place of `n_cores`. Trial labels and `postn` are retained. `attr(result, "draw_indices")` links simulations to draws. Direct prediction on `sample_prior()` returns BYOM's numeric response codes.
 - Move `data`, `expand`, `functions` and `return_trialwise_parameters` from `predict()` to `make_data()`. In `design(functions = ...)`, use ordinary R functions for static columns, one-sided formulas such as `reward = ~ R == target` for feedback, and `adaptive()` for a state updated after each trial. `register_feedback()` remains available for custom C++ feedback.
-- In `predict()` and `make_data()`, replace `conditional_on_data = TRUE` with `history = "observed"`. The default `history = "simulated"` regenerates responses, declared feedback and adaptive variables. Add `adaptive = FALSE` to keep recorded schedules while simulating learning. R-based simulation callbacks use the calling thread.
+- In `predict()` and `make_data()`, replace `conditional_on_data = TRUE` with `history = "observed"`. The default `history = "simulated"` regenerates responses, declared feedback and adaptive variables. Add `adaptive = FALSE` to keep recorded schedules while simulating learning. Both functions accept `cores`. Simulations use independent native random streams, so seeded results change from earlier releases and agree across worker counts.
 - `recovery()` and `sbc()` use the prepared model. These replace `recover_sbc()` and `run_sbc()`. For recovery, pass `truth = sample_prior(model, 10)` or a coefficient vector with the names from `dimnames(sample_prior(model, 1)$draws$fixed)[[3]]`. Use `plot(result, type = "recovery")`, `"ecdf"` or `"histogram"` in place of `plot_sbc_ecdf()` and `plot_sbc_hist()`.
 - `make_kernel()` defaults to `at = "trial"` for one update per trial. Use `at = "lR"` for the first response level, another factor name for its first level, or `at = NULL` for every row.
 - `beta_binomial_window` measures the window in trials. Circular diffusion models learn from simulated angles and RTs by default. Use `history = "observed"` to replay recorded outcomes.
@@ -83,6 +83,13 @@ Use `get_trend_pnames(trend)` for the kernel names and `sampled_pars(des)` for t
 - Use `make_emc(data, design, likelihood_trials = ~ !practice)` in place of `missingness = 0`. Learning and adaptive rules follow the full sequence. Fitting and model comparison score only the selected trials. `predict()` still simulates all trials.
 - **SBC and recovery keep excluded responses fixed and refit selected trials at their exact RTs, without compression.** Ordinary fits default to `compress = TRUE` and `rt_resolution = 1/60` seconds. EMC2 rounds `rt` down before building the design, even with `compress = FALSE`. `get_data()` returns those same times. Use `rt_resolution = NULL` for exact times. The likelihood floor defaults to `log(1e-10)`.
 - Supply `LT`, `UT`, `LC` and `UC` as trial columns for DDM and AccumulatR races. For censored RTs, use `rt = NA` and `missingness` codes 1 (lower), 2 (upper) or 3 (either tail). Use `NA` for recorded times. Simulation, recovery and SBC require an uncensored, untruncated design. Choose priors within the simulator bounds. Out-of-bounds draws stop simulation.
+
+## Latent predictors
+
+- `GaussianNoise()` comes from BYOM. Use `measurements = list(signal = GaussianNoise("EEG", .25))` and `v ~ signal`. The joint likelihood includes the recording once per trial.
+- `design(hmm = hmm(c("engaged", "distracted")))` adds the factor `state`. Write `transition(engaged, distracted) ~ fatigue` to model one switch or `transition() ~ fatigue` for separate regressions on every switch. Staying is the reference. Omitted switches get intercepts.
+- `draws()` reports parameters by state. `state_probabilities(fit)` gives smoothed probabilities by trial. `predict()` simulates new state paths. `likelihood_trials` skips the observation score while keeping the transition.
+- Each HMM sequence stays in one likelihood group. A hidden value can affect the current response. A learner carrying that hidden value into later trials would need a different state model.
 
 ## Cognitive models
 
@@ -97,7 +104,7 @@ Use `get_trend_pnames(trend)` for the kernel names and `sampled_pars(des)` for t
 - Use `design(functions = list(SSD = make_ssd(...)))` for participant-specific staircases. Predictions retain the recorded go and signal trials and regenerate delays. Use `adaptive = FALSE` to keep the original delays. A custom `adaptive()` rule can replace the staircase. Supply a finite delay predictor on go trials, e.g. `delay = ~ ifelse(is.finite(SSD), SSD, 0)`.
 - `plot_ss_if()` and `plot_ss_srrt()` share observed SSD bins across participants and predictive draws. Use `probs = NULL` for fixed delays. Subset data frames before plotting to select participants or conditions.
 - `ssrt_summary()` uses stop-predictor conditions. Choose `level = "combined"` for participants, `"fixed"` for fixed effects or `"population"` for a mixture over regenerated participants. The latter draws one new participant per observed participant and posterior draw.
-- Replace `custom_model(likelihood_file, parameters, simulate, pointwise)` and the `dfun`, `pfun`, `rfun` and `Ttransform` hooks with `custom_model(file, parameters, outcomes, inputs, transforms)`. Both `log_likelihood` and `simulate` use C++ with mapped parameters. Supply one log density per trial, even for a sequence. Use `simulator = FALSE` for likelihood-only models. The usual EMC2 bounds, floor and RT resolution apply. Use `rt_resolution = NULL` for exact times. See `?custom_model` for the signatures.
+- Replace `custom_model(likelihood_file, parameters, simulate, pointwise)` and the `dfun`, `pfun`, `rfun` and `Ttransform` hooks with `custom_model(file, parameters, outcomes, inputs, transforms)`. Both `log_likelihood` and `simulate` use C++ with mapped parameters. Supply one log density per trial, even for a sequence. Use `simulator = FALSE` for likelihood-only models. The usual EMC2 bounds, floor and RT resolution apply. Use `rt_resolution = NULL` for exact times. The final argument of `simulate` is `byom::RNG& rng`. Use `byom::uniform(rng)` or `byom::normal(rng)` for random draws. See `?custom_model` for the signatures.
 - These dev helpers have no direct equivalent on this branch.
   - SEM and graphical models used `make_sem_structure()`, `make_SEM_diagram()`, `graphical_model()`, `align_loadings()` and `rotate_loadings()`.
   - Custom kernels reload from source without `fix_custom_kernel_pointers()`.

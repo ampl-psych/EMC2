@@ -19,7 +19,9 @@ design(
   transform = NULL,
   bound = NULL,
   pre_transform = NULL,
-  trend = NULL
+  trend = NULL,
+  measurements = NULL,
+  hmm = NULL
 )
 }
 \arguments{
@@ -101,6 +103,17 @@ links support fitting, simulation and combined draws. Mapped population
 moments are unavailable for these links.}
 
 \item{trend}{A trend specification from make_trend().}
+
+\item{measurements}{A named list defining a latent predictor from a noisy recording.
+See \code{\link[BYOM:GaussianNoise]{BYOM::GaussianNoise()}}. For example, with
+\code{measurements = list(signal = GaussianNoise("EEG", .25))}, write
+\code{v ~ signal} to predict drift from the underlying signal.}
+
+\item{hmm}{A \code{\link[BYOM:hmm]{BYOM::hmm()}} specification. Use \code{state} as a factor in
+parameter formulas. Each participant starts a new sequence. Use
+\code{sequence = ~ block} to restart within a participant. All accumulators
+on one trial share the same state and signal. Use \code{\link[BYOM:hmm]{BYOM::state_probabilities()}}
+after fitting for the probability of each state on each trial.}
 }
 \value{
 A design list.
@@ -110,6 +123,13 @@ This function combines information regarding the data, type of model, and
 the model specification.
 }
 \examples{
+
+# The two drifts share a threshold. Fatigue predicts the switch into distraction.
+attention <- design(model = DDM, factors = list(subjects = 1:4),
+  Rlevels = c("L", "R"), covariates = "fatigue", report_p_vector = FALSE,
+  hmm = hmm(c("engaged", "distracted")),
+  formula = list(v ~ state, a ~ 1, t0 ~ 1,
+                 transition(engaged, distracted) ~ fatigue))
 
 # load example dataset
 dat <- forstmann

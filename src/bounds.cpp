@@ -1,6 +1,13 @@
 #include "bounds.h"
+#include <unordered_map>
 
-std::vector<BoundSpec> prepare_bounds(const ParamTable& table, const Rcpp::List& definition) {
+int parameter_index(const std::vector<std::string>& names, const std::string& name) {
+  auto it = std::find(names.begin(), names.end(), name);
+  if (it == names.end()) Rcpp::stop("Unknown native parameter '%s'", name);
+  return it - names.begin();
+}
+
+std::vector<BoundSpec> prepare_bounds(const std::vector<std::string>& parameters, const Rcpp::List& definition) {
   Rcpp::NumericMatrix limits = definition["minmax"];
   Rcpp::CharacterVector names = Rcpp::colnames(limits);
   if (limits.nrow() != 2 || names.size() != limits.ncol())
@@ -17,23 +24,27 @@ std::vector<BoundSpec> prepare_bounds(const ParamTable& table, const Rcpp::List&
   for (int column = 0; column < limits.ncol(); ++column) {
     std::string name = Rcpp::as<std::string>(names[column]);
     auto exception = exceptions.find(name);
-    result.push_back({table.base_index_for(name),
+    result.push_back({parameter_index(parameters, name),
       limits(0, column), limits(1, column), exception != exceptions.end(),
       exception == exceptions.end() ? NA_REAL : exception->second});
   }
   return result;
 }
 
-bool check_bounds(const ParamTable& table, const std::vector<BoundSpec>& bounds,
+bool check_bounds(const byom::Mat& parameters, const std::vector<BoundSpec>& bounds,
                   std::vector<int>& valid) {
   std::fill(valid.begin(), valid.end(), 1);
   int all_valid = 1;
   for (const auto& bound : bounds) {
-    const double* column = table.base.begin() + table.base.nrow() * bound.col_idx;
-    for (const auto& group : bound.groups) {
-      const double value = column[group.front()];
-      if (!((value > bound.min_val && value < bound.max_val) ||
-            (bound.has_exception && value == bound.exception_val))) {
+    const double* column = parameters.col(bound.col_idx).data();
+    if (bound.groups.size() == valid.size()) {
+      for (int row = 0; row < int(valid.size()); ++row) {
+        const int ok = bound.allows(column[row]);
+        valid[row] &= ok;
+        all_valid &= ok;
+      }
+    } else for (const auto& group : bound.groups) {
+      if (!bound.allows(column[group.front()])) {
         for (int row : group) valid[row] = 0;
         all_valid = 0;
       }

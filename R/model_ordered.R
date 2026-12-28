@@ -7,21 +7,8 @@
     data <- .align_responses(data, design, model)
   }
   rows <- .reporting_rows(data, design, model)
-  designs <- attr(rows, "designs")
-  responses <- nlevels(rows$lR)
-  first <- seq.int(1L, nrow(rows), by = responses)
-  parameters <- c("location", "scale")
-  # Definitions are in dependency order. Follow them back to the actual designs.
-  for (name in rev(names(design$formulas$derived)))
-    if (name %in% parameters)
-      parameters <- union(parameters, all.vars(design$formulas$derived[[name]]$expr))
-  for (name in parameters) {
-    # Identical design rows share a compressed row ID.
-    id <- attr(designs[[name]], "expand")
-    if (any(id != rep(id[first], each = responses)))
-      stop("Ordinal ", name, " must be the same for all responses within a trial. ",
-           "Only cut points can vary by response.", call. = FALSE)
-  }
+  .check_trial_designs(attr(rows, "designs"), c("location", "scale"), design$formulas$derived,
+                       nlevels(rows$lR))
   coefficients <- attr(rows, "sampled_p_names")
   setNames(numeric(length(coefficients)), coefficients)
 }

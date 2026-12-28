@@ -62,8 +62,9 @@ sampled_pars.emc_joint_prior <- sampled_pars.emc
 #' @param seed Random seed.
 #' @param regenerate Grouping factors to regenerate, e.g. `"subjects"`
 #'   for new participants with the same items or `"item"` for new items.
-#' @param cores Number of workers requested from BYOM. EMC2 simulations use R's
-#'   random number generator on the calling thread.
+#' @param cores Number of workers for independent sequences and draws. A fixed
+#'   seed gives the same results across worker counts.
+#' @param measurements Generate recordings and responses jointly, or condition on the observed recordings.
 #' @param history With `"simulated"`, generated responses and feedback drive
 #'   subsequent learning. With `"observed"`, each response is generated from
 #'   the recorded history and experimental schedule.
@@ -80,23 +81,25 @@ sampled_pars.emc_joint_prior <- sampled_pars.emc
 #' @export
 predict.emc <- function(object, n_post = 50L, regenerate = NULL, seed = NULL, cores = 1L,
                         history = c("simulated", "observed"), adaptive = history == "simulated",
-                        component = NULL, ...) {
+                        component = NULL, measurements = c("simulated", "observed"), ...) {
+  measurements <- match.arg(measurements)
   history <- match.arg(history)
   if (...length()) stop("Use predict(model) for prior draws and make_data() for a new design.")
-  .predict_trials(object, n_post, regenerate, seed, cores, history, adaptive, component)
+  .predict_trials(object, n_post, regenerate, seed, cores, history, adaptive, component, measurements)
 }
 
 #' @rdname predict.emc
 #' @export
 predict.emc_model <- function(object, n_post = 50L, seed = NULL, cores = 1L,
                               history = c("simulated", "observed"), adaptive = history == "simulated",
-                              component = NULL, ...) {
+                              component = NULL, measurements = c("simulated", "observed"), ...) {
+  measurements <- match.arg(measurements)
   history <- match.arg(history)
   if (...length()) stop("Use make_data() for a new design.")
   if (!is.null(seed)) set.seed(seed)
   p <- sample_prior(object, n_post, seed = sample.int(.Machine$integer.max, 1L))
   p$emc <- object$emc
-  .predict_trials(p, NULL, NULL, NULL, cores, history, adaptive, component)
+  .predict_trials(p, NULL, NULL, NULL, cores, history, adaptive, component, measurements)
 }
 
 #' @rdname predict.emc
@@ -108,9 +111,9 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
   predict.emc(object, n_post = n_post, ...)
 }
 
-.predict_trials <- function(x, n_post, regenerate, seed, cores, history, adaptive, component) {
+.predict_trials <- function(x, n_post, regenerate, seed, cores, history, adaptive, component, measurements) {
   m <- .component(x, component)
-  simulator <- .simulator_factory(m$emc, history, adaptive)()
+  simulator <- .simulator_factory(m$emc, history, adaptive, measurements)()
   if (!is.null(component)) simulator <- setNames(list(simulator), component)
   class(x) <- if (inherits(x, "byom_prior")) "byom_prior" else "byom_fit"
   simulated <- predict(x, n_post = n_post, regenerate = regenerate, seed = seed,
@@ -123,8 +126,8 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
 
 .trial_frame <- function(spec, simulated, restore = TRUE) {
   data <- spec$data
-  rows <- rep_len(seq_len(nrow(data)), nrow(simulated))
-  out <- .replace_outcomes(data[rows, , drop = FALSE], simulated, if (restore) spec$restore_order)
+  rows <- vctrs::vec_rep(data, nrow(simulated) %/% nrow(data))
+  out <- .replace_outcomes(rows, simulated, if (restore) spec$restore_order)
   out$postn <- simulated$postn
   rownames(out) <- NULL
   attr(out, "draw_indices") <- attr(simulated, "draw_indices")
@@ -136,11 +139,12 @@ predict.emc_joint_prior <- function(object, n_post = NULL, ..., simulator = NULL
   if (!is.null(restore)) {
     n <- length(restore)
     rows <- rep(seq(0L, nrow(simulated)-1L, by = n), each = n) + restore
-    simulated <- simulated[rows, , drop = FALSE]
   }
   for (name in setdiff(names(simulated), c("postn", ".data_index", ".factor", ".observation"))) {
     value <- simulated[[name]]
-    if (is.factor(data[[name]])) value <- factor(value, seq_along(levels(data[[name]])), levels(data[[name]]))
+    if (!is.null(restore)) value <- value[rows]
+    if (is.factor(data[[name]]))
+      value <- structure(as.integer(value), levels = levels(data[[name]]), class = class(data[[name]]))
     data[[name]] <- value
   }
   data
